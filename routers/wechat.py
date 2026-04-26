@@ -1,0 +1,1517 @@
+"""
+微信接入路由 (iLink协议)
+
+提供微信登录、消息收发等功能
+"""
+import base64
+import os
+import pickle
+import traceback
+from datetime import datetime
+
+import asyncio
+import aiohttp
+import logging
+from typing import Optional, List, Dict
+
+from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks, Request
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+from models.database import get_db, User
+from services.wechat_service import wechat_service, WeChatService
+from services.workspace_service import is_workspace_initialized, get_user_workspace_root, ensure_agent_files
+from services.llm_service import llm_service
+from services.agent_service import AgentService
+from services.chat_service import ChatService
+from services.points_service import check_and_use_points
+from utils.auth import get_current_user
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/v0.2/wechat", tags=["微信接入"])
+
+# ========== 常量 ==========
+# 历史消息压缩配置
+MAX_HISTORY_MESSAGES = 30  # 保留的最大历史消息对数（超过则压缩前半部分）
+COMPACT_ENABLED = True  # 启用地中海式压缩（超过阈值时压缩早期消息）
+
+
+# ========== 历史消息压缩工具 ==========
+
+def compact_messages(messages: List[Dict], max_pairs: int = MAX_HISTORY_MESSAGES) -> List[Dict]:
+    """
+    地中海式历史消息压缩。
+
+    当对话历史超过 max_pairs 对消息时，将早期消息压缩为摘要，
+    只保留最近的 max_pairs 对 + system prompt + compact 摘要。
+
+    策略：
+    - 如果消息对数（user+assistant 为一对）<= max_pairs，直接返回
+    - 否则：保留最近 max_pairs 对消息 + 早期消息的压缩摘要
+    - 摘要由 LLM 生成，描述早期对话的主题和关键结果
+    """
+    if not COMPACT_ENABLED or len(messages) <= max_pairs * 2:
+        return messages
+
+    # 分离 system prompt 和对话消息
+    system_msg = messages[0] if messages and messages[0]["role"] == "system" else None
+    conv_messages = messages[1:] if system_msg else messages
+
+    # 计算当前消息对数（每对 = 1 user + 1 assistant，可能末尾有未配对的 user）
+    # 我们按 user 消息计数来估算对数
+    user_count = sum(1 for m in conv_messages if m["role"] == "user")
+    if user_count <= max_pairs:
+        return messages
+
+    # 收集需要压缩的早期消息（从最老到倒数 max_pairs 个 user 之前的所有消息）
+    early_messages = []
+    recent_messages = []
+    remaining_users = max_pairs
+
+    for m in conv_messages:
+        if m["role"] == "user":
+            if remaining_users > 0:
+                recent_messages.append(m)
+                remaining_users -= 1
+            else:
+                early_messages.append(m)
+        else:  # assistant
+            if remaining_users > 0 or len(recent_messages) > 0 and recent_messages[-1]["role"] == "assistant":
+                # 如果 recent_messages 最后是 assistant，直接追加；否则是新配对的 assistant
+                if recent_messages and recent_messages[-1]["role"] == "assistant":
+                    recent_messages.append(m)
+                else:
+                    recent_messages.append(m)
+            else:
+                early_messages.append(m)
+
+    if not early_messages:
+        return messages
+
+    # 生成早期对话摘要
+    early_summary = _summarize_messages(early_messages)
+
+    # 构建压缩后的消息列表
+    compact_msg = {
+        "role": "system",
+        "content": f"【早期对话摘要】以下是对当前对话早期部分的摘要：\n\n{early_summary}\n\n如需了解早期对话的详细内容，请另行询问。"
+    }
+
+    result = []
+    if system_msg:
+        result.append(system_msg)
+    result.append(compact_msg)
+    result.extend(recent_messages)
+
+    print(f"[COMPACT] 原始 {len(conv_messages)} 条对话 → 压缩为 {len(recent_messages)} 条近期 + 1 条摘要")
+    logger.info(f"[COMPACT] {len(early_messages)} 条早期消息被压缩为摘要")
+
+    return result
+
+
+def _summarize_messages(messages: List[Dict]) -> str:
+    """
+    调用 LLM 生成早期对话摘要。
+
+    返回一段简洁的摘要，描述：
+    1. 对话的主要话题/任务
+    2. 用户问了什么问题
+    3. 助手给出了什么关键回答或执行了什么操作
+    """
+    if not messages:
+        return "（无历史对话）"
+
+    # 构建摘要提示
+    conv_text = "\n".join(
+        f"[{'用户' if m['role'] == 'user' else '助手'}] {m['content'][:200]}"
+        + ("..." if len(m["content"]) > 200 else "")
+        for m in messages[:40]  # 最多取前 40 条，避免 token 爆炸
+    )
+
+    summary_prompt = f"""请为以下对话生成一段简洁的摘要（100字以内），描述：
+1. 对话的主要话题或任务
+2. 用户问了什么关键问题
+3. 助手给出了什么重要回答或执行了什么操作
+
+对话内容：
+{conv_text}
+
+摘要："""
+
+    try:
+        # 同步调用 LLM（简短摘要，用量小）
+        import threading
+        result_holder = [None]
+        error_holder = [None]
+
+        def call_llm():
+            try:
+                loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(loop)
+                result_holder[0] = loop.run_until_complete(
+                    llm_service.chat([{"role": "user", "content": summary_prompt}], stream=False)
+                )
+            except Exception as e:
+                error_holder[0] = e
+
+        t = threading.Thread(target=call_llm)
+        t.start()
+        t.join(timeout=10)
+
+        if error_holder[0]:
+            raise error_holder[0]
+        summary = result_holder[0]
+        if summary:
+            summary = summary.strip()[:200]
+            return summary if summary else "（对话内容摘要生成失败）"
+        return "（对话内容摘要生成失败）"
+    except Exception as e:
+        print(f"[COMPACT] 摘要生成失败: {e}")
+        return f"（摘要生成失败，仅保留最近 {MAX_HISTORY_MESSAGES} 条消息）"
+
+
+# ========== 请求/响应模型 ==========
+
+class QRCodeResponse(BaseModel):
+    """二维码响应"""
+    qrcode_token: str
+    qrcode_image: Optional[str] = None
+    qrcode_url: Optional[str] = None
+
+
+class QRCodeStatusResponse(BaseModel):
+    """二维码状态响应"""
+    status: str  # idle/waiting/scanned/confirmed/expired
+    bot_token: Optional[str] = None
+    ilink_bot_id: Optional[str] = None
+    ilink_user_id: Optional[str] = None
+    base_url: Optional[str] = None
+
+
+class BindRequest(BaseModel):
+    """绑定请求"""
+    ilink_user_id: str
+    bot_token: Optional[str] = None
+    ilink_bot_id: Optional[str] = None
+    base_url: Optional[str] = None
+
+
+class BindResponse(BaseModel):
+    """绑定响应"""
+    status: str
+    message: str
+    binding_id: Optional[int] = None
+
+
+class WeChatMessageResponse(BaseModel):
+    """微信消息响应"""
+    id: int
+    direction: str
+    content: str
+    message_type: str
+    created_at: str
+
+
+class SendMessageRequest(BaseModel):
+    """发送消息请求"""
+    to_user_id: str
+    text: str
+    context_token: Optional[str] = None
+
+
+class SendMessageResponse(BaseModel):
+    """发送消息响应"""
+    status: str
+    success: bool
+
+
+class LoginStatusResponse(BaseModel):
+    """登录状态响应"""
+    logged_in: bool
+    status: str = "idle"  # idle/waiting/scanned/confirmed/expired
+    ilink_bot_id: Optional[str] = None
+    ilink_user_id: Optional[str] = None
+
+
+# ========== 全局变量 ==========
+
+# 保存登录状态供轮询使用
+_login_data: dict = {}
+
+
+# ========== 路由 ==========
+
+@router.get("/qrcode", response_model=QRCodeResponse)
+async def get_qrcode(user: User = Depends(get_current_user)):
+    """
+    获取登录二维码
+
+    返回二维码token和图片内容
+    """
+    try:
+        qr_data = await wechat_service.get_qrcode()
+        return QRCodeResponse(**qr_data)
+    except Exception as e:
+        logger.error(f"[WeChat] Failed to get qrcode: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"status": "error", "message": str(e)}
+        )
+
+
+@router.get("/status", response_model=QRCodeStatusResponse)
+async def get_qrcode_status(user: User = Depends(get_current_user)):
+    """
+    检查登录状态
+
+    轮询此接口直到 status 变为 confirmed
+    """
+    try:
+        # 先获取二维码（如果还没有）
+        token = wechat_service._login_state.get("qrcode_token")
+        if not token:
+            # 获取新二维码
+            await wechat_service.get_qrcode()
+            token = wechat_service._login_state.get("qrcode_token")
+
+        status_data = await wechat_service.check_qrcode_status(token)
+        logger.debug(f"[WeChat] /status returning: {status_data}")
+        return QRCodeStatusResponse(**status_data)
+    except ValueError as e:
+        # 没有 token，返回 idle 状态
+        logger.info(f"[WeChat] /status: no token, returning idle: {e}")
+        return QRCodeStatusResponse(status="idle")
+    except Exception as e:
+        logger.error(f"[WeChat] Failed to check status: {e}", exc_info=True)
+        error_msg = str(e) or type(e).__name__
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"status": "error", "message": error_msg}
+        )
+
+
+@router.post("/bind", response_model=BindResponse)
+async def bind_wechat(request: BindRequest, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """
+    绑定微信账号
+
+    在扫码确认后调用此接口完成绑定
+    """
+    try:
+        # user 已通过 get_current_user 验证，直接使用
+        current_user = user
+
+        # 前端通过代理直接调 iLink 轮询状态，所以 _login_state 可能没同步
+        # 不再依赖 _login_state["status"]，直接用请求数据绑定
+        # 同时更新 _login_state（兼容其他端点）
+        login_data = {
+            "bot_token": request.bot_token or "",
+            "ilink_bot_id": request.ilink_bot_id or "",
+            "ilink_user_id": request.ilink_user_id or "",
+            "base_url": request.base_url or "",
+        }
+
+        # 更新全局状态（供其他端点使用）
+        wechat_service._login_state.update({
+            "status": "confirmed",
+            **login_data
+        })
+
+        binding = wechat_service.bind_user(
+            user_id=current_user.id,
+            wx_openid=request.ilink_user_id,
+            login_data=login_data
+        )
+
+        # ========== Fake Login: 保存 SDK 凭证到 DB ==========
+        # 构造 Credentials 对象并存入 WeChatBinding.ilink_token
+        # 这样 start_polling() 会从 DB 加载凭证，SDK 的 start() 会跳过 login()
+        wechat_service.save_sdk_credentials(
+            user_id=current_user.id,
+            bot_token=request.bot_token or "",
+            ilink_bot_id=request.ilink_bot_id or "",
+            ilink_user_id=request.ilink_user_id or "",
+            base_url=request.base_url or ""
+        )
+
+        # 启动消息接收（从 DB 加载凭证，无需传 login_data）
+        await wechat_service.start_polling(user_id=current_user.id)
+
+        # ========== 打招呼逻辑已禁用 ==========
+        # # 确保工作区文件存在
+        # ensure_agent_files(str(current_user.id), db)
+        #
+        # # 检查工作区是否已初始化
+        # workspace_initialized = is_workspace_initialized(str(current_user.id))
+        #
+        # if workspace_initialized:
+        #     # 工作区已初始化，发送打招呼消息
+        #     try:
+        #         greeting_msg = await _generate_greeting_message(str(current_user.id))
+        #         if greeting_msg:
+        #             await wechat_service.send_message(
+        #                 to_user_id=request.ilink_user_id,
+        #                 text=greeting_msg
+        #             )
+        #             logger.info(f"[WeChat] Sent greeting to {request.ilink_user_id}")
+        #     except Exception as e:
+        #         logger.error(f"[WeChat] Failed to send greeting: {e}")
+        # else:
+        #     # 未初始化，发送默认打招呼消息
+        #     try:
+        #         default_greeting = "你好！我是 Fe，很高兴认识你！我是一个AI学习助手，可以帮助你解答问题、制定学习计划等。有什么我可以帮助你的吗？"
+        #         await wechat_service.send_message(
+        #             to_user_id=request.ilink_user_id,
+        #             text=default_greeting
+        #         )
+        #         logger.info(f"[WeChat] Sent default greeting to {request.ilink_user_id}")
+        #     except Exception as e:
+        #         logger.error(f"[WeChat] Failed to send default greeting: {e}")
+
+        return BindResponse(
+            status="success",
+            message="绑定成功",
+            binding_id=binding.id
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"[WeChat] Failed to bind: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"status": "error", "message": str(e)}
+        )
+
+
+@router.get("/messages", response_model=List[WeChatMessageResponse])
+async def get_messages(user: User = Depends(get_current_user), limit: int = 50, db: Session = Depends(get_db)):
+    """
+    获取聊天记录
+
+    Args:
+        limit: 返回条数
+    """
+    try:
+        messages = wechat_service.get_messages(user.id, limit)
+        return [WeChatMessageResponse(**msg) for msg in messages]
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"[WeChat] Failed to get messages: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"status": "error", "message": str(e)}
+        )
+
+
+@router.post("/send", response_model=SendMessageResponse)
+async def send_message(request: SendMessageRequest, user: User = Depends(get_current_user)):
+    """
+    发送消息
+
+    Args:
+        to_user_id: 接收方用户ID
+        text: 消息文本
+        context_token: 上下文token
+    """
+    try:
+        success = await wechat_service.send_message(
+            to_user_id=request.to_user_id,
+            text=request.text,
+            context_token=request.context_token
+        )
+        return SendMessageResponse(
+            status="success" if success else "error",
+            success=success
+        )
+    except Exception as e:
+        logger.error(f"[WeChat] Failed to send message: {e}")
+        return SendMessageResponse(
+            status="error",
+            success=False
+        )
+
+
+@router.get("/login-status", response_model=LoginStatusResponse)
+async def login_status():
+    """
+    检查登录状态
+    """
+    login_state = wechat_service._login_state
+    return LoginStatusResponse(
+        logged_in=login_state.get("status") == "confirmed",
+        ilink_bot_id=login_state.get("ilink_bot_id"),
+        ilink_user_id=login_state.get("ilink_user_id")
+    )
+
+
+class BindingInfoResponse(BaseModel):
+    """绑定信息响应"""
+    bound: bool
+    openid: Optional[str] = None
+    ilink_bot_id: Optional[str] = None
+
+
+@router.get("/binding", response_model=BindingInfoResponse)
+async def get_binding_info(user: User = Depends(get_current_user)):
+    """
+    查询当前用户的微信绑定状态
+    """
+    binding = wechat_service.get_binding_by_user(user.id)
+    if binding:
+        return BindingInfoResponse(
+            bound=True,
+            openid=binding.wx_openid,
+            ilink_bot_id=binding.ilink_bot_id,
+        )
+    return BindingInfoResponse(bound=False)
+
+
+@router.post("/logout")
+async def logout(user: User = Depends(get_current_user)):
+    """
+    解绑微信 - 清除 bot 鉴权数据
+
+    同时清理本地状态和数据库绑定记录
+    """
+    try:
+        current_user = user
+
+        # 1. 停止长轮询
+        await wechat_service.stop_polling()
+
+        # 2. 清除数据库绑定记录
+        wechat_service.unbind_user(current_user.id)
+
+        # 3. 重置本地状态
+        wechat_service._login_state = {
+            "qrcode_token": None,
+            "qrcode_image": None,
+            "status": "idle",
+            "bot_token": None,
+            "ilink_bot_id": None,
+            "ilink_user_id": None,
+            "base_url": None,
+        }
+        return {"status": "success", "message": "已解绑"}
+    except Exception as e:
+        logger.error(f"[WeChat] Failed to logout: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"status": "error", "message": str(e)}
+        )
+
+
+@router.delete("/unbind")
+async def unbind_wechat(user: User = Depends(get_current_user)):
+    """
+    解绑微信 - DELETE 方法（与前端对齐）
+    """
+    try:
+        await wechat_service.stop_polling()
+        wechat_service.unbind_user(user.id)
+        wechat_service._login_state = {
+            "qrcode_token": None,
+            "qrcode_image": None,
+            "status": "idle",
+            "bot_token": None,
+            "ilink_bot_id": None,
+            "ilink_user_id": None,
+            "base_url": None,
+        }
+        return {"status": "success", "message": "已解绑"}
+    except Exception as e:
+        logger.error(f"[WeChat] Failed to unbind: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"status": "error", "message": str(e)}
+        )
+
+
+def _auto_save_current_session(user_id: int, messages: List[dict]) -> str:
+    """
+    自动保存当前对话会话（带autosave前缀）
+
+    Args:
+        user_id: 用户ID
+        messages: 消息列表
+
+    Returns:
+        新的session_id（带autosave前缀）
+    """
+    import uuid
+    import json
+
+    try:
+        from models.database import ConversationSession, SessionLocal
+
+        # 生成带autosave前缀的session_id
+        autosave_id = f"autosave-{str(uuid.uuid4())[:16]}"
+        messages_json = json.dumps(messages)
+
+        db = SessionLocal()
+        try:
+            session = ConversationSession(
+                session_id=autosave_id,
+                user_id=user_id,
+                messages=messages_json,
+                summary=f"[自动保存] 用户于 {datetime.now().strftime('%Y-%m-%d %H:%M')} 的对话"
+            )
+            db.add(session)
+            db.commit()
+            return autosave_id
+        finally:
+            db.close()
+    except Exception as e:
+        logger.warning(f"[WeChat] Auto-save failed: {e}")
+        return None
+
+
+async def _download_image_base64(image_url: str) -> Optional[str]:
+    """
+    下载图片并转换为 base64 编码
+
+    Args:
+        image_url: 图片 URL
+
+    Returns:
+        base64 编码字符串，失败返回 None
+    """
+    import base64
+    import httpx
+
+    if not image_url:
+        return None
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.get(image_url)
+            response.raise_for_status()
+            image_bytes = response.content
+            return base64.b64encode(image_bytes).decode("utf-8")
+    except Exception as e:
+        logger.warning(f"[WeChat] Failed to download image: {e}")
+        return None
+
+
+async def _download_and_save_image_to_vfs(image_url: str, user_id: int) -> Optional[str]:
+    """
+    保存图片到用户 VFS 工作区
+
+    Args:
+        image_url: 图片 URL 或 data:image/...;base64,... URI
+        user_id: 用户 ID
+
+    Returns:
+        VFS 文件路径，失败返回 None
+    """
+    import base64
+    import time
+
+    if not image_url:
+        return None
+
+    try:
+        # 处理 data URI 或直接 URL
+        if image_url.startswith('data:'):
+            # data:image/png;base64,... 格式
+            header, data = image_url.split(',', 1)
+            image_bytes = base64.b64decode(data)
+        else:
+            # 下载 URL
+            import httpx
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                response = await client.get(image_url)
+                response.raise_for_status()
+                image_bytes = response.content
+
+        # 构建 VFS 路径
+        from services.virtual_filesystem import VirtualFileSystem
+        from services.vfs_image_dedup import VFSImageDeduplicationService
+        vfs = VirtualFileSystem(user_id=str(user_id))
+        
+        # 🔄 图片去重检查
+        dedup = VFSImageDeduplicationService(user_id=str(user_id))
+        existing_path = dedup.find_duplicate(image_bytes)
+        if existing_path:
+            # 图片已存在，直接复用
+            logger.info(f"[WeChat] Image deduplicated: reusing {existing_path}")
+            return existing_path
+
+        # 确保目录存在
+        images_dir = f"/workspace/images"
+        try:
+            vfs.execute(f"mkdir -p {images_dir}")
+        except:
+            pass
+
+        # 生成文件名
+        timestamp = int(time.time() * 1000)
+        filename = f"temp_{timestamp}.png"
+        vfs_path = f"{images_dir}/{filename}"
+
+        # 写入文件（VFS 需要 bytes）
+        from services.storage_service import StorageService
+        storage = StorageService()
+        abs_key = vfs._vpath_to_cos(vfs_path)
+        storage.upload_file(
+            file_bytes=image_bytes,
+            key=abs_key
+        )
+        
+        # 注册图片到去重清单
+        dedup.register_image(vfs_path, image_bytes)
+
+        logger.info(f"[WeChat] Saved image to VFS: {vfs_path}")
+        return vfs_path
+
+    except Exception as e:
+        logger.warning(f"[WeChat] Failed to save image to VFS: {e}")
+        return None
+
+
+# ========== 消息处理集成 ==========
+
+_message_handler_setup = False
+
+
+async def setup_message_handler():
+    """设置消息处理器 - 对接 AI 服务（防止重复注册）"""
+    global _message_handler_setup
+    if _message_handler_setup:
+        return
+    _message_handler_setup = True
+
+    async def handle_wechat_message(msg: dict):
+        """处理微信消息"""
+        try:
+            msg_type = msg.get("msg_type")
+            from_user_id = msg.get("from_user_id")
+            content = msg.get("content", {})
+            context_token = msg.get("context_token")
+            # 注意：msg 里有两层 content_type
+            # 1. msg["content_type"] - 我们设置的语义类型（text/image/voice）
+            # 2. msg["raw"]["content_type"] - SDK 协议的字段，不要混淆
+            # 因此先取 msg 层，再用 raw 取 image_url
+            content_type = msg.get("content_type", "text")
+            raw_msg = msg.get("raw", {})
+            # 从 raw 消息中提取 image_url（images 数组在 raw 里）
+            images = raw_msg.get("images", [])
+            image_url = images[0].get("url") if images else None
+            raw_msg = msg.get("raw", {})
+            images = raw_msg.get("images", [])
+            image_url = images[0].get("url") if images else None
+            # 调试：打印完整的msg内容
+            import json
+            debug_msg = {
+                "content_type": content_type,
+                "image_url": image_url,
+                "raw_keys": list(raw_msg.keys()) if isinstance(raw_msg, dict) else type(raw_msg),
+                "images": images,
+                "msg_text": msg.get("text", "")[:50] if msg.get("text") else None
+            }
+            print(f"[WeChat] 消息调试: {json.dumps(debug_msg, ensure_ascii=False)}", flush=True)
+            print(f"[WeChat] DEBUG raw images: {images}, extracted url: {image_url}", flush=True)
+            print(f"[WeChat] DEBUG raw keys: {list(raw_msg.keys()) if isinstance(raw_msg, dict) else 'not dict'}", flush=True)
+
+            print(f"[WeChat] handle_wechat_message: START for {from_user_id}", flush=True)
+
+            # 只处理用户消息
+            if msg_type != 1:
+                logger.info(f"[WeChat] Ignoring non-user message type: {msg_type}")
+                return
+
+            # 获取用户输入
+            if isinstance(content, dict):
+                user_input = content.get("text", "")
+            else:
+                user_input = str(content)
+
+            # 判断是否为图片消息（content_type == "image" 表示 SDK 检测到图片）
+            is_image = content_type == "image"
+            print(f"[WeChat] handle_wechat_message [{msg.get('_trace_id', 'N/A')}]: content_type={content_type}, image_url={image_url}", flush=True)
+
+            # 预先查找绑定（CDN 下载需要 user_id）
+            binding = wechat_service.get_binding_by_ilink_user_id(from_user_id)
+            internal_user_id = binding.user_id if binding else None
+
+            # 如果是图片但没有 image_url，检查是否有 media 信息可以下载
+            if is_image:
+                # ALWAYS save msg dict to pickle for offline debugging, FIRST THING
+                try:
+                    with open('/tmp/wechat_image_msg.pkl', 'wb') as f:
+                        pickle.dump(msg, f)
+                    print(f"[WeChat] Pickled msg to /tmp/wechat_image_msg.pkl, content_type={msg.get('content_type')}", flush=True)
+                except Exception as e:
+                    print(f"[WeChat] Pickle failed: {e}", flush=True)
+
+                if not image_url:
+                    media_info = msg.get("_media_info")
+                    print(f"[WeChat] Image detected, media_info={media_info is not None}, is_image={is_image}", flush=True)
+                    if media_info:
+                        print(f"[WeChat] CDN media_info: type={type(media_info)}", flush=True)
+                        if isinstance(media_info, dict):
+                            media = media_info.get("media")
+                        else:
+                            media = getattr(media_info, 'media', None)
+                    # CDN 下载：使用 media.encrypt_query_param 和 media.aes_key
+                    if media:
+                        encrypt_query_param = getattr(media, 'encrypt_query_param', None)
+                        aes_key = getattr(media, 'aes_key', None)
+                        if encrypt_query_param and aes_key:
+                            try:
+                                from urllib.parse import quote
+                                cdn_url = f"https://novac2c.cdn.weixin.qq.com/c2c/download?encrypted_query_param={quote(encrypt_query_param)}"
+                                print(f"[WeChat] CDN URL: {cdn_url[:80]}...", flush=True)
+                                async with aiohttp.ClientSession() as session:
+                                    async with session.get(cdn_url) as resp:
+                                        ciphertext = await resp.read()
+                                        print(f"[WeChat] Downloaded {len(ciphertext)} bytes, status={resp.status}", flush=True)
+                                if ciphertext and len(ciphertext) > 100:
+                                    import base64
+                                    from services.wechatbot_sdk.crypto import decrypt_aes_ecb
+                                    from services.wechatbot_sdk.crypto import decode_aes_key
+                                    key = decode_aes_key(aes_key)
+                                    plaintext = decrypt_aes_ecb(ciphertext, key)
+                                    print(f"[WeChat] Decrypted to {len(plaintext)} bytes", flush=True)
+                                    if internal_user_id:
+                                        vfs_path = await _download_and_save_image_to_vfs(
+                                            f"data:image/png;base64,{base64.b64encode(plaintext).decode()}",
+                                            internal_user_id
+                                        )
+                                        if vfs_path:
+                                            image_url = vfs_path
+                                            # 用 prefix 格式作为 user_input，这样保存到历史记录时更清晰
+                                            user_input = f'用户给你发送了一张图片，已保存到"{vfs_path}"。\n请使用 spawn_subagent 工具识别图片内容，或等待用户指示。'
+                                            print(f"[WeChat] Image saved to VFS: {vfs_path}", flush=True)
+                                            # 更新数据库中的消息内容（使用同样格式）
+                                            # 使用 internal_user_id 查找 binding（更可靠）
+                                            if internal_user_id:
+                                                binding_for_update = wechat_service.get_binding_by_user(internal_user_id)
+                                                if binding_for_update:
+                                                    wechat_service.update_message_content(
+                                                        binding_for_update.id,
+                                                        "[image]",
+                                                        user_input
+                                                    )
+                                                else:
+                                                    print(f"[WeChat] No binding found for internal_user_id={internal_user_id}", flush=True)
+                                            else:
+                                                print(f"[WeChat] internal_user_id is None", flush=True)
+                                else:
+                                    print(f"[WeChat] Download failed or token expired", flush=True)
+                            except Exception as e:
+                                print(f"[WeChat] Download error: {e}", flush=True)
+                        else:
+                            print(f"[WeChat] media missing download_url or key3", flush=True)
+
+            if is_image and not user_input:
+                # 图片无指令：直接回复确认
+                await wechat_service.send_message(
+                    to_user_id=from_user_id,
+                    text="图片已收到，有什么需要做的吗？",
+                    context_token=context_token
+                )
+                print(f"[WeChat] handle_wechat_message: DONE (image ack) for {from_user_id}", flush=True)
+                return
+
+            if not user_input and not is_image:
+                # 空消息：忽略
+                print(f"[WeChat] handle_wechat_message: empty message, ignoring for {from_user_id}", flush=True)
+                return
+
+            print(f"[WeChat] Received message from {from_user_id}: {user_input[:50] if user_input else '[image]'}...", flush=True)
+            print(f"[WeChat] handle_wechat_message: parsing done for {from_user_id}", flush=True)
+
+            # 绑定已在前面查找过
+            if not binding:
+                logger.warning(f"[WeChat] No binding for openid: {from_user_id}")
+                return
+            print(f"[WeChat] handle_wechat_message: binding found for {from_user_id}", flush=True)
+
+            # 发送 typing 状态（带超时保护，避免阻塞）
+            print(f"[WeChat] handle_wechat_message: sending typing for {from_user_id}", flush=True)
+            try:
+                await asyncio.wait_for(
+                    wechat_service.send_typing(from_user_id, context_token),
+                    timeout=10.0
+                )
+            except asyncio.TimeoutError:
+                logger.warning(f"[WeChat] send_typing timed out for {from_user_id}")
+            except Exception as e:
+                logger.warning(f"[WeChat] send_typing error: {e}")
+            print(f"[WeChat] handle_wechat_message: typing sent for {from_user_id}", flush=True)
+
+            print(f"[WeChat] handle_wechat_message: calling stream_ai_service for {from_user_id}", flush=True)
+            try:
+                await asyncio.wait_for(
+                    stream_ai_service(
+                        binding.user_id,
+                        user_input,
+                        from_user_id,
+                        context_token,
+                        image_url=image_url if is_image else None
+                    ),
+                    timeout=120.0
+                )
+            except asyncio.TimeoutError:
+                print(f"[WeChat] AI service timed out for {from_user_id}", flush=True)
+                logger.error(f"[WeChat] AI service timed out for {from_user_id}")
+                await wechat_service.send_message(
+                    to_user_id=from_user_id,
+                    text="抱歉，AI 处理超时，请稍后再试。",
+                    context_token=context_token
+                )
+            except Exception as e:
+                print(f"[WeChat] AI service error for {from_user_id}: {e}", flush=True)
+                print(f"[WeChat] AI service error traceback:\n{traceback.format_exc()}", flush=True)
+                logger.error(f"[WeChat] AI service error: {e}")
+                await wechat_service.send_message(
+                    to_user_id=from_user_id,
+                    text="抱歉，AI 服务暂时不可用，请稍后再试。",
+                    context_token=context_token
+                )
+            print(f"[WeChat] handle_wechat_message: DONE for {from_user_id}", flush=True)
+
+        except Exception as e:
+            print(f"[WeChat] Error handling message: {e}", flush=True)
+            print(f"[WeChat] Error handling message traceback:\n{traceback.format_exc()}", flush=True)
+            logger.error(f"[WeChat] Error handling message: {e}")
+
+    async def stream_ai_service(user_id: int, user_input: str, to_user_id: str, context_token: Optional[str], image_url: Optional[str] = None):
+        """
+        调用 AI 服务获取回复（流式，逐步骤发送微信消息）
+        使用 AgentService 对话，支持工具调用和上下文管理
+
+        消息限流机制：
+        - 第1条：第一个 pre_tool 单独发送
+        - 第2-7条：pre_tool + tool_call + tool_result 合并发送
+        - 第8条：追加系统提示到第7条消息末尾
+        - 第9条：合并所有剩余内容发送
+        - 第10条：留作24小时限制时的备用推送
+        """
+        # ========== 消息缓冲和限流控制 ==========
+        msg_count = 0               # 当前已发送消息计数
+        buffer = []                 # 当前组的内容（pre_tool + 后续 tool_call/result）
+        first_pre_tool_sent = False  # 是否已发送第一条 pre_tool
+        system_warning_sent = False  # 系统警告是否已追加到消息末尾
+
+        async def _flush_buffer():
+            """发送当前组的内容"""
+            nonlocal msg_count, buffer, system_warning_sent
+            if not buffer:
+                return
+
+            # 当 msg_count 达到 6（即发送第7条消息前），追加系统警告到 buffer 最后一项的末尾
+            if msg_count == 6 and not system_warning_sent:
+                system_warning_sent = True
+                buffer[-1] += "\n\n当前对话已接近微信消息发送上限。剩余内容将合并为一条消息发送。"
+
+            merged_text = "\n---\n".join(buffer)
+            buffer = []
+            msg_count += 1
+            await wechat_service.send_message(
+                to_user_id=to_user_id,
+                text=merged_text,
+                context_token=context_token
+            )
+            logger.info(f"[WeChat] Flushed buffer as message #{msg_count}")
+
+        async def _send_single(text: str):
+            """发送单条消息（第一条 pre_tool）"""
+            nonlocal msg_count
+            msg_count += 1
+            await wechat_service.send_message(
+                to_user_id=to_user_id,
+                text=text,
+                context_token=context_token
+            )
+            logger.info(f"[WeChat] Sent single message #{msg_count}")
+
+        try:
+            logger.info(f"[WeChat] stream_ai_service: starting for user {user_id}")
+
+            # 积分检查和扣减
+            db = next(get_db())
+            try:
+                points_ok, remaining = check_and_use_points(str(user_id), db)
+                if not points_ok:
+                    await wechat_service.send_message(
+                        to_user_id=to_user_id,
+                        text="抱歉，您的今日积分已用完（每日100点），请明日再来～",
+                        context_token=context_token
+                    )
+                    return
+            except Exception as e:
+                logger.warning(f"[WeChat] Points check failed: {e}, allowing request")
+                # 积分检查失败不阻止请求
+
+            # 使用 ChatService（渠道无关的聊天服务）
+            chat_service = ChatService(user_id=str(user_id), channel="wechat")
+            agent = chat_service.agent  # 获取底层 AgentService 用于 chat_with_tools
+            logger.info(f"[WeChat] stream_ai_service: ChatService created for user {user_id}")
+
+            # 使用 ChatService 构建系统提示词（从 VFS 读取 soul/identity/user/memory）
+            system_prompt = chat_service.build_system_prompt()
+            # 添加微信特有的提示
+            system_prompt = "你正在通过微信与用户交流。\n\n请友好地与用户交流，帮助他们解决问题。\n\n" + system_prompt
+
+            # 加载用户的微信对话历史
+            history_messages = []
+            resumed_session_messages = []
+            autosave_session_id = None
+            print(f"[DEBUG] Loading history for user {user_id}, input: {user_input[:50]}")
+            try:
+                # 检查是否是恢复会话请求
+                if user_input.startswith("resume:"):
+                    session_id = user_input[6:].strip()
+                    print(f"[DEBUG] Resume conversation request: session_id={session_id}")
+
+                    # 先获取当前对话历史（用于auto-save）
+                    binding = wechat_service.get_binding_by_user(user_id)
+                    current_messages_for_save = []
+                    if binding:
+                        from models.database import WeChatMessage, SessionLocal
+                        db = SessionLocal()
+                        try:
+                            db_messages = db.query(WeChatMessage).filter(
+                                WeChatMessage.binding_id == binding.id
+                            ).order_by(WeChatMessage.created_at.asc()).limit(50).all()
+                            for msg in db_messages:
+                                if msg.direction == "received" and msg.content and not msg.content.startswith("{"):
+                                    current_messages_for_save.append({"role": "user", "content": msg.content})
+                                elif msg.direction == "sent" and msg.content and not msg.content.startswith("[工具调用]") and not msg.content.startswith("{"):
+                                    current_messages_for_save.append({"role": "assistant", "content": msg.content})
+                        finally:
+                            db.close()
+
+                    # 如果有当前消息，先auto-save
+                    if current_messages_for_save:
+                        autosave_session_id = _auto_save_current_session(user_id, current_messages_for_save)
+                        print(f"[DEBUG] Auto-saved current session: {autosave_session_id}")
+
+                    # 加载目标会话
+                    try:
+                        from models.database import ConversationSession, SessionLocal
+                        db = SessionLocal()
+                        try:
+                            session = db.query(ConversationSession).filter(
+                                ConversationSession.session_id == session_id,
+                                ConversationSession.user_id == user_id
+                            ).first()
+                            if session:
+                                import json
+                                resumed_session_messages = json.loads(session.messages)
+                                print(f"[DEBUG] Loaded resumed session with {len(resumed_session_messages)} messages")
+                                logger.info(f"[WeChat] Resumed session {session_id} with {len(resumed_session_messages)} messages")
+                            else:
+                                print(f"[DEBUG] Session {session_id} not found")
+                        finally:
+                            db.close()
+                    except Exception as e:
+                        print(f"[DEBUG] Error loading resumed session: {e}")
+                        logger.warning(f"[WeChat] Failed to load resumed session {session_id}: {e}")
+
+                # Agent 可以通过调用 end_conversation 工具来保存会话
+                is_resume = bool(resumed_session_messages)
+                if not is_resume:
+                    binding = wechat_service.get_binding_by_user(user_id)
+                    if binding:
+                        # 查询该绑定最近的消息（最多50条，按时间正序）
+                        from models.database import WeChatMessage, SessionLocal, WeChatBinding
+                        db = SessionLocal()
+                        try:
+                            # 获取 session_reset_at，只读取新会话的消息
+                            db_binding = db.query(WeChatBinding).filter(WeChatBinding.id == binding.id).first()
+                            session_reset_at = db_binding.session_reset_at if db_binding else None
+                            
+                            query = db.query(WeChatMessage).filter(
+                                WeChatMessage.binding_id == binding.id
+                            )
+                            # 如果有 session_reset_at，只读取之后的消息
+                            if session_reset_at:
+                                query = query.filter(WeChatMessage.created_at > session_reset_at)
+                            
+                            db_messages = query.order_by(WeChatMessage.created_at.asc()).limit(50).all()
+
+                            # 找到最后一条用户消息的ID（当前消息，会在后面单独添加，避免重复）
+                            last_user_msg_id = None
+                            for msg in reversed(db_messages):
+                                if msg.direction == "received" and msg.content and not msg.content.startswith("{"):
+                                    last_user_msg_id = msg.id
+                                    break
+
+                            # 转换为我们需要的历史消息格式
+                            # direction=received 表示用户发送 → role=user
+                            # direction=sent 表示助手发送 → role=assistant
+                            for msg in db_messages:
+                                # 跳过当前用户消息（会在后面作为当前消息添加，避免重复）
+                                if msg.id == last_user_msg_id:
+                                    continue
+
+                                if msg.direction == "received":
+                                    # 跳过空内容或疑似dict表示的内容
+                                    if msg.content and not msg.content.startswith("{"):
+                                        history_messages.append({"role": "user", "content": msg.content})
+                                elif msg.direction == "sent":
+                                    # 只添加有实际内容的助手回复
+                                    # 跳过空内容、dict表示({...})、工具调用标记
+                                    if msg.content and not msg.content.startswith("[工具调用]") and not msg.content.startswith("{"):
+                                        # 方案3：标记包含工具调用格式的消息为"历史结果"
+                                        content = msg.content
+                                        if "调用 " in content and "参数" in content:
+                                            content = f"[⚠️ 历史工具调用结果，可能已过时，如需确认请重新调用工具]\n{content}"
+                                        elif content.startswith("Error:") or "Error: " in content[:50]:
+                                            content = f"[⚠️ 历史错误信息，问题可能已修复，如需确认请重新调用工具]\n{content}"
+                                        history_messages.append({"role": "assistant", "content": content})
+                        finally:
+                            db.close()
+                        print(f"[DEBUG] Loaded {len(history_messages)} history messages: {[m['content'][:30] for m in history_messages]}")
+                        logger.info(f"[WeChat] Loaded {len(history_messages)} history messages for user {user_id}")
+            except Exception as e:
+                print(f"[DEBUG] Exception loading history: {e}")
+                logger.warning(f"[WeChat] Failed to load chat history: {e}")
+
+            # 构建完整的消息上下文
+            messages = [{"role": "system", "content": system_prompt}]
+            if resumed_session_messages:
+                # resume模式：使用目标会话作为完整上下文（不混合当前历史）
+                messages.extend(resumed_session_messages)
+            else:
+                # 正常模式：使用当前历史
+                messages.extend(history_messages)
+
+            # 地中海式历史消息压缩（超过阈值时压缩早期消息为摘要）
+            if not resumed_session_messages:
+                original_count = len(messages)
+                messages = compact_messages(messages, max_pairs=MAX_HISTORY_MESSAGES)
+                if original_count > len(messages):
+                    logger.info(f"[COMPACT] {original_count} → {len(messages)} 条消息")
+
+            # 构建用户消息
+            if image_url:
+                # 检查是否已经是 VFS 路径（以 / 开头）
+                if image_url.startswith('/'):
+                    # 已经是 VFS 路径
+                    vfs_path = image_url
+                    logger.info(f"[WeChat] Using existing VFS path: {vfs_path}")
+                    # user_input 可能已经包含完整的 prefix（从上游传入）
+                    # 也可能只有用户消息（从非CDN图片路径传入）
+                    if user_input and "已保存到" in user_input:
+                        # 已经是完整格式，直接使用
+                        user_content = user_input
+                    else:
+                        # 需要构建 prefix
+                        prefix = f'用户给你发送了一张图片，已保存到"{vfs_path}"。\n请使用 spawn_subagent 工具识别图片内容，或等待用户指示。'
+                        if user_input:
+                            user_content = prefix + "\n\n用户消息：" + user_input
+                        else:
+                            user_content = prefix
+                else:
+                    # 下载图片并保存到用户VFS工作区
+                    vfs_path = await _download_and_save_image_to_vfs(image_url, user_id)
+                
+                    if vfs_path:
+                        # 告诉Agent图片已保存的路径
+                        prefix = f'用户给你发送了一张图片，已保存到"{vfs_path}"。\n请使用 spawn_subagent 工具识别图片内容，或等待用户指示。'
+                        if user_input:
+                            user_content = prefix + "\n\n用户消息：" + user_input
+                        else:
+                            user_content = prefix
+                        logger.info(f"[WeChat] Image saved to VFS: {vfs_path}")
+                    else:
+                        # 保存失败，回退到base64方式
+                        image_b64 = await _download_image_base64(image_url)
+                        if image_b64:
+                            user_content = [
+                                {
+                                    "type": "image_url",
+                                    "image_url": {"url": f"data:image/png;base64,{image_b64}"}
+                                },
+                                {"type": "text", "text": user_input}
+                            ]
+                        else:
+                            user_content = user_input if user_input else "【图片上传失败】"
+            else:
+                user_content = user_input
+
+            messages.append({"role": "user", "content": user_content})
+
+            # 如果有auto-save，通知用户
+            if autosave_session_id:
+                print(f"[DEBUG] Current session auto-saved as: {autosave_session_id}")
+                logger.info(f"[WeChat] Auto-saved current session as {autosave_session_id}")
+
+            logger.info(f"[WeChat] stream_ai_service: invoking agent.chat_with_tools for user {user_id}")
+
+            # 使用 AgentService 的 chat_with_tools 方法（支持工具调用，流式 yield 步骤）
+            try:
+                print(f"[WeChat] stream_ai_service: starting streaming loop for user {user_id}", flush=True)
+                
+                # token 累积器
+                accumulated_tokens = ""
+                
+                async for step in agent.chat_with_tools(messages):
+                    print(f"[WeChat] stream_ai_service: got step {step.step_type} for user {user_id}", flush=True)
+
+                    if step.step_type == "token":
+                        # 累积 token，不立即发送
+                        accumulated_tokens += step.content
+                    
+                    elif step.step_type == "final":
+                        # 发送累积的 token（如果有）
+                        if accumulated_tokens:
+                            if system_warning_sent:
+                                buffer.append(accumulated_tokens)
+                            else:
+                                if buffer:
+                                    await _flush_buffer()
+                                await wechat_service.send_message(
+                                    to_user_id=to_user_id,
+                                    text=accumulated_tokens,
+                                    context_token=context_token
+                                )
+                                logger.info(f"[WeChat] Sent accumulated tokens to {to_user_id}")
+                            accumulated_tokens = ""
+                        
+                        # 最后总结：如果系统警告已发送，所有内容合并为一条
+                        if system_warning_sent:
+                            # final 也进入 buffer，最后一起发送
+                            if step.content:
+                                buffer.append(step.content)
+                        else:
+                            # 正常模式：先发送当前组的内容，再发送 final
+                            if buffer:
+                                await _flush_buffer()
+                            if step.content:
+                                print(f"[WeChat] stream_ai_service: sending final to {to_user_id}", flush=True)
+                                await wechat_service.send_message(
+                                    to_user_id=to_user_id,
+                                    text=step.content,
+                                    context_token=context_token
+                                )
+                                logger.info(f"[WeChat] Sent final reply to {to_user_id}")
+
+                    elif step.step_type == "pre_tool":
+                        # 发送累积的 token（如果有）
+                        if accumulated_tokens:
+                            if system_warning_sent:
+                                buffer.append(accumulated_tokens)
+                            else:
+                                if buffer:
+                                    await _flush_buffer()
+                                await wechat_service.send_message(
+                                    to_user_id=to_user_id,
+                                    text=accumulated_tokens,
+                                    context_token=context_token
+                                )
+                                logger.info(f"[WeChat] Sent accumulated tokens to {to_user_id}")
+                            accumulated_tokens = ""
+                        
+                        # 第一个 pre_tool 单独发送
+                        if not first_pre_tool_sent:
+                            first_pre_tool_sent = True
+                            await _send_single(step.content)
+                        elif system_warning_sent:
+                            # 系统警告已发送，后续所有内容都进入 buffer
+                            buffer.append(step.content)
+                        else:
+                            # 后续 pre_tool：先发送当前组（如果非空），再开始新组
+                            if buffer:
+                                await _flush_buffer()
+                            buffer.append(step.content)
+                    
+                    elif step.step_type in ["tool_call", "tool_result"]:
+                        # 工具调用/结果：追加到当前组（不单独发送）
+                        if step.content:
+                            if system_warning_sent:
+                                buffer.append(step.content)
+                            else:
+                                buffer.append(step.content)
+
+                # 循环结束，发送剩余内容
+                if accumulated_tokens:
+                    if buffer:
+                        buffer.append(accumulated_tokens)
+                        await _flush_buffer()
+                    else:
+                        await wechat_service.send_message(
+                            to_user_id=to_user_id,
+                            text=accumulated_tokens,
+                            context_token=context_token
+                        )
+                        logger.info(f"[WeChat] Sent remaining accumulated tokens to {to_user_id}")
+                elif buffer:
+                    await _flush_buffer()
+
+                print(f"[WeChat] stream_ai_service: streaming loop completed for user {user_id}", flush=True)
+                logger.info(f"[WeChat] stream_ai_service: completed for user {user_id}, total messages: {msg_count}")
+            except Exception as e:
+                print(f"[WeChat] stream_ai_service: error during streaming loop for user {user_id}: {e}", flush=True)
+                print(f"[WeChat] stream_ai_service: traceback:\n{traceback.format_exc()}", flush=True)
+                logger.error(f"[WeChat] stream_ai_service: error during streaming loop: {e}")
+                logger.error(f"[WeChat] stream_ai_service: traceback:\n{traceback.format_exc()}")
+                await wechat_service.send_message(
+                    to_user_id=to_user_id,
+                    text="执行出错，请重试",
+                    context_token=context_token
+                )
+        except Exception as e:
+            logger.error(f"[WeChat] stream_ai_service error: {e}")
+            logger.error(f"[WeChat] traceback: {traceback.format_exc()}")
+            await wechat_service.send_message(
+                to_user_id=to_user_id,
+                text="执行出错，请重试",
+                context_token=context_token
+            )
+        finally:
+            if "db" in locals() or "db" in dir():
+                try:
+                    db.close()
+                except Exception:
+                    pass
+
+    async def _generate_greeting_message(user_id: str) -> str:
+        """
+        为已初始化的用户生成打招呼消息
+        """
+        try:
+            # 读取用户信息（优先从 VFS/COS，fallback 到本地）
+            workspace_root = get_user_workspace_root(user_id)
+            from services.virtual_filesystem import VirtualFileSystem
+            vfs = VirtualFileSystem(user_id=str(user_id))
+            user_content = vfs.cat('/workspace/agent/user.md')
+            if not user_content:
+                user_path = os.path.join(workspace_root, "agent", "user.md")
+                if os.path.exists(user_path):
+                    with open(user_path, "r", encoding="utf-8") as f:
+                        user_content = f.read().strip()
+            else:
+                user_content = user_content.strip()
+
+            # 构建打招呼 prompt（动态使用 soul/identity 配置）
+            has_personality = soul_content or identity_content
+            if has_personality:
+                personality_info = f"【人格设定】\n{soul_content}\n\n【身份配置】\n{identity_content}\n\n"
+            else:
+                personality_info = "你是一个友好的AI助手。\n\n"
+            
+            system_prompt = f"""{personality_info}请生成一段简短的打招呼消息，介绍你自己。
+消息要求：
+1. 友好、亲切，第一人称
+2. 根据你的人格设定，简单介绍你可以帮助用户做什么
+3. 长度控制在 50-80 字
+4. 不要使用 Markdown 格式
+5. 微信消息要自然，像朋友聊天一样
+不要在消息前后添加任何引号或格式符号，直接输出一段话。"""
+
+            if user_content:
+                system_prompt = f"【用户信息】\n{user_content}\n\n" + system_prompt
+
+            messages = [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": "请生成一段打招呼消息。"}
+            ]
+
+            full_response = ""
+            async for chunk in llm_service.chat(
+                messages=messages,
+                provider="deepseek",
+                model="deepseek-chat",
+                stream=False,
+                request_type="wechat_greeting"
+            ):
+                full_response += chunk
+
+            return full_response.strip()
+
+        except Exception as e:
+            logger.error(f"[WeChat] Greeting generation error: {e}")
+            # 默认问候语不硬编码名字
+            return "你好！很高兴认识你！有什么我可以帮助你的吗？"
+
+    # 设置 session 过期回调
+    async def handle_session_expired():
+        """处理 session 过期"""
+        logger.warning("[WeChat] Session expired, need re-login")
+        # 清理数据库中的绑定信息
+        # 注意：不删除绑定记录，只更新状态为 expired
+        from models.database import SessionLocal
+        db = SessionLocal()
+        try:
+            ilink_user_id = wechat_service._login_state.get("ilink_user_id", "")
+            if ilink_user_id:
+                from models.database import WeChatBinding
+                binding = db.query(WeChatBinding).filter(
+                    WeChatBinding.ilink_user_id == ilink_user_id,
+                    WeChatBinding.status == "active"
+                ).first()
+                if binding:
+                    binding.status = "expired"
+                    db.commit()
+        except Exception as e:
+            logger.error(f"[WeChat] Failed to update binding status: {e}")
+        finally:
+            db.close()
+
+    # 注意：handle_wechat_message 是 local 函数，不会被 wechat_service.on_message 调用
+    # wechat_service._on_message 在 start_polling 中由 _on_sdk_message 设置
+    # 这里只是定义函数，不需要注册
+
+    # _on_sdk_message 负责接收 SDK 消息，构建 msg dict，然后调用 _on_message(msg_dict)
+    # 我们只需要把 handle_wechat_message 设置为 _on_message 的处理器
+    async def wrapped_handler(msg_dict):
+        """包装 handle_wechat_message，确保传入的是 dict"""
+        # msg_dict 应该是我们构建的字典，不是 IncomingMessage
+        if isinstance(msg_dict, dict) and "msg_type" in msg_dict:
+            await handle_wechat_message(msg_dict)
+        else:
+            print(f"[Setup] ERROR: handle_wechat_message received non-dict: {type(msg_dict)}", flush=True)
+    
+    print(f"[Setup] Setting _on_message to wrapped_handler", flush=True)
+    wechat_service._on_message = wrapped_handler
+
+    # 设置 session 过期回调
+    wechat_service.on_session_expired(handle_session_expired)
+
+    # 问题1修复：启动时恢复所有 active 绑定的轮询
+    await wechat_service.restore_all_polling()
+    # 问题4修复：启动看门狗
+    wechat_service.start_watchdog()
+
+
+async def ensure_message_handler():
+    """确保消息处理器已设置（防止重复注册）"""
+    await setup_message_handler()
+
+
+# 仅允许本地访问的调试接口
+ALLOWED_DEBUG_HOSTS = ["localhost", "127.0.0.1", "::1"]
+
+
+def _check_debug_localhost(request: Request) -> bool:
+    """检查请求是否来自本地"""
+    client_host = request.client.host if request.client else ""
+    return client_host in ALLOWED_DEBUG_HOSTS
+
+
+@router.post("/debug/test-message")
+async def debug_test_message(request: Request):
+    """
+    调试接口：模拟微信消息处理流程
+    用于测试会话管理功能
+    
+    ⚠️ 仅允许本地访问
+    """
+    # 安全检查：仅允许本地请求
+    if not _check_debug_localhost(request):
+        from fastapi.responses import JSONResponse
+        return JSONResponse(
+            status_code=403,
+            content={"error": "此调试接口仅允许本地访问"}
+        )
+    
+    from pydantic import BaseModel
+    from services.wechat_service import WeChatService
+    from services.agent_tools_service import AgentToolsService
+
+    class TestMessageRequest(BaseModel):
+        user_id: int
+        message: str
+        skip_history: bool = False  # 是否跳过历史加载
+
+    try:
+        body = await request.json()
+        user_id = body.get("user_id", 2)
+        message = body.get("message", "")
+        skip_history = body.get("skip_history", False)
+    except:
+        return {"error": "Invalid JSON"}
+
+    if not message:
+        return {"error": "Message is required"}
+
+    result = {
+        "input": message,
+        "user_id": user_id,
+        "steps": [],
+    }
+
+    # Step 1: Check for resume commands only (no keyword-based new session detection)
+    is_resume = message.startswith("resume:")
+    is_list_sessions = "列出" in message and "会话" in message
+    is_search = "搜索" in message
+
+    result["steps"].append({
+        "step": "command_detection",
+        "is_resume": is_resume,
+        "is_list_sessions": is_list_sessions,
+        "is_search": is_search,
+    })
+
+    # Step 2: Load history (always, unless resume mode)
+    history_count = 0
+    if not skip_history and not is_resume:
+        try:
+            wechat_service = WeChatService()
+            binding = wechat_service.get_binding_by_user(str(user_id))
+            if binding:
+                from models.database import WeChatMessage, SessionLocal
+                db = SessionLocal()
+                try:
+                    db_messages = db.query(WeChatMessage).filter(
+                        WeChatMessage.binding_id == binding.id
+                    ).order_by(WeChatMessage.created_at.asc()).limit(50).all()
+                    history_count = len(db_messages)
+                finally:
+                    db.close()
+        except Exception as e:
+            result["steps"].append({"step": "history_load_error", "error": str(e)})
+
+    result["steps"].append({
+        "step": "history_loaded",
+        "count": history_count,
+        "mode": "resume" if is_resume else "normal"
+    })
+
+    # Step 3: Session management tools test
+    agent_tools = AgentToolsService(user_id=user_id)
+
+    if is_list_sessions:
+        list_result = agent_tools.list_conversations()
+        result["steps"].append({
+            "step": "list_conversations",
+            "result": list_result[:500] if len(list_result) > 500 else list_result
+        })
+
+    if is_search:
+        # Extract search query
+        import re
+        match = re.search(r'关于(.+?)的会话', message)
+        query = match.group(1) if match else message.replace("搜索", "").replace("会话", "").strip()
+        search_result = agent_tools.search_sessions(query)
+        result["steps"].append({
+            "step": "search_sessions",
+            "query": query,
+            "result": search_result[:500] if len(search_result) > 500 else search_result
+        })
+
+    # Step 4: Intent analysis (if applicable)
+    if not is_list_sessions and not is_search:
+        intent_result = agent_tools.analyze_intent(message)
+        result["steps"].append({
+            "step": "intent_analysis",
+            "input": message,
+            "result": intent_result
+        })
+
+        # Auto suggest
+        auto_suggest = agent_tools.auto_suggest_session(message)
+        if auto_suggest:
+            result["steps"].append({
+                "step": "auto_suggest",
+                "result": auto_suggest
+            })
+
+    return result

@@ -1,0 +1,10 @@
+{
+  "llm_provider": "deepseek",
+  "llm_model": "deepseek-chat",
+  "max_context_tokens": 110000,
+  "compression_ratio": 0.3,
+  "max_tool_rounds": 50,
+  "agent_id": "5178",
+  "name": "FeClaw 助手",
+  "description": "默认智能体"
+}

@@ -1,0 +1,2457 @@
+"""
+Agent 工具服务
+提供 Agent 可调用的工具集：文件操作、bash、搜索等
+"""
+
+# 模块加载时立即打印，确认模块被正确加载
+print("=== agent_tools_service.py LOADED (2026-04-19 18:59) ===", flush=True)
+
+import os
+import re
+import httpx
+import certifi
+import logging
+import nest_asyncio
+import hashlib
+import time
+from dataclasses import dataclass
+from datetime import datetime
+from typing import List, Dict, Any, Optional
+
+# Apply nest_asyncio to allow nested event loops (needed when calling async code from sync context)
+nest_asyncio.apply()
+
+from config import settings
+from services.virtual_filesystem import VirtualFileSystem
+from services.permission_service import PermissionService, Permission
+from services.scheduler_service import (
+    create_reminder,
+    list_pending_tasks,
+    cancel_task as scheduler_cancel_task,
+    parse_time_string
+)
+from sqlalchemy import or_
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class Step:
+    """流式步骤 dataclass"""
+    step_type: str  # "pre_tool" | "tool_call" | "tool_result" | "final"
+    content: str
+    tool_name: Optional[str] = None
+    tool_args: Optional[Dict] = None
+    tool_result: Optional[str] = None  # 工具执行结果
+
+# 默认配置
+DEFAULT_CONFIG = {
+    'heartbeat.interval': 900,  # 15分钟
+    'session.auto_load': True,
+    'session.summary_trigger_count': 50,
+    'streaming': True,
+    'show_tool_calls': False,
+    'deep_thinking': False,
+}
+
+# 白名单命令
+ALLOWED_BASH_COMMANDS = {"mkdir", "ls", "cat", "grep", "find", "head", "tail", "wc", "echo", "pwd", "cd", "cp", "mv", "rm"}
+# 危险命令黑名单
+DENIED_PATTERNS = ["rm -rf", "dd ", "mkfs", ">/dev/", "2>&1"]
+
+# 搜索缓存配置
+SEARCH_CACHE_TTL_SECONDS = 300   # 5分钟内相同 query 不重复请求
+SEARCH_CACHE_MAX_SIZE = 200      # 最多缓存 200 个 query
+
+
+class AgentToolsService:
+    # 类级搜索缓存：所有实例共享
+    _search_cache: Dict[str, tuple] = {}
+
+    def __init__(self, user_id: str):
+        self.user_id = str(user_id)
+        self.base_path = f"feclaw/user_workspaces/{self.user_id}/"
+        self._vfs = VirtualFileSystem(self.user_id)
+        self._storage = None
+        self._perm_service = PermissionService(self.user_id)
+
+    @property
+    def storage(self):
+        """懒加载 StorageService"""
+        if self._storage is None:
+            from services.storage_service import StorageService
+            self._storage = StorageService()
+        return self._storage
+
+    def _check_read(self, path: str) -> bool:
+        """检查读权限"""
+        return self._perm_service.check_permission(path, Permission.READ)
+
+    def _check_write(self, path: str) -> bool:
+        """检查写权限"""
+        return self._perm_service.check_permission(path, Permission.WRITE)
+
+    def _resolve(self, path: str) -> str:
+        """
+        将相对路径解析为 COS key
+        path: workspace/, agent/, workspace/subdir/, workspace/subdir/file.txt 等
+        """
+        if ".." in path or path.startswith("/"):
+            return None
+        # 标准化：确保以 / 结尾用于目录，strip 后拼接到 base_path
+        normalized = path.strip("/")
+        return f"{self.base_path}{normalized}"
+
+    def _list_dir(self, cos_prefix: str) -> List[str]:
+        """列出 COS prefix 下的直接子项（文件和一级目录）"""
+        try:
+            objects = self.storage.list_objects(cos_prefix)
+            if not objects:
+                return []
+
+            names = set()
+            for obj in objects:
+                key = obj["Key"]
+                rel_path = key[len(cos_prefix):].lstrip("/")
+                if "/" in rel_path:
+                    # 取第一级目录
+                    names.add(rel_path.split("/")[0] + "/")
+                else:
+                    names.add(rel_path)
+            return sorted(names)
+        except Exception:
+            return []
+
+    # ========== 文件工具 ==========
+
+    def file_read(self, path: str) -> str:
+        """从 COS 读取文件"""
+        # 检查读权限
+        if not self._check_read(path):
+            current_perm = self._perm_service.get_permission(path)
+            return f"Error: 无读权限 (当前权限: {current_perm}): {path}"
+
+        key, err = self._vfs._resolve_path(path)
+        if err:
+            return err
+
+        try:
+            content = self.storage.get_file_content(key)
+            if content is None:
+                return f"Error: 文件不存在: {path}"
+            return content.decode("utf-8")
+        except Exception as e:
+            return f"Error: 读取失败: {e}"
+
+    def file_write(self, path: str, content: str) -> str:
+        """写入文件到 COS"""
+        # 检查写权限
+        if not self._check_write(path):
+            current_perm = self._perm_service.get_permission(path)
+            return f"Error: 无写权限 (当前权限: {current_perm}): {path}"
+
+        key, err = self._vfs._resolve_path(path)
+        if err:
+            return err
+
+        try:
+            self.storage.put_object(key, content.encode("utf-8"))
+            return f"OK: 已写入 {path}"
+        except Exception as e:
+            return f"Error: 写入失败: {e}"
+
+    def file_list(self, dir: str = "") -> str:
+        """列出 COS 目录"""
+        if ".." in dir or (dir and dir.startswith("/")):
+            return "Error: 路径不允许 .. 或绝对路径"
+
+        # 使用 VFS 解析路径并列出目录
+        cos_prefix, err = self._vfs._resolve_to_dir_prefix(dir)
+        if err:
+            return err
+
+        try:
+            entries = self._vfs._parse_dir_contents(cos_prefix)
+            if not entries:
+                return "（空目录）"
+            names = [e.name + "/" if e.type == "directory" else e.name for e in entries]
+            return "\n".join(names)
+        except Exception as e:
+            return f"Error: 列出失败: {e}"
+
+    def file_delete(self, path: str) -> str:
+        """从 COS 删除文件，禁止删除 agent/ 目录"""
+        # 检查写权限
+        if not self._check_write(path):
+            current_perm = self._perm_service.get_permission(path)
+            return f"Error: 无写权限 (当前权限: {current_perm}): {path}"
+
+        key, err = self._vfs._resolve_path(path)
+        if err:
+            return err
+
+        # 禁止删除 agent/ 目录
+        if path.startswith("agent/") or "/agent/" in path:
+            return "Error: 禁止删除 agent/ 目录"
+
+        try:
+            self.storage.delete_file_by_key(key)
+            return f"OK: 已删除 {path}"
+        except Exception as e:
+            return f"Error: 删除失败: {e}"
+
+    def memory_save(self, content: str, date: Optional[str] = None, section_title: Optional[str] = None) -> str:
+        """
+        保存内容到每日记忆文件（memory/YYYY-MM-DD.md）。
+        用于在上下文压缩前保存重要信息，确保跨会话连续性。
+
+        Args:
+            content: 要保存的记忆内容
+            date: 日期字符串（YYYY-MM-DD），默认今天
+            section_title: 小节标题（可选），如 "当前状态"、"已完成工作"
+
+        Returns:
+            操作结果信息
+        """
+        from services.workspace_service import get_user_workspace_root
+
+        # 确定日期
+        if date is None:
+            date = datetime.utcnow().strftime("%Y-%m-%d")
+
+        # 验证日期格式
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", date):
+            return f"Error: 日期格式应为 YYYY-MM-DD，如 2026-04-26"
+
+        # 构建文件路径
+        workspace_root = get_user_workspace_root(self.user_id)
+        memory_dir = os.path.join(workspace_root, "agent", "memory")
+        memory_file = os.path.join(memory_dir, f"{date}.md")
+
+        try:
+            # 确保目录存在
+            os.makedirs(memory_dir, exist_ok=True)
+
+            # 构建要写入的内容
+            timestamp = datetime.utcnow().strftime("%H:%M")
+            if section_title:
+                entry = f"\n### [{timestamp}] {section_title}\n\n{content}\n"
+            else:
+                entry = f"\n### [{timestamp}] 记忆保存\n\n{content}\n"
+
+            # 追加到文件
+            existing = ""
+            if os.path.exists(memory_file):
+                with open(memory_file, "r", encoding="utf-8") as f:
+                    existing = f.read()
+
+            with open(memory_file, "w", encoding="utf-8") as f:
+                f.write(existing + entry)
+
+            logger.info(f"[AgentToolsService] memory_save: 保存到 {date}.md 成功")
+            return f"OK: 已保存到 memory/{date}.md"
+        except Exception as e:
+            logger.error(f"[AgentToolsService] memory_save 失败: {e}")
+            return f"Error: 保存失败: {e}"
+
+    def bash(self, command: str) -> str:
+        """执行 bash 命令（委托给 VirtualFileSystem 或 Python 沙箱）"""
+        stripped = command.strip()
+
+        # 检测 Python 命令（直接开头）
+        if stripped.startswith("python3 ") or stripped.startswith("python ") or stripped == "python3" or stripped == "python":
+            return self._exec_python(stripped)
+
+        # 检测包含 python3/python 的复合命令（如 "cd /workspace && python3 script.py"）
+        if " python3 " in stripped or " python " in stripped or stripped.endswith(" python3") or stripped.endswith(" python"):
+            return self._exec_python_compound(stripped)
+
+        return self._vfs.execute(command)
+
+    def _exec_python_compound(self, command: str) -> str:
+        """处理包含 Python 的复合命令（支持 && 分隔）
+
+        cd 和非 python 命令用 VFS 执行，python 命令从 VFS 读取脚本内容后执行。
+        Python 脚本始终从 VFS 根目录（/workspace）执行，以避免相对路径问题。
+        """
+        import re
+
+        parts = [p.strip() for p in command.split("&&")]
+        vfs_commands = []
+        python_cmd = None
+
+        for part in parts:
+            if not part:
+                continue
+            if (part.startswith("python3 ") or part.startswith("python ")) and ".py" in part:
+                # Python 脚本命令（最后一个 python 命令会被执行）
+                python_cmd = part
+            else:
+                # cd 和其他命令通过 VFS 执行（更新 _cwd 等状态）
+                vfs_commands.append(part)
+
+        # 执行非 Python 的 VFS 命令（包括 cd）
+        for cmd in vfs_commands:
+            self._vfs.execute(cmd)
+
+        if not python_cmd:
+            return "(无 Python 命令)"
+
+        # 初始化沙箱（原生沙箱，稳定）
+        if not hasattr(self, "_sandbox"):
+            from services.sandbox_manager import SandboxManager
+            self._sandbox = SandboxManager(self._vfs, self.user_id)
+
+        # 提取脚本路径，从 VFS 读取内容后执行
+        m = re.match(r'^python3?\s+(.+\.py)\s*$', python_cmd.strip())
+        if m:
+            script_path = m.group(1).strip()
+            # 相对路径拼上 VFS 根目录 /workspace
+            if not script_path.startswith('/'):
+                script_path = "/workspace/" + script_path
+            content = self._vfs.cat(script_path)
+            if content.startswith("[Error") or not content:
+                return f"(文件不存在或读取失败: {script_path})\n{content}"
+            # Python 脚本始终从 VFS 根目录执行，避免相对路径问题
+            result = self._sandbox.exec_code(content, timeout=300, cwd="/workspace")
+        else:
+            # 其他 python3 命令（如 python3 -c）
+            result = self._sandbox.exec_command(python_cmd, cwd="/workspace")
+
+        output = ""
+        if result.stdout:
+            output += result.stdout
+        if result.stderr:
+            output += ("\n" if output else "") + f"[stderr] {result.stderr}"
+        if result.timed_out:
+            output += "\n[执行超时]"
+        if result.exit_code != 0:
+            output += f"\n[退出码: {result.exit_code}]"
+
+        if hasattr(self._sandbox, '_sync_local_to_vfs'):
+            self._sandbox._sync_local_to_vfs()
+        return output if output else "(无输出)"
+
+    def _exec_python(self, command: str) -> str:
+        """执行 Python 命令（通过沙箱）
+
+        支持:
+        - python3 -c "code"       → 直接执行代码
+        - python3 script.py       → 从 VFS 读取脚本内容，执行
+        - python3 (无参数)         → 交互模式（当前返回提示）
+        """
+        if not hasattr(self, "_sandbox"):
+            # 优先使用原生沙箱（稳定），WASM 沙箱暂不使用（stdout 捕获有 bug）
+            from services.sandbox_manager import SandboxManager
+            self._sandbox = SandboxManager(self._vfs, self.user_id)
+
+        import re
+
+        # python3 -c "code" 模式
+        m = re.match(r'^python3?\s+-c\s+["\'](.+?)["\']', command, re.DOTALL)
+        if m:
+            code = m.group(1)
+            result = self._sandbox.exec_code(code)
+        else:
+            # python3 script.py 模式 → 从 VFS 读取脚本内容再执行
+            m2 = re.match(r'^python3?\s+(.+\.py)\s*$', command.strip())
+            if m2:
+                script_path = m2.group(1).strip()
+                # 相对路径拼上当前 VFS cwd
+                if not script_path.startswith('/'):
+                    script_path = self._vfs._cwd.rstrip('/') + '/' + script_path
+                # 从 VFS 读取文件内容（VFS 会从 COS 读取）
+                try:
+                    content = self._vfs.cat(script_path)
+                    if content.startswith("[Error") or not content:
+                        return f"(文件不存在或读取失败: {script_path})\n{content}"
+                    result = self._sandbox.exec_code(content, timeout=300)
+                except Exception as e:
+                    return f"(读取脚本文件失败: {e})"
+            else:
+                # 其他 python3 命令（无参数等）→ 直接执行
+                result = self._sandbox.exec_code(command)
+
+        output = ""
+        if result.stdout:
+            output += result.stdout
+        if result.stderr:
+            output += ("\n" if output else "") + f"[stderr] {result.stderr}"
+        if result.timed_out:
+            output += "\n[执行超时]"
+        if result.exit_code != 0:
+            output += f"\n[退出码: {result.exit_code}]"
+
+        # 同步修改回 VFS
+        if hasattr(self._sandbox, '_sync_local_to_vfs'):
+            self._sandbox._sync_local_to_vfs()
+
+        return output if output else "(无输出)"
+
+    def python_background(self, code: str, name: str = None, port: int = None) -> str:
+        """在后台持续运行 Python 代码"""
+        if not hasattr(self, "_sandbox"):
+            try:
+                from services.wasm_python import WasmPythonSandbox
+                self._sandbox = WasmPythonSandbox(self._vfs, self.user_id)
+            except Exception:
+                from services.sandbox_manager import SandboxManager
+                self._sandbox = SandboxManager(self._vfs, self.user_id)
+
+        task_id = self._sandbox.start_background(code, name, port)
+        if task_id.startswith("Error:"):
+            return task_id
+
+        return f"OK: 后台任务已启动，task_id={task_id}"
+
+    def python_task_list(self) -> str:
+        """列出所有后台 Python 任务"""
+        if not hasattr(self, "_sandbox"):
+            return "(无后台任务)"
+
+        tasks = self._sandbox.list_background_tasks()
+        if not tasks:
+            return "(无后台任务)"
+
+        lines = []
+        for task in tasks:
+            status = "运行中" if task["running"] else f"已结束(退出码:{task['exit_code']})"
+            port_info = f", 端口:{task['port']}" if task["port"] else ""
+            lines.append(f"[{task['task_id']}] {task['name']} - {status}{port_info}")
+
+        return "\n".join(lines)
+
+    def python_task_stop(self, task_id: str) -> str:
+        """停止后台任务"""
+        if not hasattr(self, "_sandbox"):
+            return "Error: 沙箱未初始化"
+
+        success = self._sandbox.stop_background(task_id)
+        if success:
+            return f"OK: 已停止任务 {task_id}"
+        return f"Error: 停止任务失败或任务不存在"
+
+    def python_task_output(self, task_id: str, lines: int = 50) -> str:
+        """获取后台任务输出"""
+        if not hasattr(self, "_sandbox"):
+            return "Error: 沙箱未初始化"
+
+        output = self._sandbox.get_task_output(task_id, lines)
+        return output if output else "(无输出)"
+
+    # ========== 搜索工具（三级架构） ==========
+
+    async def web_search(
+        self,
+        query: str,
+        level: str = "auto"
+    ) -> str:
+        """
+        网页搜索，支持三级搜索服务。
+        
+        Args:
+            query: 搜索关键词
+            level: 搜索级别
+                - "minimal": L1 极简搜索（腾讯搜狗，~1s，原始结果）
+                - "advanced": L2 高级搜索（Kimi，~15s，LLM 总结）
+                - "research": L3 研究级搜索（百度千帆，~40s，深度分析）
+                - "auto": 自动选择（默认，根据查询长度决定）
+        
+        Returns:
+            搜索结果文本
+        """
+        # 自动选择级别
+        if level == "auto":
+            query_len = len(query)
+            if query_len < 20:
+                level = "minimal"
+            elif query_len < 100:
+                level = "advanced"
+            else:
+                level = "research"
+        
+        if level == "minimal":
+            return await self._search_tencent(query)
+        elif level == "advanced":
+            return await self._search_kimi(query)
+        elif level == "research":
+            return await self._search_baidu(query)
+        else:
+            return f"Error: 未知的搜索级别 '{level}'，可选: minimal, advanced, research, auto"
+    
+    async def _search_tencent(self, query: str) -> str:
+        """
+        L1 极简搜索：腾讯搜狗
+        - 速度：~1s
+        - 返回：原始搜索结果（多条）
+        """
+        import json
+        
+        if not settings.TENCENT_SEARCH_API_KEY:
+            return "Error: 腾讯搜索 API Key 未配置（TENCENT_SEARCH_API_KEY）"
+        
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                resp = await client.post(
+                    settings.TENCENT_SEARCH_URL,
+                    headers={
+                        "Authorization": f"Bearer {settings.TENCENT_SEARCH_API_KEY}",
+                        "Content-Type": "application/json; charset=utf-8",
+                    },
+                    json={"Query": query}
+                )
+                resp.raise_for_status()
+                data = resp.json()
+                
+                if "Response" not in data:
+                    return f"Error: 响应格式异常"
+                
+                response_data = data["Response"]
+                
+                # 检查错误
+                if "Error" in response_data:
+                    return f"Error: {response_data['Error'].get('Code', 'Unknown')}: {response_data['Error'].get('Message', '')}"
+                
+                pages = response_data.get("Pages", [])
+                if not pages:
+                    return f"未找到与「{query}」相关的结果"
+                
+                # 格式化结果
+                results = []
+                for i, page in enumerate(pages[:8], 1):
+                    try:
+                        page_data = json.loads(page)
+                        title = page_data.get("title", "")
+                        passage = page_data.get("passage", "")
+                        url = page_data.get("url", "")
+                        site = page_data.get("site", "")
+                        score = page_data.get("score", 0)
+                        
+                        results.append(
+                            f"【{i}】{title}\n"
+                            f"   评分: {score:.2f} | 来源: {site}\n"
+                            f"   {passage}\n"
+                            f"   链接: {url}"
+                        )
+                    except:
+                        continue
+                
+                if not results:
+                    return f"未找到与「{query}」相关的结果"
+                
+                return f"🔍 搜索「{query}」(腾讯搜狗)\n\n" + "\n\n".join(results)
+                
+        except Exception as e:
+            return f"Error: 腾讯搜索失败: {e}"
+    
+    async def _search_kimi(self, query: str) -> str:
+        """
+        L2 高级搜索：Kimi
+        - 速度：~15s
+        - 返回：LLM 总结的搜索结果
+        """
+        if not settings.KIMI_API_KEY:
+            return "Error: Kimi API Key 未配置（KIMI_API_KEY）"
+
+        KIMI_WEB_SEARCH_TOOL = {
+            "type": "builtin_function",
+            "function": {"name": "$web_search"}
+        }
+
+        endpoint = f"{settings.KIMI_BASE_URL.rstrip('/')}/chat/completions"
+        messages = [{"role": "user", "content": query}]
+
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            for round_num in range(3):
+                try:
+                    resp = await client.post(
+                        endpoint,
+                        headers={
+                            "Content-Type": "application/json",
+                            "Authorization": f"Bearer {settings.KIMI_API_KEY}"
+                        },
+                        json={
+                            "model": settings.KIMI_MODEL,
+                            "messages": messages,
+                            "tools": [KIMI_WEB_SEARCH_TOOL]
+                        }
+                    )
+                    resp.raise_for_status()
+                    data = resp.json()
+
+                    choice = data.get("choices", [{}])[0]
+                    message = choice.get("message", {})
+                    text = message.get("content", "")
+                    tool_calls = message.get("tool_calls", [])
+
+                    if choice.get("finish_reason") != "tool_calls" or not tool_calls:
+                        return f"🔍 搜索「{query}」(Kimi)\n\n{text or '（无搜索结果）'}"
+
+                    # 有 tool_calls，继续调用搜索
+                    messages.append({
+                        "role": "assistant",
+                        "content": message.get("content", ""),
+                        "tool_calls": tool_calls
+                    })
+                    for tc in tool_calls:
+                        tid = tc.get("id", "").strip()
+                        if tid:
+                            messages.append({
+                                "role": "tool",
+                                "tool_call_id": tid,
+                                "name": tc.get("function", {}).get("name", "$web_search"),
+                                "content": tc.get("function", {}).get("arguments", "{}")
+                            })
+                except Exception as e:
+                    return f"Error: Kimi 搜索失败: {e}"
+
+        return "（搜索超时）"
+    
+    async def _search_baidu(self, query: str) -> str:
+        """
+        L3 研究级搜索：百度千帆
+        - 速度：~40s
+        - 返回：深度分析 + 引用
+        """
+        if not settings.BAIDU_SEARCH_API_KEY:
+            return "Error: 百度搜索 API Key 未配置（BAIDU_SEARCH_API_KEY）"
+        
+        try:
+            async with httpx.AsyncClient(timeout=90.0) as client:
+                resp = await client.post(
+                    settings.BAIDU_SEARCH_URL,
+                    headers={
+                        "Authorization": f"Bearer {settings.BAIDU_SEARCH_API_KEY}",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "messages": [{"role": "user", "content": query}],
+                        "stream": False,
+                        "model": "ernie-3.5-8k",
+                        "enable_deep_search": True
+                    }
+                )
+                resp.raise_for_status()
+                data = resp.json()
+                
+                if "choices" in data and len(data["choices"]) > 0:
+                    content = data["choices"][0].get("message", {}).get("content", "")
+                    return f"🔍 搜索「{query}」(百度千帆深度搜索)\n\n{content}"
+                else:
+                    return f"Error: 百度搜索响应格式异常"
+                    
+        except Exception as e:
+            return f"Error: 百度搜索失败: {e}"
+
+    # ========== 多引擎搜索（三级架构） ==========
+
+    # 搜索缓存相关方法
+    @classmethod
+    def _get_search_cache_key(cls, query: str, level: str) -> str:
+        """生成缓存 key（归一化 query + level）"""
+        normalized = query.strip().lower()
+        return hashlib.md5(f"{level}:{normalized}".encode()).hexdigest()
+
+    @classmethod
+    def _get_cached_search(cls, query: str, level: str) -> Optional[str]:
+        """检查缓存是否有效"""
+        key = cls._get_search_cache_key(query, level)
+        if key in cls._search_cache:
+            ts, result = cls._search_cache[key]
+            if time.time() - ts < SEARCH_CACHE_TTL_SECONDS:
+                return result
+            else:
+                del cls._search_cache[key]
+        return None
+
+    @classmethod
+    def _set_cached_search(cls, query: str, level: str, result: str):
+        """写入缓存（自动清理超量缓存）"""
+        key = cls._get_search_cache_key(query, level)
+        cls._search_cache[key] = (time.time(), result)
+        # 超过最大容量时清理最老的条目
+        if len(cls._search_cache) > SEARCH_CACHE_MAX_SIZE:
+            oldest_key = min(cls._search_cache, key=lambda k: cls._search_cache[k][0])
+            del cls._search_cache[oldest_key]
+
+    @classmethod
+    def get_search_cache_stats(cls) -> Dict[str, Any]:
+        """获取缓存统计"""
+        now = time.time()
+        valid = sum(1 for ts, _ in cls._search_cache.values() if now - ts < SEARCH_CACHE_TTL_SECONDS)
+        return {
+            "total_entries": len(cls._search_cache),
+            "valid_entries": valid,
+            "ttl_seconds": SEARCH_CACHE_TTL_SECONDS,
+            "max_size": SEARCH_CACHE_MAX_SIZE
+        }
+
+    @classmethod
+    def clear_search_cache(cls):
+        """清空搜索缓存"""
+        cls._search_cache.clear()
+
+    def multi_web_search(
+        self,
+        query: str,
+        level: str = "auto",
+        count: int = 8,
+        use_cache: bool = True
+    ) -> str:
+        """
+        网页搜索工具，支持三级搜索服务
+
+        Args:
+            query: 搜索查询
+            level: 搜索级别
+                - "minimal": L1 极简搜索（腾讯搜狗，~0.6s，原始结果多条来源）
+                - "advanced": L2 高级搜索（Kimi 128k，~15s，LLM 智能总结）
+                - "research": L3 研究级搜索（百度千帆，~39s，深度分析带引用）
+                - "auto": 自动选择（默认，根据查询特征智能判断）
+            count: 结果数量上限（仅 L1 使用）
+            use_cache: 是否使用缓存（默认 True，5分钟内相同查询不重复请求）
+
+        Returns:
+            搜索结果文本（包含耗时信息）
+        """
+        import time
+
+        # 自动选择级别
+        if level == "auto":
+            level = self._auto_select_search_level(query)
+
+        # 检查缓存
+        if use_cache:
+            cached_result = self._get_cached_search(query, level)
+            if cached_result:
+                return f"{cached_result}\n\n💾 (缓存命中)"
+
+        start_time = time.time()
+
+        # 根据级别调用对应搜索服务
+        if level == "minimal":
+            result = self._search_tencent_sync(query, count)
+            service_name = "腾讯搜狗"
+        elif level == "advanced":
+            result = self._search_kimi_sync(query)
+            service_name = "Kimi"
+        elif level == "research":
+            result = self._search_baidu_sync(query)
+            service_name = "百度千帆"
+        else:
+            return f"Error: 未知的搜索级别 '{level}'，可选: minimal, advanced, research, auto"
+
+        elapsed_ms = int((time.time() - start_time) * 1000)
+        elapsed_sec = elapsed_ms / 1000
+
+        # 添加耗时信息
+        if result.startswith("Error:"):
+            # 错误情况，尝试降级
+            fallback_result = self._try_fallback_search(query, level, start_time)
+            if fallback_result:
+                return fallback_result
+            return f"{result} | 耗时: {elapsed_sec:.1f}s [{service_name}]"
+
+        # 成功结果，写入缓存
+        if use_cache:
+            self._set_cached_search(query, level, result)
+
+        return f"{result}\n\n⏱️ 耗时: {elapsed_sec:.1f}s | 级别: {level} ({service_name})"
+
+    def _auto_select_search_level(self, query: str) -> str:
+        """
+        自动选择搜索级别
+
+        选择逻辑：
+        - 短查询（<20字符）→ minimal（简单问题，快速答案）
+        - 研究关键词（分析、比较、研究、深度、详细等）→ research
+        - 默认 → advanced（平衡速度和质量）
+        """
+        query_len = len(query)
+        query_lower = query.lower()
+
+        # 研究级关键词
+        research_keywords = [
+            "分析", "比较", "研究", "深度", "详细", "全面",
+            "调研", "报告", "综述", "evaluate", "compare",
+            "analyze", "research", "deep", "comprehensive"
+        ]
+
+        # 极简级关键词（适合快速查询）
+        minimal_keywords = [
+            "是什么", "定义", "多少", "何时", "who", "when",
+            "what is", "how much", "简单", "快速"
+        ]
+
+        # 检查关键词
+        for kw in research_keywords:
+            if kw in query_lower:
+                return "research"
+
+        for kw in minimal_keywords:
+            if kw in query_lower:
+                return "minimal"
+
+        # 基于长度判断
+        if query_len < 20:
+            return "minimal"
+        elif query_len > 100 or "?" in query or "？" in query:
+            return "research"
+
+        return "advanced"
+
+    def _try_fallback_search(self, query: str, failed_level: str, original_start_time: float) -> str:
+        """
+        搜索失败时尝试降级到其他级别
+
+        降级顺序：
+        - research 失败 → advanced → minimal
+        - advanced 失败 → minimal
+        - minimal 失败 → 无降级
+        """
+        import time
+
+        fallback_order = {
+            "research": ["advanced", "minimal"],
+            "advanced": ["minimal"],
+            "minimal": []
+        }
+
+        fallback_levels = fallback_order.get(failed_level, [])
+        for fallback_level in fallback_levels:
+            try:
+                if fallback_level == "minimal":
+                    result = self._search_tencent_sync(query)
+                    service_name = "腾讯搜狗(降级)"
+                elif fallback_level == "advanced":
+                    result = self._search_kimi_sync(query)
+                    service_name = "Kimi(降级)"
+                else:
+                    continue
+
+                if not result.startswith("Error:"):
+                    elapsed_sec = (time.time() - original_start_time)
+                    return f"{result}\n\n⏱️ 耗时: {elapsed_sec:.1f}s | 级别: {fallback_level} ({service_name})"
+            except Exception:
+                continue
+
+        return None  # 所有降级都失败
+
+    def _search_tencent_sync(self, query: str, count: int = 8) -> str:
+        """
+        L1 极简搜索：腾讯搜狗（同步版本）
+
+        特点：~0.6s，原始搜索结果，多条来源
+        """
+        import json
+        import asyncio
+
+        if not settings.TENCENT_SEARCH_API_KEY:
+            return "Error: 腾讯搜索 API Key 未配置（TENCENT_SEARCH_API_KEY）"
+
+        async def _async_search():
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                resp = await client.post(
+                    settings.TENCENT_SEARCH_URL,
+                    headers={
+                        "Authorization": f"Bearer {settings.TENCENT_SEARCH_API_KEY}",
+                        "Content-Type": "application/json; charset=utf-8",
+                    },
+                    json={"Query": query}
+                )
+                resp.raise_for_status()
+                data = resp.json()
+
+                if "Response" not in data:
+                    return f"Error: 响应格式异常"
+
+                response_data = data["Response"]
+
+                if "Error" in response_data:
+                    return f"Error: {response_data['Error'].get('Code', 'Unknown')}: {response_data['Error'].get('Message', '')}"
+
+                pages = response_data.get("Pages", [])
+                if not pages:
+                    return f"未找到与「{query}」相关的结果"
+
+                results = []
+                for i, page in enumerate(pages[:count], 1):
+                    try:
+                        page_data = json.loads(page)
+                        title = page_data.get("title", "")
+                        passage = page_data.get("passage", "")
+                        url = page_data.get("url", "")
+                        site = page_data.get("site", "")
+                        score = page_data.get("score", 0)
+
+                        results.append(
+                            f"【{i}】{title}\n"
+                            f"   评分: {score:.2f} | 来源: {site}\n"
+                            f"   {passage[:200]}{'...' if len(passage) > 200 else ''}\n"
+                            f"   链接: {url}"
+                        )
+                    except:
+                        continue
+
+                if not results:
+                    return f"未找到与「{query}」相关的结果"
+
+                return f"🔍 搜索「{query}」(腾讯搜狗 L1)\n\n" + "\n\n".join(results)
+
+        try:
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            try:
+                return loop.run_until_complete(_async_search())
+            finally:
+                loop.close()
+        except Exception as e:
+            return f"Error: 腾讯搜索失败: {e}"
+
+    def _search_kimi_sync(self, query: str) -> str:
+        """
+        L2 高级搜索：Kimi 128k（同步版本）
+
+        特点：~15s，LLM 智能总结
+        """
+        import asyncio
+
+        if not settings.KIMI_API_KEY:
+            return "Error: Kimi API Key 未配置（KIMI_API_KEY）"
+
+        KIMI_WEB_SEARCH_TOOL = {
+            "type": "builtin_function",
+            "function": {"name": "$web_search"}
+        }
+
+        endpoint = f"{settings.KIMI_BASE_URL.rstrip('/')}/chat/completions"
+
+        async def _async_search():
+            messages = [{"role": "user", "content": query}]
+
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                for round_num in range(3):
+                    try:
+                        resp = await client.post(
+                            endpoint,
+                            headers={
+                                "Content-Type": "application/json",
+                                "Authorization": f"Bearer {settings.KIMI_API_KEY}"
+                            },
+                            json={
+                                "model": settings.KIMI_MODEL,
+                                "messages": messages,
+                                "tools": [KIMI_WEB_SEARCH_TOOL]
+                            }
+                        )
+                        resp.raise_for_status()
+                        data = resp.json()
+
+                        choice = data.get("choices", [{}])[0]
+                        message = choice.get("message", {})
+                        text = message.get("content", "")
+                        tool_calls = message.get("tool_calls", [])
+
+                        if choice.get("finish_reason") != "tool_calls" or not tool_calls:
+                            return f"🔍 搜索「{query}」(Kimi L2)\n\n{text or '（无搜索结果）'}"
+
+                        # 有 tool_calls，继续调用搜索
+                        messages.append({
+                            "role": "assistant",
+                            "content": message.get("content", ""),
+                            "tool_calls": tool_calls
+                        })
+                        for tc in tool_calls:
+                            tid = tc.get("id", "").strip()
+                            if tid:
+                                messages.append({
+                                    "role": "tool",
+                                    "tool_call_id": tid,
+                                    "name": tc.get("function", {}).get("name", "$web_search"),
+                                    "content": tc.get("function", {}).get("arguments", "{}")
+                                })
+                    except Exception as e:
+                        return f"Error: Kimi 搜索失败: {e}"
+
+            return "（搜索超时）"
+
+        try:
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            try:
+                return loop.run_until_complete(_async_search())
+            finally:
+                loop.close()
+        except Exception as e:
+            return f"Error: Kimi 搜索失败: {e}"
+
+    def _search_baidu_sync(self, query: str) -> str:
+        """
+        L3 研究级搜索：百度千帆（同步版本）
+
+        特点：~39s，深度分析，带引用
+        """
+        import asyncio
+
+        if not settings.BAIDU_SEARCH_API_KEY:
+            return "Error: 百度搜索 API Key 未配置（BAIDU_SEARCH_API_KEY）"
+
+        async def _async_search():
+            async with httpx.AsyncClient(timeout=90.0) as client:
+                resp = await client.post(
+                    settings.BAIDU_SEARCH_URL,
+                    headers={
+                        "Authorization": f"Bearer {settings.BAIDU_SEARCH_API_KEY}",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "messages": [{"role": "user", "content": query}],
+                        "stream": False,
+                        "model": "ernie-3.5-8k",
+                        "enable_deep_search": True
+                    }
+                )
+                resp.raise_for_status()
+                data = resp.json()
+
+                if "choices" in data and len(data["choices"]) > 0:
+                    content = data["choices"][0].get("message", {}).get("content", "")
+                    return f"🔍 搜索「{query}」(百度千帆 L3 深度搜索)\n\n{content}"
+                else:
+                    return f"Error: 百度搜索响应格式异常"
+
+        try:
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            try:
+                return loop.run_until_complete(_async_search())
+            finally:
+                loop.close()
+        except Exception as e:
+            return f"Error: 百度搜索失败: {e}"
+
+    # ========== 模式切换 ==========
+
+    def switch_mode(self, mode: str, reason: str = "") -> str:
+        """切换 Agent 工作模式"""
+        valid_modes = ["learning", "code"]
+        if mode not in valid_modes:
+            return f"Error: 无效模式 {mode}，可用: {valid_modes}"
+
+        # 写入 agent/mode.md 到 COS
+        key, err = self._vfs._resolve_path("agent/mode.md")
+        if err:
+            return err
+        mode_content = f"mode: {mode}\nreason: {reason}\nupdated_at: {datetime.now().isoformat()}\n"
+
+        try:
+            self.storage.put_object(key, mode_content.encode("utf-8"))
+            return f"OK: 已切换为 {mode} 模式"
+        except Exception as e:
+            return f"Error: 切换模式失败: {e}"
+
+    # ========== 权限工具 ==========
+
+    def file_permission_ask(self, path: str, reason: str = "") -> str:
+        """
+        Agent 请求文件权限（告知用户需要什么权限）
+
+        Args:
+            path: 文件路径
+            reason: 请求权限的原因
+
+        Returns:
+            权限请求信息
+        """
+        current_perm = self._perm_service.get_permission(path)
+        default_perm = self._perm_service.get_default_permission(path)
+
+        if current_perm != default_perm:
+            # 用户已设置过特殊权限
+            return f"权限信息: 文件 {path} 当前权限为 {current_perm}（默认: {default_perm}）。如需修改权限，请使用 file_permission_grant。"
+
+        return f"权限请求: Agent 需要访问 {path}。当前默认权限: {default_perm}。原因: {reason}"
+
+    def file_permission_grant(self, path: str, permission: str) -> str:
+        """
+        设置文件权限（Agent 调用此工具让用户授予权限）
+
+        Args:
+            path: 文件路径
+            permission: 权限 ("read" | "write" | "readwrite" | "none")
+
+        Returns:
+            设置结果
+        """
+        if not Permission.is_valid(permission):
+            return f"Error: 无效权限 {permission}，可用: read/write/readwrite/none"
+
+        success = self._perm_service.grant_permission(path, permission)
+        if success:
+            return f"OK: 已设置 {path} 权限为 {permission}"
+        else:
+            return f"Error: 设置权限失败"
+
+    def file_permission_list(self) -> str:
+        """
+        列出当前用户的所有文件权限设置
+
+        Returns:
+            权限列表
+        """
+        perms = self._perm_service.list_permissions()
+        if not perms:
+            return "（无自定义权限设置，所有文件使用默认权限 readwrite）"
+
+        lines = []
+        for p in perms:
+            lines.append(f"{p.file_path}: {p.permission}")
+
+        return "\n".join(lines)
+
+    # ========== 提醒工具 ==========
+
+    def schedule_reminder(self, content: str, time_str: str) -> str:
+        """
+        创建定时提醒
+
+        Args:
+            content: 提醒内容
+            time_str: 时间字符串，格式："HH:MM"、"YYYY-MM-DD HH:MM" 或 "in N minutes"
+
+        Returns:
+            创建结果
+        """
+        scheduled_at = parse_time_string(time_str)
+        if not scheduled_at:
+            return f"Error: 无法解析时间字符串: {time_str}"
+
+        try:
+            task = create_reminder(
+                user_id=self.user_id,
+                content=content,
+                scheduled_at=scheduled_at
+            )
+            return f"OK: 已创建提醒，ID={task['id']}，时间={task['scheduled_at']}，内容={content}"
+        except Exception as e:
+            return f"Error: 创建提醒失败: {e}"
+
+    def list_reminders(self) -> str:
+        """
+        列出当前用户所有待执行的提醒
+
+        Returns:
+            提醒列表
+        """
+        try:
+            tasks = list_pending_tasks(self.user_id)
+            if not tasks:
+                return "（无待执行提醒）"
+
+            lines = []
+            for task in tasks:
+                lines.append(f"[{task['id']}] {task['scheduled_at']} - {task['content']}")
+            return "\n".join(lines)
+        except Exception as e:
+            return f"Error: 查询提醒失败: {e}"
+
+    def cancel_reminder(self, task_id: str) -> str:
+        """
+        取消提醒
+
+        Args:
+            task_id: 提醒ID
+
+        Returns:
+            取消结果
+        """
+        try:
+            task_id_int = int(task_id)
+            success = scheduler_cancel_task(task_id_int)
+            if success:
+                return f"OK: 已取消提醒 ID={task_id}"
+            else:
+                return f"Error: 提醒不存在或已取消: {task_id}"
+        except ValueError:
+            return f"Error: 无效的提醒ID: {task_id}"
+        except Exception as e:
+            return f"Error: 取消提醒失败: {e}"
+
+    def list_subagent_roles(self) -> str:
+        """
+        列出所有可用的预置子Agent角色
+
+        Returns:
+            预置角色列表及其描述
+        """
+        from services.subagent_presets import PRESET_ROLES
+        if not PRESET_ROLES:
+            return "（无可用预置角色）"
+        
+        lines = ["【可用的子Agent预置角色】\n"]
+        for name, info in PRESET_ROLES.items():
+            lines.append(f"• {name}")
+            lines.append(f"  名称：{info['name']}")
+            lines.append(f"  描述：{info['description']}\n")
+        
+        lines.append("【使用方式】")
+        lines.append("spawn_subagent(")
+        lines.append('    model="doubao-seed-2-0-pro-260215",')
+        lines.append('    reasoning_effort="high",')
+        lines.append('    task="你的任务描述",')
+        lines.append('    preset_role="角色名称"  # 使用预置角色')
+        lines.append(")")
+        lines.append("\n或自定义 system prompt：")
+        lines.append("spawn_subagent(")
+        lines.append('    model="...",')
+        lines.append('    task="...",')
+        lines.append('    custom_system_prompt="自定义的系统提示词"')
+        lines.append(")")
+        lines.append("\n可选参数：")
+        lines.append('  timeout_seconds=60   # 超时时间（秒），默认600秒')
+        lines.append('  max_retries=1        # 重试次数，默认0')
+        
+        return "\n".join(lines)
+
+    # ========== 分层配置工具 ==========
+
+    def get_config(self, key: str, channel: str = None) -> Any:
+        """
+        获取配置值，优先级：渠道配置 > 全局配置 > 默认值
+
+        Args:
+            key: 配置键名，如 "heartbeat.interval"
+            channel: 渠道标识（'web' | 'wechat'），None 表示获取全局配置
+
+        Returns:
+            配置值（类型根据配置项而定），如果不存在返回默认值
+        """
+        from models.database import AgentConfig, SessionLocal
+
+        db = SessionLocal()
+        try:
+            # 1. 尝试获取渠道配置
+            if channel:
+                config_key = f"config.{channel}.{key}"
+                config = db.query(AgentConfig).filter(AgentConfig.key == config_key).first()
+                if config and config.value:
+                    return self._parse_config_value(config.value, key)
+
+            # 2. 尝试获取全局配置
+            global_key = f"config.global.{key}"
+            config = db.query(AgentConfig).filter(AgentConfig.key == global_key).first()
+            if config and config.value:
+                return self._parse_config_value(config.value, key)
+
+            # 3. 返回默认值
+            return DEFAULT_CONFIG.get(key)
+        finally:
+            db.close()
+
+    def set_config(self, key: str, value: Any, channel: str = None, description: str = None) -> str:
+        """
+        设置配置值
+
+        Args:
+            key: 配置键名，如 "heartbeat.interval"
+            value: 配置值
+            channel: 渠道标识（'web' | 'wechat'），None 表示设置全局配置
+            description: 配置说明
+
+        Returns:
+            设置结果信息
+        """
+        from models.database import AgentConfig, SessionLocal
+
+        # 构建配置 key
+        if channel:
+            config_key = f"config.{channel}.{key}"
+        else:
+            config_key = f"config.global.{key}"
+
+        # 将值转为字符串存储
+        value_str = str(value) if not isinstance(value, str) else value
+
+        db = SessionLocal()
+        try:
+            config = db.query(AgentConfig).filter(AgentConfig.key == config_key).first()
+            if config:
+                config.value = value_str
+                config.updated_at = datetime.utcnow()
+                if description:
+                    config.description = description
+            else:
+                config = AgentConfig(
+                    key=config_key,
+                    value=value_str,
+                    channel=channel,
+                    description=description
+                )
+                db.add(config)
+            db.commit()
+            channel_str = f"渠道[{channel}]" if channel else "全局"
+            return f"OK: 已设置 {channel_str} 配置 {key}={value}"
+        except Exception as e:
+            return f"Error: 设置配置失败: {e}"
+        finally:
+            db.close()
+
+    def get_effective_config(self, channel: str = None) -> dict:
+        """
+        获取有效配置（合并全局 + 渠道）
+
+        Args:
+            channel: 渠道标识（'web' | 'wechat'），None 表示仅获取全局配置
+
+        Returns:
+            合并后的配置字典
+        """
+        from models.database import AgentConfig, SessionLocal
+
+        result = dict(DEFAULT_CONFIG)  # 从默认值开始
+
+        db = SessionLocal()
+        try:
+            # 1. 获取所有全局配置
+            global_configs = db.query(AgentConfig).filter(
+                AgentConfig.key.like("config.global.%")
+            ).all()
+
+            for config in global_configs:
+                # 提取原始 key: config.global.xxx -> xxx
+                original_key = config.key.replace("config.global.", "")
+                if config.value:
+                    result[original_key] = self._parse_config_value(config.value, original_key)
+
+            # 2. 如果指定渠道，获取渠道配置并覆盖
+            if channel:
+                channel_configs = db.query(AgentConfig).filter(
+                    AgentConfig.key.like(f"config.{channel}.%")
+                ).all()
+
+                for config in channel_configs:
+                    # 提取原始 key: config.channel.xxx -> xxx
+                    original_key = config.key.replace(f"config.{channel}.", "")
+                    if config.value:
+                        result[original_key] = self._parse_config_value(config.value, original_key)
+
+            return result
+        finally:
+            db.close()
+
+    def _parse_config_value(self, value_str: str, key: str) -> Any:
+        """
+        解析配置值字符串，根据默认值类型推断目标类型
+
+        Args:
+            value_str: 配置值字符串
+            key: 配置键名
+
+        Returns:
+            解析后的配置值
+        """
+        default_value = DEFAULT_CONFIG.get(key)
+
+        if default_value is None:
+            return value_str  # 无默认值，返回字符串
+
+        if isinstance(default_value, bool):
+            return value_str.lower() in ("true", "1", "yes")
+
+        if isinstance(default_value, int):
+            try:
+                return int(value_str)
+            except ValueError:
+                return default_value
+
+        if isinstance(default_value, float):
+            try:
+                return float(value_str)
+            except ValueError:
+                return default_value
+
+        return value_str
+
+    # ========== 配置工具（旧版，保留兼容） ==========
+
+    def config_read(self, path: str) -> str:
+        """
+        读取配置项
+
+        Args:
+            path: 配置路径，如 "heartbeat.interval" 或 "heartbeat/interval"
+
+        Returns:
+            配置值
+        """
+        # 标准化路径（将 / 转换为 .）
+        key = path.strip("/").replace("/", ".")
+
+        try:
+            from models.database import AgentConfig, SessionLocal
+
+            db = SessionLocal()
+            try:
+                config = db.query(AgentConfig).filter(AgentConfig.key == key).first()
+                if config:
+                    return config.value or ""
+                else:
+                    return f"Error: 配置项不存在: {key}"
+            finally:
+                db.close()
+        except Exception as e:
+            return f"Error: 读取配置失败: {e}"
+
+    def config_write(self, path: str, value: str) -> str:
+        """
+        写入配置项
+
+        Args:
+            path: 配置路径，如 "heartbeat.interval" 或 "heartbeat/interval"
+            value: 配置值
+
+        Returns:
+            写入结果
+        """
+        # 标准化路径（将 / 转换为 .）
+        key = path.strip("/").replace("/", ".")
+
+        try:
+            from models.database import AgentConfig, SessionLocal
+            from datetime import datetime
+
+            db = SessionLocal()
+            try:
+                config = db.query(AgentConfig).filter(AgentConfig.key == key).first()
+                if config:
+                    config.value = value
+                    config.updated_at = datetime.utcnow()
+                else:
+                    config = AgentConfig(key=key, value=value)
+                    db.add(config)
+                db.commit()
+                return f"OK: 已写入配置 {key}={value}"
+            finally:
+                db.close()
+        except Exception as e:
+            return f"Error: 写入配置失败: {e}"
+
+    def config_list(self) -> str:
+        """
+        列出所有配置项
+
+        Returns:
+            配置列表
+        """
+        try:
+            from models.database import AgentConfig, SessionLocal
+
+            db = SessionLocal()
+            try:
+                configs = db.query(AgentConfig).all()
+                if not configs:
+                    return "（无配置项）"
+
+                lines = []
+                for c in configs:
+                    lines.append(f"{c.key}={c.value}")
+                return "\n".join(lines)
+            finally:
+                db.close()
+        except Exception as e:
+            return f"Error: 列出配置失败: {e}"
+
+    # ========== 对话会话工具 ==========
+
+    def generate_summary(self, messages_json: str) -> str:
+        """
+        生成会话摘要
+
+        Args:
+            messages_json: JSON 序列化的消息列表，例如：
+                '[{"role":"user","content":"你好"},{"role":"assistant","content":"你好！"}]'
+
+        Returns:
+            生成的摘要字符串（100字以内，涵盖主要话题和关键结论）
+        """
+        import json
+        from concurrent.futures import ThreadPoolExecutor
+        from services.llm_service import LLMService
+
+        try:
+            messages = json.loads(messages_json)
+        except:
+            return "Error: Invalid messages JSON"
+
+        if not messages:
+            return "Error: Empty messages"
+
+        # 构建提示词
+        conversation_text = "\n".join([
+            f"[{msg.get('role', 'unknown')}]: {msg.get('content', '')[:200]}"
+            for msg in messages[-10:]  # 最近10条消息
+        ])
+
+        prompt = f"""请为以下对话生成一段简洁的摘要（100字以内）：
+- 涵盖主要话题
+- 包含关键结论或答案
+- 用中文回复
+
+对话内容：
+{conversation_text}
+
+摘要："""
+
+        def _run_async_in_thread():
+            async def collect_response():
+                llm = LLMService()
+                full_response = ""
+                async for chunk in llm.chat([{"role": "user", "content": prompt}], provider="deepseek"):
+                    full_response += chunk
+                return full_response.strip()
+
+            return asyncio.run(collect_response())
+
+        try:
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                future = executor.submit(_run_async_in_thread)
+                return future.result(timeout=60)
+        except Exception as e:
+            return f"Error generating summary: {e}"
+
+    def end_conversation(self, messages_json: str = None, summary: str = None) -> str:
+        """
+        结束当前会话，自动存档（无参数版本）
+
+        后端自动完成：
+        1. 读取当前用户的所有 WeChatMessage
+        2. 存入 conversation_sessions
+        3. 清理已存档的消息（可选）
+        4. 返回确认
+
+        Args:
+            messages_json: 消息列表的JSON字符串（可选，后端自动获取）
+            summary: 可选的对话摘要（可选，后端自动生成）
+
+        Returns:
+            "会话已存档，新会话已开始" 或错误信息
+        """
+        import json
+        import uuid
+        import asyncio
+
+        try:
+            from models.database import ConversationSession, SessionLocal, WeChatBinding, WeChatMessage
+            from services.wechat_service import WeChatService
+
+            # 如果调用时没传参数，后端自己获取
+            if messages_json is None:
+                binding = WeChatService().get_binding_by_user(int(self.user_id))
+                if not binding:
+                    return "Error: 未找到微信绑定，无法获取消息"
+
+                db = SessionLocal()
+                try:
+                    db_messages = db.query(WeChatMessage).filter(
+                        WeChatMessage.binding_id == binding.id
+                    ).order_by(WeChatMessage.created_at.asc()).all()
+
+                    # 转换为 messages 格式
+                    messages = []
+                    for msg in db_messages:
+                        if msg.direction == "received" and msg.content and not msg.content.startswith("{"):
+                            messages.append({"role": "user", "content": msg.content})
+                        elif msg.direction == "sent" and msg.content and not msg.content.startswith("[工具调用]") and not msg.content.startswith("{"):
+                            messages.append({"role": "assistant", "content": msg.content})
+
+                    if not messages:
+                        return "Error: 没有消息可存档"
+
+                    messages_json = json.dumps(messages)
+                finally:
+                    db.close()
+
+            # 验证messages_json是有效的JSON
+            try:
+                messages = json.loads(messages_json)
+                if not isinstance(messages, list):
+                    return "Error: messages_json 必须是消息列表"
+            except json.JSONDecodeError:
+                return "Error: messages_json 不是有效的JSON格式"
+
+            # 生成唯一会话ID
+            session_id = str(uuid.uuid4())[:16]
+
+            # 如果没提供 summary，立即调度异步生成
+            if not summary:
+                summary = "生成中..."
+                # 调度后台任务生成摘要
+                try:
+                    running_loop = asyncio.get_running_loop()
+                except RuntimeError:
+                    # 没有event loop在运行，使用 asyncio.run
+                    asyncio.run(self._generate_summary_async(session_id, messages_json))
+                else:
+                    # 已有event loop在运行，在后台调度任务
+                    if running_loop.is_running():
+                        asyncio.ensure_future(self._generate_summary_async(session_id, messages_json))
+                    else:
+                        running_loop.run_until_complete(self._generate_summary_async(session_id, messages_json))
+
+            # 提取话题（简单关键词检测）
+            topic = self._extract_topic(messages)
+
+            # 统计消息条数和估算token
+            message_count = len(messages)
+            token_count = self._estimate_tokens(messages_json)
+
+            db = SessionLocal()
+            try:
+                session = ConversationSession(
+                    session_id=session_id,
+                    user_id=int(self.user_id),
+                    messages=messages_json,
+                    summary=summary if summary else None,
+                    topic=topic,
+                    importance=3,  # 默认重要性
+                    message_count=message_count,
+                    token_count=token_count,
+                    is_archived=False
+                )
+                db.add(session)
+
+                # 更新 session_reset_at，标记新会话起点
+                from datetime import datetime
+                binding = WeChatService().get_binding_by_user(int(self.user_id))
+                if binding:
+                    # 更新 session_reset_at
+                    db_binding = db.query(WeChatBinding).filter(WeChatBinding.id == binding.id).first()
+                    if db_binding:
+                        db_binding.session_reset_at = datetime.utcnow()
+                    
+                    # 清理已存档的 WeChatMessage
+                    deleted_count = db.query(WeChatMessage).filter(
+                        WeChatMessage.binding_id == binding.id
+                    ).delete()
+                    logger.info(f"[AgentTools] Archived {deleted_count} WeChatMessage records, session_reset_at updated")
+
+                db.commit()
+
+                return "会话已存档，新会话已开始"
+            finally:
+                db.close()
+        except Exception as e:
+            return f"Error: 保存会话失败: {e}"
+
+    async def _generate_summary_async(self, session_id: str, messages_json: str):
+        """后台异步生成摘要"""
+        import asyncio
+        from models.database import SessionLocal, ConversationSession
+
+        try:
+            # 使用 run_in_executor 在线程池中执行同步 LLM 调用
+            loop = asyncio.get_event_loop()
+            summary = await loop.run_in_executor(
+                None,
+                lambda: self._generate_summary_sync(messages_json)
+            )
+
+            # 更新数据库中的摘要
+            db = SessionLocal()
+            try:
+                session = db.query(ConversationSession).filter(
+                    ConversationSession.session_id == session_id
+                ).first()
+                if session:
+                    session.summary = summary
+                    db.commit()
+                    logger.info(f"[AgentTools] Summary generated for session {session_id}")
+            finally:
+                db.close()
+        except Exception as e:
+            logger.error(f"[AgentTools] Failed to generate summary: {e}")
+
+    def _generate_summary_sync(self, messages_json: str) -> str:
+        """同步方式生成摘要（用于后台任务）"""
+        import json
+        from services.llm_service import LLMService
+
+        try:
+            messages = json.loads(messages_json)
+        except:
+            return "Error: Invalid JSON"
+
+        if not messages:
+            return "空会话"
+
+        conversation_text = "\n".join([
+            f"[{msg.get('role', 'unknown')}]: {msg.get('content', '')[:200]}"
+            for msg in messages[-10:]
+        ])
+
+        prompt = f"""请为以下对话生成一段简洁的摘要（100字以内）：
+- 涵盖主要话题
+- 包含关键结论或答案
+- 用中文回复
+
+对话内容：
+{conversation_text}
+
+摘要："""
+
+        async def collect_response():
+            llm = LLMService()
+            full_response = ""
+            async for chunk in llm.chat([{"role": "user", "content": prompt}], provider="deepseek"):
+                full_response += chunk
+            return full_response.strip()
+
+        try:
+            return asyncio.run(collect_response())
+        except Exception as e:
+            return f"Error generating summary: {e}"
+
+    def _extract_topic(self, messages: list) -> str:
+        """
+        从消息中提取话题标签（简单关键词检测）
+        """
+        import re
+        text = " ".join([
+            msg.get("content", "")[:500]
+            for msg in messages[-5:]
+        ]).lower()
+
+        if any(k in text for k in ["数学", "math", "计算", "方程", "函数", "几何"]):
+            return "math"
+        elif any(k in text for k in ["编程", "code", "python", "代码", "程序", "bug", "debug"]):
+            return "programming"
+        elif any(k in text for k in ["英语", "english", "单词", "vocabulary"]):
+            return "english"
+        elif any(k in text for k in ["物理", "physics", "力学", "电磁"]):
+            return "physics"
+        elif any(k in text for k in ["日记", "day", "今天", "日常", "生活"]):
+            return "daily"
+        else:
+            return "general"
+
+    def _estimate_tokens(self, messages_json: str) -> int:
+        """
+        估算消息的token数量（1 token ≈ 2 chars）
+        """
+        return len(messages_json) // 2
+
+    def list_conversations(self) -> str:
+        """
+        列出当前用户的所有保存的对话会话
+
+        Returns:
+            会话列表
+        """
+        try:
+            from models.database import ConversationSession, SessionLocal
+
+            db = SessionLocal()
+            try:
+                sessions = db.query(ConversationSession).filter(
+                    ConversationSession.user_id == int(self.user_id)
+                ).order_by(ConversationSession.updated_at.desc()).limit(20).all()
+
+                if not sessions:
+                    return "（无保存的对话）"
+
+                lines = []
+                for s in sessions:
+                    summary = s.summary[:40] + "..." if s.summary and len(s.summary) > 40 else (s.summary or "")
+                    # 转换为东八区时间 (UTC+8)，处理 None 情况
+                    from datetime import timedelta, datetime
+                    if s.updated_at:
+                        local_time = s.updated_at + timedelta(hours=8)
+                        time_str = local_time.strftime('%Y-%m-%d %H:%M')
+                    else:
+                        time_str = "未知时间"
+                    lines.append(f"[{s.session_id}] {time_str} (UTC+8): {summary}")
+                return "\n".join(lines)
+            finally:
+                db.close()
+        except Exception as e:
+            return f"Error: 查询会话失败: {e}"
+
+    def load_conversation(self, session_id: str) -> str:
+        """
+        根据会话ID加载对话
+
+        Args:
+            session_id: 会话ID
+
+        Returns:
+            友好的对话摘要形式，便于 Agent 理解历史上下文
+        """
+        import json
+
+        try:
+            from models.database import ConversationSession, SessionLocal
+
+            db = SessionLocal()
+            try:
+                session = db.query(ConversationSession).filter(
+                    ConversationSession.session_id == session_id,
+                    ConversationSession.user_id == int(self.user_id)
+                ).first()
+
+                if not session:
+                    return "Error: 会话不存在或无权访问"
+
+                # 更新最后访问时间
+                session.updated_at = datetime.utcnow()
+                db.commit()
+
+                # 解析消息 JSON
+                try:
+                    messages = json.loads(session.messages)
+                except (json.JSONDecodeError, TypeError):
+                    # 如果解析失败，返回原始内容
+                    return f"【历史对话】\n\n{session.messages}"
+
+                # 格式化为友好的对话摘要
+                result = "【历史对话】\n\n"
+                
+                # 限制显示的消息数量（避免太长）
+                max_messages = 20
+                if len(messages) > max_messages:
+                    result += f"（共 {len(messages)} 条消息，显示最近 {max_messages} 条）\n\n"
+                    messages = messages[-max_messages:]
+
+                for msg in messages:
+                    role = msg.get("role", "unknown")
+                    content = msg.get("content", "")
+                    
+                    # 角色标签
+                    if role == "user":
+                        role_label = "👤 用户"
+                    elif role == "assistant":
+                        role_label = "🤖 助手"
+                    else:
+                        role_label = f"📋 {role}"
+                    
+                    # 截断过长的内容
+                    if len(content) > 500:
+                        content = content[:500] + "...（内容过长已截断）"
+                    
+                    result += f"{role_label}：{content}\n\n"
+                    result += "---\n\n"
+
+                # 添加统计信息
+                total_messages = len(messages)
+                date_str = session.updated_at.strftime('%Y-%m-%d %H:%M') if session.updated_at else '未知'
+                result += f"📊 共 {total_messages} 条消息 | 最后更新：{date_str}"
+                
+                if session.topic:
+                    result += f" | 话题：{session.topic}"
+                
+                result += "\n\n💡 你可以基于这些历史上下文继续对话。"
+
+                return result
+            finally:
+                db.close()
+        except Exception as e:
+            return f"Error: 恢复会话失败: {e}"
+
+    def search_sessions(self, query: str) -> str:
+        """
+        搜索历史会话
+
+        Args:
+            query: 搜索关键词，可以是话题、摘要内容等
+
+        Returns:
+            匹配到的会话列表
+        """
+        from models.database import ConversationSession, SessionLocal
+
+        if not query or len(query.strip()) < 2:
+            return "Error: 搜索关键词至少需要2个字符"
+
+        query = query.strip()
+        db = SessionLocal()
+        try:
+            # Search in summary, topic, and message content
+            sessions = db.query(ConversationSession).filter(
+                ConversationSession.user_id == self.user_id,
+                ConversationSession.is_archived == False,
+                or_(
+                    ConversationSession.summary.ilike(f"%{query}%"),
+                    ConversationSession.topic.ilike(f"%{query}%"),
+                    ConversationSession.messages.ilike(f"%{query}%")
+                )
+            ).order_by(ConversationSession.updated_at.desc()).limit(10).all()
+
+            if not sessions:
+                return f"没有找到包含 '{query}' 的会话"
+
+            result = f"找到 {len(sessions)} 个相关会话：\n\n"
+            for s in sessions:
+                date = s.updated_at.strftime('%Y-%m-%d %H:%M') if s.updated_at else '未知'
+                topic = s.topic or '未分类'
+                summary = s.summary[:60] + "..." if s.summary and len(s.summary) > 60 else (s.summary or '无摘要')
+                result += f"━━━━━━━━━━━━━━━━━━━━\n"
+                result += f"ID: {s.session_id}\n"
+                result += f"话题: {topic} | 日期: {date}\n"
+                result += f"摘要: {summary}\n"
+                result += f"消息数: {s.message_count or 0}\n"
+
+            result += "\n输入 load_conversation(session_id='xxx') 可以加载指定会话"
+            return result
+        finally:
+            db.close()
+
+    # ========== Vision Sub-agent 工具 ==========
+
+    def spawn_subagent(
+        self,
+        model: str,
+        reasoning_effort: str,
+        task: str,
+        image_base64: Optional[str] = None,
+        image_path: Optional[str] = None,
+        custom_system_prompt: Optional[str] = None,
+        preset_role: Optional[str] = None,
+        timeout_seconds: Optional[int] = None,
+        max_retries: int = 0
+    ) -> str:
+        """
+        启动子Agent处理任务（支持视觉分析和通用任务）
+
+        Args:
+            model: 模型名称，如 "doubao-seed-2-0-pro-260215"
+            reasoning_effort: 深度思考强度，如 "high"
+            task: 任务描述
+            image_base64: 图片Base64编码（可选）
+            image_path: VFS图片路径（可选，如 "workspace/images/temp_xxx.png"）
+                       如果提供， backend会读取文件并转换为base64
+            custom_system_prompt: 自定义system prompt（可选）
+                                 如果不传，默认为视觉分析助手prompt
+                                 支持通用任务：通过传入自定义prompt实现
+            preset_role: 预置角色名称（可选），如 "code_review", "data_analysis" 等
+                        如果指定，优先使用预置角色的 system prompt
+                        可用角色通过 list_subagent_roles() 获取
+            timeout_seconds: 超时时间（秒），默认 600 秒（10分钟）
+                            对于简单任务可以设置更短（如 60-120 秒）
+            max_retries: 最大重试次数，默认 0（不重试）
+                        超时或网络错误时会自动重试
+
+        Returns:
+            子Agent的处理结果
+        """
+        # 调试：写入文件确认方法被调用（不依赖 stdout）
+        import datetime
+        with open("/tmp/spawn_subagent_debug.txt", "a") as f:
+            f.write(f"\n=== {datetime.datetime.now()} ===\n")
+            f.write(f"spawn_subagent CALLED!\n")
+            f.write(f"model={model}, reasoning_effort={reasoning_effort}\n")
+            f.write(f"task={task[:100]}...\n")
+            f.write(f"image_path={image_path}, image_base64={image_base64 is not None}\n")
+        
+        print("\n\n\n\n启动subagent！！！！！", flush=True)
+        import traceback
+        print("=== CALL STACK ===", flush=True)
+        traceback.print_stack()
+        print("==================", flush=True)
+        import json
+        import asyncio
+        import base64
+        from concurrent.futures import ThreadPoolExecutor
+        from services.llm_service import LLMService
+        from services.workspace_service import get_user_workspace_root
+
+        # 如果提供了 image_path但没有 image_base64，则读取文件并转换
+        if image_path and not image_base64:
+            # VFS路径如 "workspace/images/temp_xxx.png" 或 "/workspace/images/temp_xxx.png"
+            # 映射到COS key: feclaw/user_workspaces/{user_id}/workspace/images/...
+            cos_key = f"feclaw/user_workspaces/{self.user_id}{image_path}"
+            try:
+                from services.storage_service import StorageService
+                storage = StorageService()
+                content = storage.get_file_content(key=cos_key)
+                if not content:
+                    return f"Error: 文件不存在或读取失败 {image_path}"
+                image_base64 = base64.b64encode(content).decode("utf-8")
+            except Exception as e:
+                return f"Error: 读取图片失败 {image_path}: {e}"
+
+        # 构建消息
+        if image_base64:
+            # 带图片的消息
+            content = [
+                {
+                    "type": "image_url",
+                    "image_url": {
+                        "url": f"data:image/png;base64,{image_base64}"
+                    }
+                },
+                {
+                    "type": "text",
+                    "text": task
+                }
+            ]
+        else:
+            content = task
+
+        # 构建 system prompt（支持自定义和预置角色）
+        if preset_role:
+            # 优先使用预置角色
+            from services.subagent_presets import get_preset_role_prompt
+            system_prompt = get_preset_role_prompt(preset_role)
+            if not system_prompt:
+                return f"Error: Unknown preset_role '{preset_role}'. Available: code_review, data_analysis, content_creation, math_solver, debug_assistant, architecture"
+        elif custom_system_prompt:
+            system_prompt = custom_system_prompt
+        else:
+            system_prompt = """你是一个视觉分析助手。你会收到一个任务描述和可选的图片。
+
+你的任务：
+1. 分析收到的图片（如果有图片）
+2. 根据任务描述，返回自然语言的分析结果
+
+重要约束：
+- 不要尝试保存文件
+- 不要调用任何工具
+- 不要返回JSON或结构化数据
+- 只返回自然语言的文本分析结果
+
+示例输出格式：
+- 对于GGB请求："基于图片，我看到一个3D立方体。GGB命令：A=(0,0,0), B=(1,0,0), ..."
+- 对于解题请求："这道题是关于二次函数的... 第一步：..."
+- 对于任何视觉任务：返回发现结果的自然语言描述"""
+
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": content}
+        ]
+        
+        # 设置超时时间（默认 600 秒）
+        actual_timeout = timeout_seconds if timeout_seconds else 600
+
+        def _run_async_in_thread():
+            """使用 OpenAI SDK 调用 Doubao API（OpenAI 兼容）"""
+            from openai import OpenAI
+            
+            print(f"[SPAWN_SUBAGENT] START - model={model}, provider=doubao (OpenAI SDK), reasoning_effort={reasoning_effort}")
+            print(f"[SPAWN_SUBAGENT] messages count={len(messages)}")
+            if image_base64:
+                print(f"[SPAWN_SUBAGENT] image_base64 length={len(image_base64)}")
+            
+            # Build messages with image
+            chat_messages = []
+            for msg in messages:
+                if isinstance(msg, dict):
+                    chat_messages.append(msg)
+                else:
+                    chat_messages.append({"role": "user", "content": str(msg)})
+            
+            print(f"[SPAWN_SUBAGENT] Using OpenAI SDK...")
+            print(f"[SPAWN_SUBAGENT] Model: {model}")
+            print(f"[SPAWN_SUBAGENT] Timeout: {actual_timeout}s")
+            
+            try:
+                # Initialize OpenAI client with Doubao base_url
+                client = OpenAI(
+                    api_key=settings.DOUBAO_API_KEY,
+                    base_url="https://ark.cn-beijing.volces.com/api/v3/",
+                    timeout=float(actual_timeout)
+                )
+                
+                # Build kwargs for the call
+                kwargs = {
+                    "model": model,
+                    "messages": chat_messages,
+                    "stream": False
+                }
+                if reasoning_effort:
+                    kwargs["extra_body"] = {"reasoning_effort": reasoning_effort}
+                
+                # Make the API call
+                response = client.chat.completions.create(**kwargs)
+                
+                # Extract content
+                content = response.choices[0].message.content
+                print(f"[SPAWN_SUBAGENT] SUCCESS - response length={len(content)}")
+                return content
+                
+            except Exception as e:
+                import traceback
+                print(f"[SPAWN_SUBAGENT] OpenAI SDK Error: {type(e).__name__}: {e}")
+                traceback.print_exc()
+                raise
+
+        # 带重试的执行
+        last_error = None
+        for attempt in range(max_retries + 1):
+            try:
+                with ThreadPoolExecutor(max_workers=1) as executor:
+                    future = executor.submit(_run_async_in_thread)
+                    return future.result(timeout=actual_timeout + 10).strip()  # 给线程额外的 10 秒
+            except Exception as e:
+                last_error = e
+                error_type = type(e).__name__
+                
+                # 判断是否应该重试
+                should_retry = (
+                    max_retries > 0 and 
+                    attempt < max_retries and
+                    (error_type in ['TimeoutError', 'timeout', 'APITimeoutError', 
+                                   'ConnectionError', 'ConnectionTimeout', 
+                                   'ReadTimeout', 'ConnectTimeout'])
+                )
+                
+                if should_retry:
+                    print(f"[SPAWN_SUBAGENT] Attempt {attempt + 1}/{max_retries + 1} failed: {error_type}: {e}")
+                    print(f"[SPAWN_SUBAGENT] Retrying...")
+                    import time
+                    time.sleep(2 ** attempt)  # 指数退避
+                else:
+                    break
+        
+        # 所有重试都失败，返回错误信息
+        import traceback
+        error_msg = f"Error: spawn_subagent failed after {attempt + 1} attempt(s): {type(last_error).__name__}: {last_error}"
+        
+        # 提供更友好的错误提示
+        error_type = type(last_error).__name__
+        if 'Timeout' in error_type or 'timeout' in str(last_error):
+            error_msg += f"\n\n提示: 任务执行超时（{actual_timeout}秒）。建议："
+            error_msg += "\n1. 增加 timeout_seconds 参数（如 900 秒）"
+            error_msg += "\n2. 使用更快的模型（如 doubao-seed-2-0-lite）"
+            error_msg += "\n3. 简化任务描述"
+        elif 'Connection' in error_type or 'Network' in error_type:
+            error_msg += "\n\n提示: 网络连接失败。建议："
+            error_msg += "\n1. 检查网络连接"
+            error_msg += "\n2. 增加 max_retries 参数（如 2）"
+        
+        import colorama
+        colorama.init(autoreset=True)
+        print(colorama.Fore.RED + f"[SPAWN_SUBAGENT] Exception: {error_msg}")
+        traceback.print_exc()
+        return error_msg
+
+    def create_share_link(
+        self,
+        path: str,
+        mode: str = "share",
+        password: Optional[str] = None
+    ) -> str:
+        """
+        创建分享链接
+
+        Args:
+            path: VFS文件路径，如 "workspace/output/test.2dggb"
+            mode: "share" 生成 hash 链接 或 "path" 路径映射
+            password: 可选密码保护
+
+        Returns:
+            分享链接 URL
+        """
+        from services.share_service import create_share_link as _create_share_link
+
+        # 确保路径格式正确
+        vfs_path = path
+        if not vfs_path.startswith("/"):
+            vfs_path = f"/{vfs_path}"
+
+        result = _create_share_link(
+            vfs_path=vfs_path,
+            mode=mode,
+            password=password,
+            user_id=self.user_id,
+            expires_hours=24 * 7  # 默认7天过期
+        )
+
+        if result is None:
+            return "Error: 创建分享链接失败（可能是敏感文件或无效路径）"
+
+        return result["url"]
+
+    def generate_totp(self, description: str = "登录文件管理器") -> str:
+        """
+        生成一次性登录码（用于登录静态网站文件管理器）
+
+        当用户想要访问工作区文件管理界面时，生成一个 6 位登录码。
+        用户在 https://{hash}.feclaw.chat/files/?totp=123456 访问即可登录。
+
+        Args:
+            description: 登录用途描述，默认为"登录文件管理器"
+
+        Returns:
+            包含登录码和完整链接的提示信息
+        """
+        from services.totp_service import totp_service
+        from models.database import SessionLocal
+        from models.agent_profile import AgentProfile
+        
+        db = SessionLocal()
+        try:
+            # 查找用户的 Agent
+            agent = db.query(AgentProfile).filter(
+                AgentProfile.user_id == int(self.user_id)
+            ).first()
+            
+            if not agent:
+                # 如果没有 Agent，创建一个
+                agent = totp_service.create_agent(int(self.user_id))
+            
+            # 生成当前 TOTP 码
+            code = totp_service.generate_code(agent.totp_secret)
+            
+            # 计算过期时间
+            from datetime import datetime, timedelta
+            expire = datetime.now() + timedelta(minutes=5)
+            
+            return f"""Code: {code}
+过期时间: {expire.strftime("%Y-%m-%d %H:%M:%S")}
+面板链接: https://{agent.hash}.feclaw.lizidaren.cn/login?totp={code}
+
+以上输出具有强时效性，务必在下次重新调用此工具，以获得最新结果"""
+        finally:
+            db.close()
+
+    def return_tool(self, path: str, message: str) -> str:
+        """
+        Sub-agent 返回结果（用于 Agent 间通信）
+
+        Args:
+            path: 返回结果的文件路径
+            message: 返回的消息内容
+
+        Returns:
+            确认信息
+        """
+        # 将结果写入文件
+        result = self.file_write(path, message)
+        return f"OK: 结果已返回到 {path}"
+
+    def _get_config(self, key: str, default: str = "") -> str:
+        """获取配置项"""
+        from models.database import AgentConfig, SessionLocal
+        db = SessionLocal()
+        try:
+            config = db.query(AgentConfig).filter(AgentConfig.key == key).first()
+            return config.value if config else default
+        finally:
+            db.close()
+
+    def auto_suggest_session(self, user_input: str) -> str:
+        """
+        自动分析用户意图并建议加载相关会话
+
+        Args:
+            user_input: 用户当前输入
+
+        Returns:
+            如果应该加载会话，返回 JSON:
+            {"action": "load", "session_id": "xxx", "auto": true/false}
+
+            如果不需要加载会话，返回空字符串 ""
+        """
+        import json
+
+        # 分析意图
+        intent_result = self.analyze_intent(user_input)
+
+        try:
+            intent_data = json.loads(intent_result)
+        except:
+            return ""  # 分析失败，不干预
+
+        intent = intent_data.get("intent", "")
+        confidence = intent_data.get("confidence", 0)
+        related_session_id = intent_data.get("related_session_id")
+
+        # 只有 continue_topic 且置信度 > 0.7 才考虑自动加载
+        if intent != "continue_topic" or confidence < 0.7 or not related_session_id:
+            return ""
+
+        # 检查 auto_load 配置
+        auto_load = self._get_config("session.auto_load", "true").lower() == "true"
+
+        return json.dumps({
+            "action": "load",
+            "session_id": related_session_id,
+            "auto": auto_load,
+            "reason": intent_data.get("reason", "")
+        })
+
+    def analyze_intent(self, user_input: str) -> str:
+        """
+        分析用户意图：是否想继续某个之前的会话
+
+        Args:
+            user_input: 用户当前输入
+
+        Returns:
+            JSON格式的意图分析结果，包含:
+            - intent: "continue_topic" | "new_topic" | "unclear"
+            - confidence: 0-1 的置信度
+            - related_session_id: 可能相关的会话ID（如果有）
+            - reason: 分析理由
+        """
+        import json
+        from concurrent.futures import ThreadPoolExecutor
+        from models.database import ConversationSession, SessionLocal
+        from services.llm_service import LLMService
+
+        if not user_input or len(user_input.strip()) < 3:
+            return json.dumps({"intent": "unclear", "confidence": 0, "related_session_id": None, "reason": "输入太短"})
+
+        user_input = user_input.strip()
+        db = SessionLocal()
+        try:
+            # Get recent sessions for context
+            recent_sessions = db.query(ConversationSession).filter(
+                ConversationSession.user_id == self.user_id,
+                ConversationSession.is_archived == False
+            ).order_by(ConversationSession.updated_at.desc()).limit(5).all()
+
+            if not recent_sessions:
+                return json.dumps({"intent": "new_topic", "confidence": 1.0, "related_session_id": None, "reason": "没有历史会话"})
+
+            # Build context for LLM analysis
+            session_contexts = []
+            for s in recent_sessions:
+                topic = s.topic or '未分类'
+                summary = s.summary or '无摘要'
+                session_contexts.append(f"- session_id: {s.session_id}, topic: {topic}, summary: {summary}")
+
+            context_text = "\n".join(session_contexts)
+
+            prompt = f"""你是一个意图分析助手。用户当前输入："{user_input}"
+
+参考的历史会话：
+{context_text}
+
+请分析用户是否想继续某个之前的会话，还是想开启一个新话题。
+
+分析标准：
+- 如果用户明确提到之前讨论的内容、引用之前的话题关键词、使用"继续"、"之前"、"那个"等词汇 → continue_topic
+- 如果用户提到具体的session_id → continue_topic
+- 如果用户明显在问新问题、与之前话题无关 → new_topic
+- 意图不明确 → unclear
+
+请返回JSON格式（不带markdown代码块）：
+{{"intent": "continue_topic|new_topic|unclear", "confidence": 0.0-1.0, "related_session_id": "如果intent是continue_topic，填入最相关的session_id，否则填null", "reason": "分析理由（简短中文）"}}
+"""
+
+            llm = LLMService()
+
+            def _run_async_in_thread():
+                async def collect():
+                    result = ""
+                    async for chunk in llm.chat([{"role": "user", "content": prompt}], provider="deepseek"):
+                        result += chunk
+                    return result.strip()
+
+                return asyncio.run(collect())
+
+            try:
+                with ThreadPoolExecutor(max_workers=1) as executor:
+                    future = executor.submit(_run_async_in_thread)
+                    return future.result(timeout=30)
+            except Exception as e:
+                return json.dumps({"intent": "error", "confidence": 0, "related_session_id": None, "reason": str(e)})
+        finally:
+            db.close()
+
+    # ========== 平台公共文档加载 ==========
+
+    def load_public_docs(self, doc_name: str = "index.md") -> str:
+        """
+        从 /public/feclaw/ 加载公共文档（平台信息，不含人格设定）
+
+        平台信息由管理员维护，包含网关功能说明等。
+        不含任何人格设定、性格、Emoji。
+
+        Args:
+            doc_name: 文档名称，默认 "index.md"
+
+        Returns:
+            文档内容，如果不存在返回空字符串
+        """
+        try:
+            path = f"/public/feclaw/{doc_name}"
+            content = self._vfs.cat(path)
+            if content and not content.startswith("[Error") and not content.startswith("Error"):
+                logger.info(f"[AgentTools] Loaded public doc: {path} ({len(content)} chars)")
+                return content
+        except Exception as e:
+            logger.warning(f"[AgentTools] load_public_docs failed: {e}")
+        return ""
+
+    def build_system_prompt(self, soul_content: str = "", identity_content: str = "",
+                             user_content: str = "", memory_content: str = "",
+                             include_platform_info: bool = True) -> str:
+        """
+        构建完整的 system prompt。
+
+        层次结构：
+        1. 平台信息层（来自 /public/feclaw/index.md）- 仅含网关功能说明
+        2. 人格设定层（来自 SOUL.md）- 用户配置的人格
+        3. 身份配置层（来自 IDENTITY.md）
+        4. 用户信息层（来自 USER.md）
+        5. 长期记忆层（来自 memory/）
+
+        重要原则：
+        - 平台不植入任何人格设定、性格、Emoji
+        - 平台只插入平台相关信息（如网关功能说明）
+        - 人格设定完全来自用户配置（SOUL.md/IDENTITY.md）
+
+        Args:
+            soul_content: SOUL.md 内容（用户配置的人格）
+            identity_content: IDENTITY.md 内容
+            user_content: USER.md 内容
+            memory_content: memory/ 目录内容摘要
+            include_platform_info: 是否加载平台信息（默认 True）
+
+        Returns:
+            完整的 system prompt 字符串
+        """
+        parts = []
+
+        # 1. 平台信息层（来自 /public/feclaw/）
+        if include_platform_info:
+            platform_info = self.load_public_docs("index.md")
+            if platform_info:
+                parts.append(f"【平台信息】\n{platform_info}")
+            # tools.md 按需读取，不自动注入系统提示词
+
+        # 2. 人格设定层（来自 SOUL.md）
+        if soul_content:
+            parts.append(f"【人格设定】\n{soul_content}")
+
+        # 3. 身份配置层（来自 IDENTITY.md）
+        if identity_content:
+            parts.append(f"【身份配置】\n{identity_content}")
+
+        # 4. 用户信息层（来自 USER.md）
+        if user_content:
+            parts.append(f"【用户信息】\n{user_content}")
+
+        # 5. 长期记忆层
+        if memory_content:
+            parts.append(f"【长期记忆】\n{memory_content}")
+
+        # 默认提示（工具调用原则）
+        from datetime import datetime
+        current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        
+        default_hint = f"""【重要：工具调用原则】
+- 当需要获取信息或执行操作时，必须真正调用工具，不要编造或复用历史结果。
+- 历史消息中带有 [⚠️ 历史工具调用结果/历史错误信息] 标记的内容可能已过时，请重新调用工具确认当前状态。
+- 即使历史中某个工具曾报错，也请再次尝试调用，因为问题可能已修复。
+
+【当前时间】
+{current_time}
+
+在调用涉及时效性的工具（如 generate_totp）前，请先检查历史结果是否已过期。如果历史结果的时间戳早于当前时间，请重新调用工具。"""
+
+        if parts:
+            return "\n\n".join(parts) + "\n\n" + default_hint
+        else:
+            return default_hint

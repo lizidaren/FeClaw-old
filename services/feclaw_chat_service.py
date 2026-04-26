@@ -1,0 +1,306 @@
+"""
+FeClaw 聊天服务 - ChatService 的 Web 适配层
+
+职责：
+- 会话管理（数据库 CRUD）
+- 将 ChatService 事件流转换为 SSE 格式
+- 图片处理（保存到 VFS，通知 Agent）
+- 不重复实现聊天逻辑，调用统一的 ChatService
+"""
+import json
+import base64
+import time
+import logging
+from datetime import datetime
+from typing import AsyncGenerator, Optional
+from sqlalchemy.orm import Session
+
+from models.database import ConversationSession
+from models.chat import ChatEvent, ChatEventType
+from services.chat_service import ChatService
+from services.vfs_image_dedup import VFSImageDeduplicationService
+
+# 渠道定义
+CHANNEL_WECHAT = "wechat"
+CHANNEL_WEB = "web"
+
+logger = logging.getLogger(__name__)
+
+
+async def _download_and_save_image_to_vfs(image_url: str, user_id: int) -> Optional[str]:
+    """
+    保存图片到用户 VFS 工作区（与微信端共用相同逻辑）
+    
+    Args:
+        image_url: 图片 URL 或 data:image/...;base64,... URI
+        user_id: 用户 ID
+    
+    Returns:
+        VFS 文件路径，失败返回 None
+    """
+    if not image_url:
+        return None
+    
+    try:
+        # 处理 data URI 或直接 URL
+        if image_url.startswith('data:'):
+            # data:image/png;base64,... 格式
+            header, data = image_url.split(',', 1)
+            image_bytes = base64.b64decode(data)
+        else:
+            # 下载 URL
+            import httpx
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                response = await client.get(image_url)
+                response.raise_for_status()
+                image_bytes = response.content
+        
+        # 构建 VFS 路径
+        from services.virtual_filesystem import VirtualFileSystem
+        vfs = VirtualFileSystem(user_id=str(user_id))
+        
+        # 🔄 图片去重检查
+        dedup = VFSImageDeduplicationService(user_id=str(user_id))
+        existing_path = dedup.find_duplicate(image_bytes)
+        if existing_path:
+            # 图片已存在，直接复用
+            logger.info(f"[FeClaw] Image deduplicated: reusing {existing_path}")
+            return existing_path
+        
+        # 确保目录存在
+        images_dir = f"/workspace/images"
+        try:
+            vfs.execute(f"mkdir -p {images_dir}")
+        except:
+            pass
+        
+        # 生成文件名
+        timestamp = int(time.time() * 1000)
+        filename = f"temp_{timestamp}.png"
+        vfs_path = f"{images_dir}/{filename}"
+        
+        # 写入文件（VFS 需要 bytes）
+        from services.storage_service import StorageService
+        storage = StorageService()
+        abs_key = vfs._vpath_to_cos(vfs_path)
+        storage.upload_file(
+            file_bytes=image_bytes,
+            key=abs_key
+        )
+        
+        # 注册图片到去重清单
+        dedup.register_image(vfs_path, image_bytes)
+        
+        logger.info(f"[FeClaw] Saved image to VFS: {vfs_path}")
+        return vfs_path
+    
+    except Exception as e:
+        logger.warning(f"[FeClaw] Failed to save image to VFS: {e}")
+        return None
+
+
+class FeClawChatService:
+    """FeClaw 聊天服务 - ChatService 的 Web 适配层"""
+    
+    def __init__(self, db: Session, user_id: int):
+        self.db = db
+        self.user_id = user_id
+    
+    async def chat_stream(
+        self,
+        user_input: str,
+        session_id: Optional[str] = None,
+        image_url: Optional[str] = None
+    ) -> AsyncGenerator[str, None]:
+        """
+        流式聊天 - 调用统一的 ChatService
+        
+        Args:
+            user_input: 用户输入
+            session_id: 会话 ID（可选）
+            image_url: 图片 URL（可选，支持 base64 data URL）
+        
+        Yields:
+            SSE 格式的字符串: "event: token\ndata: {...}\n\n"
+        """
+        # 获取或创建会话
+        session = self.get_or_create_session(session_id)
+        
+        # 图片处理（与微信端相同的逻辑）
+        # 如果有图片，保存到 VFS，然后告诉 Agent 图片路径
+        actual_user_input = user_input
+        if image_url:
+            # 下载图片并保存到用户VFS工作区
+            vfs_path = await _download_and_save_image_to_vfs(image_url, self.user_id)
+            if vfs_path:
+                # 告诉Agent图片已保存的路径，Agent会用spawn_subagent处理
+                prefix = "\n【用户上传图片】\n图片路径: " + vfs_path
+                if user_input:
+                    actual_user_input = prefix + "\n\n" + user_input
+                else:
+                    actual_user_input = prefix
+                logger.info(f"[FeClaw] Image saved to VFS: {vfs_path}")
+            else:
+                # 保存失败，提示用户
+                actual_user_input = f"【图片上传失败】\n\n{user_input}" if user_input else "【图片上传失败】"
+                logger.warning(f"[FeClaw] Failed to save image to VFS")
+        
+        # 保存用户消息（如果有图片，记录图片信息）
+        if image_url:
+            self.add_message(session, "user", f"{user_input} [图片]")
+        else:
+            self.add_message(session, "user", user_input)
+        
+        # 调用统一的 ChatService（不传递 image_url，因为已经保存到 VFS）
+        chat_service = ChatService(user_id=str(self.user_id), channel=CHANNEL_WEB)
+        
+        full_response = ""
+        usage = {"input_tokens": 0, "output_tokens": 0}
+        
+        # 注意：传递处理后的 user_input（包含图片路径信息）
+        async for event in chat_service.chat(actual_user_input):
+            if event.type == ChatEventType.TEXT:
+                # 真正的流式：直接输出每个 token
+                full_response += event.content
+                yield f"event: token\ndata: {json.dumps({'content': event.content}, ensure_ascii=False)}\n\n"
+            
+            elif event.type == ChatEventType.PRE_TOOL:
+                # 工具调用前的思考（可选显示）
+                yield f"event: thinking\ndata: {json.dumps({'content': event.content}, ensure_ascii=False)}\n\n"
+            
+            elif event.type == ChatEventType.TOOL_CALL:
+                # 工具调用
+                yield f"event: tool\ndata: {json.dumps({'content': event.content, 'tool_name': event.tool_name}, ensure_ascii=False)}\n\n"
+            
+            elif event.type == ChatEventType.TOOL_RESULT:
+                # 工具结果
+                yield f"event: tool_result\ndata: {json.dumps({'content': event.content, 'tool_name': event.tool_name}, ensure_ascii=False)}\n\n"
+            
+            elif event.type == ChatEventType.DONE:
+                usage = {
+                    "input_tokens": event.metadata.get("input_tokens", 0),
+                    "output_tokens": event.metadata.get("output_tokens", 0)
+                }
+            
+            elif event.type == ChatEventType.ERROR:
+                yield f"event: error\ndata: {json.dumps({'code': 'LLM_ERROR', 'message': event.error_message}, ensure_ascii=False)}\n\n"
+                return
+        
+        # 保存 AI 回复
+        self.add_message(session, "assistant", full_response)
+        
+        # 返回完成事件
+        yield f"event: done\ndata: {json.dumps({'session_id': session.session_id, 'usage': usage}, ensure_ascii=False)}\n\n"
+    
+    def get_or_create_session(
+        self,
+        session_id: Optional[str] = None
+    ) -> ConversationSession:
+        """获取或创建会话"""
+        if session_id:
+            session = self.db.query(ConversationSession).filter(
+                ConversationSession.session_id == session_id,
+                ConversationSession.user_id == self.user_id
+            ).first()
+            
+            if session:
+                return session
+        
+        # 创建新会话
+        import uuid
+        new_session_id = session_id or f"sess_{uuid.uuid4().hex[:16]}"
+        
+        session = ConversationSession(
+            session_id=new_session_id,
+            user_id=self.user_id,
+            messages="[]",
+            created_at=datetime.utcnow(),
+            updated_at=datetime.utcnow(),
+            message_count=0
+        )
+        
+        # 渠道信息存储在 topic 字段
+        session.topic = f"[{CHANNEL_WEB}]"
+        
+        self.db.add(session)
+        self.db.commit()
+        self.db.refresh(session)
+        
+        return session
+    
+    def get_session_list(self, limit: int = 20) -> list:
+        """获取会话列表"""
+        sessions = self.db.query(ConversationSession).filter(
+            ConversationSession.user_id == self.user_id,
+            ConversationSession.is_archived == False
+        ).filter(
+            ConversationSession.topic.like(f"[{CHANNEL_WEB}]%")
+        ).order_by(
+            ConversationSession.updated_at.desc()
+        ).limit(limit).all()
+        
+        result = []
+        for session in sessions:
+            messages = json.loads(session.messages) if session.messages else []
+            first_user_msg = ""
+            for msg in messages:
+                if msg.get("role") == "user":
+                    first_user_msg = msg.get("content", "")[:50]
+                    break
+            
+            result.append({
+                "session_id": session.session_id,
+                "message_count": session.message_count,
+                "created_at": session.created_at.strftime("%Y-%m-%d %H:%M") if session.created_at else "",
+                "updated_at": session.updated_at.strftime("%Y-%m-%d %H:%M") if session.updated_at else "",
+                "first_message": first_user_msg
+            })
+        
+        return result
+    
+    def get_session(self, session_id: str) -> Optional[dict]:
+        """获取会话详情"""
+        session = self.db.query(ConversationSession).filter(
+            ConversationSession.session_id == session_id,
+            ConversationSession.user_id == self.user_id
+        ).first()
+        
+        if not session:
+            return None
+        
+        messages = json.loads(session.messages) if session.messages else []
+        
+        return {
+            "session_id": session.session_id,
+            "messages": messages,
+            "message_count": session.message_count,
+            "created_at": session.created_at.strftime("%Y-%m-%d %H:%M") if session.created_at else "",
+            "updated_at": session.updated_at.strftime("%Y-%m-%d %H:%M") if session.updated_at else ""
+        }
+    
+    def delete_session(self, session_id: str) -> bool:
+        """删除会话"""
+        session = self.db.query(ConversationSession).filter(
+            ConversationSession.session_id == session_id,
+            ConversationSession.user_id == self.user_id
+        ).first()
+        
+        if not session:
+            return False
+        
+        session.is_archived = True
+        self.db.commit()
+        return True
+    
+    def add_message(self, session: ConversationSession, role: str, content: str):
+        """添加消息到会话"""
+        messages = json.loads(session.messages) if session.messages else []
+        messages.append({
+            "role": role,
+            "content": content,
+            "timestamp": datetime.utcnow().isoformat()
+        })
+        session.messages = json.dumps(messages, ensure_ascii=False)
+        session.message_count = len(messages)
+        session.updated_at = datetime.utcnow()
+        self.db.commit()

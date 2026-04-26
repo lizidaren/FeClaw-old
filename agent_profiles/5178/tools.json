@@ -1,0 +1,23 @@
+{
+  "enabled": [
+    "file_read",
+    "file_write",
+    "file_list",
+    "file_delete",
+    "bash",
+    "web_search",
+    "switch_mode",
+    "spawn_subagent",
+    "create_share_link",
+    "memory_save",
+    "list_conversations",
+    "load_conversation",
+    "schedule_reminder",
+    "generate_totp",
+    "python_background",
+    "python_task_list",
+    "python_task_output",
+    "python_task_stop"
+  ],
+  "disabled": []
+}

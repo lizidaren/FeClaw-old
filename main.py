@@ -1,0 +1,173 @@
+"""
+FeClaw 智能体网关平台
+FastAPI 应用入口
+"""
+
+import logging
+import os
+
+# 自定义日志过滤器：过滤掉 SQL 相关日志
+class SQLFilter(logging.Filter):
+    def filter(self, record):
+        return False
+
+# 配置日志过滤器
+sql_filter = SQLFilter()
+logging.getLogger('sqlalchemy').addFilter(sql_filter)
+logging.getLogger('sqlalchemy.engine.Engine').addFilter(sql_filter)
+logging.getLogger('sqlalchemy.pool').addFilter(sql_filter)
+logging.getLogger('sqlalchemy.dialects').addFilter(sql_filter)
+logging.getLogger('sqlalchemy.orm').addFilter(sql_filter)
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from contextlib import asynccontextmanager
+import uvicorn
+from config import settings
+from models.database import init_db, SessionLocal, User
+from utils.auth import generate_salt, hash_password
+from routers import feclaw_domain, feclaw_chat, feclaw_chat_ui, static_site, workspace, wechat, oauth, console
+from routers.feclaw_domain import router as feclaw_domain_router
+from routers.feclaw_chat import router as feclaw_chat_router
+from routers.feclaw_chat_ui import router as feclaw_chat_ui_router
+from routers.wechat import ensure_message_handler
+from services.agent_init_service import ensure_default_agent_5178
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """应用生命周期管理"""
+    from services.wechat_service import wechat_service
+
+    # 启动时
+    print("Starting FeClaw Gateway...")
+
+    # 初始化数据库
+    init_db()
+    print("Database initialized")
+
+    # 创建默认管理员用户（如果不存在）
+    db = SessionLocal()
+    try:
+        admin = db.query(User).filter(User.username == "admin").first()
+        if not admin:
+            salt = generate_salt()
+            import hashlib
+            default_password = hashlib.sha256("admin".encode()).hexdigest()
+            admin = User(
+                username="admin",
+                password_hash=hash_password(default_password, salt),
+                salt=salt,
+                is_admin=True
+            )
+            db.add(admin)
+            db.commit()
+            print("Created default admin user (password: admin)")
+
+        # 创建测试用户
+        test_user = db.query(User).filter(User.username == "test").first()
+        if not test_user:
+            salt = generate_salt()
+            import hashlib
+            default_password = hashlib.sha256("test".encode()).hexdigest()
+            test_user = User(
+                username="test",
+                password_hash=hash_password(default_password, salt),
+                salt=salt,
+                is_admin=False
+            )
+            db.add(test_user)
+            db.commit()
+            print("Created test user (password: test)")
+    finally:
+        db.close()
+
+    # 创建默认 Agent 5178（如果不存在）
+    try:
+        agent_5178 = ensure_default_agent_5178()
+        if agent_5178:
+            print(f"Agent 5178 ready: hash={agent_5178.hash}, status={agent_5178.status}")
+        else:
+            print("Agent 5178 creation skipped")
+    except Exception as e:
+        print(f"Failed to create Agent 5178: {e}")
+
+    # 设置消息处理器并恢复微信 polling
+    try:
+        await ensure_message_handler()
+        print("WeChat message handler setup and polling restored")
+    except Exception as e:
+        print(f"Failed to setup WeChat message handler: {e}")
+
+    yield
+
+    # 关闭时
+    print("Shutting down FeClaw Gateway...")
+
+    # 停止所有微信 polling
+    try:
+        await wechat_service.stop_all_polling()
+        print("WeChat polling stopped")
+    except Exception as e:
+        print(f"Failed to stop WeChat polling: {e}")
+
+
+# 创建应用
+app = FastAPI(
+    title="FeClaw Gateway",
+    description="FeClaw 智能体网关平台",
+    version="1.0.0",
+    lifespan=lifespan
+)
+
+# 配置 CORS
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["Content-Type", "Content-Length", "Content-Encoding"],
+)
+
+# 注册路由
+app.include_router(feclaw_domain_router)  # FeClaw 域名专用路由
+app.include_router(feclaw_chat_router)  # FeClaw 聊天 API
+app.include_router(feclaw_chat_ui_router)  # FeClaw 聊天界面
+app.include_router(workspace.router)  # 工作区管理
+app.include_router(wechat.router)  # 微信接入
+app.include_router(static_site.router)  # 静态网站托管
+app.include_router(oauth.router)  # OAuth 认证
+app.include_router(console.router)  # 控制台 API
+
+# 静态文件服务
+app.mount("/static", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static")), name="static")
+
+# 文件管理器静态页面
+app.mount("/filemanager", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "app", "public", "filemanager"), html=True), name="filemanager")
+
+
+@app.get("/")
+async def root():
+    """根路径"""
+    return {
+        "name": "FeClaw Gateway",
+        "version": "1.0.0",
+        "status": "running"
+    }
+
+
+@app.get("/health")
+async def health():
+    """健康检查"""
+    return {"status": "healthy"}
+
+
+if __name__ == "__main__":
+    uvicorn.run(
+        "main:app",
+        host=settings.HOST,
+        port=settings.PORT,
+        reload=settings.DEBUG
+    )

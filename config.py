@@ -1,0 +1,116 @@
+"""
+FeClaw 智能体网关平台配置文件
+包含 MySQL 数据库配置、OAuth、COS 存储、域名等配置
+"""
+
+from pydantic_settings import BaseSettings
+from typing import List, Optional
+import os
+
+
+class Settings(BaseSettings):
+    """FeClaw 应用配置"""
+
+    # 服务器配置
+    HOST: str = "0.0.0.0"
+    PORT: int = 8082
+    DEBUG: bool = True
+
+    # JWT 配置
+    JWT_SECRET: str = "feclaw_secret_key_change_in_production"
+    JWT_ALGORITHM: str = "HS256"
+    JWT_EXPIRE_HOURS: int = 24 * 7  # 7天过期
+
+    # MySQL 数据库配置（预留连接信息）
+    # 注意：MySQL 可能未安装，需要确保 MySQL 服务已启动
+    MYSQL_HOST: str = "localhost"
+    MYSQL_PORT: int = 3306
+    MYSQL_USER: str = "root"
+    MYSQL_PASSWORD: str = ""  # 预留，生产环境需配置
+    MYSQL_DATABASE: str = "FeClaw"
+
+    # 数据库 URL（MySQL 格式，需要安装 pymysql）
+    # 如果 MySQL 未安装，可以临时使用 SQLite
+    DATABASE_URL: str = "mysql+pymysql://root:@localhost:3306/FeClaw"
+    # SQLite 备用配置（开发环境）
+    DATABASE_URL_FALLBACK: str = "sqlite:///data/feclaw.db"
+
+    # 使用 MySQL 还是 SQLite（生产环境建议 MySQL）
+    USE_MYSQL: bool = False  # 默认使用 SQLite，MySQL 安装后改为 True
+
+    # LLM 配置
+    ZHIPU_API_KEY: str = ""
+    DEEPSEEK_API_KEY: str = ""
+    DOUBAO_API_KEY: str = ""
+    QWEN_API_KEY: str = ""
+    DEFAULT_LLM_PROVIDER: str = "zhipuai"
+    DEFAULT_LLM_MODEL: str = "glm-4"
+    DEFAULT_FORMATTING_PROVIDER: str = "deepseek"
+
+    # Agent 模型配置
+    AGENT_LLM_PROVIDER: str = "deepseek"
+    AGENT_LLM_MODEL: str = "deepseek-chat"
+    DEFAULT_RECOGNITION_MODEL: str = "glm-4v-flash"
+
+    # OAuth Client 配置（FeClaw 作为 OAuth Client 接入 FirstEntrancePlatform）
+    OAUTH_PROVIDER_URL: str = "http://localhost:8081"
+    OAUTH_CLIENT_ID: str = "feclaw"
+    OAUTH_CLIENT_SECRET: str = "feclaw_secret"
+    OAUTH_REDIRECT_URI: str = "http://localhost:8082/api/oauth/callback"
+
+    # 腾讯云 COS 存储配置
+    TENCENT_COS_SECRET_ID: str = ""
+    TENCENT_COS_SECRET_KEY: str = ""
+    TENCENT_COS_REGION: str = "ap-guangzhou"
+    TENCENT_COS_BUCKET: str = ""
+    TENCENT_COS_APPID: str = ""
+    TENCENT_COS_PREFIX: str = "feclaw/"
+
+    # FeClaw 域名配置
+    FECLAW_DOMAIN: str = "feclaw.chat"
+    FECLAW_API_DOMAIN: str = "api.feclaw.chat"
+    FECLAW_STATIC_DOMAIN: str = "static.feclaw.chat"
+
+    # 微信配置（iLink 协议）
+    WECHAT_ILINK_BASE_URL: str = ""
+    WECHAT_ILINK_API_KEY: str = ""
+
+    # 积分配置
+    DAILY_FREE_POINTS: int = 100
+    MAX_POINTS_PER_USE: int = 10
+
+    # 文件上传配置
+    MAX_UPLOAD_SIZE: int = 50 * 1024 * 1024  # 50MB
+    ALLOWED_EXTENSIONS: List[str] = [
+        ".txt", ".pdf", ".doc", ".docx", ".xls", ".xlsx",
+        ".ppt", ".pptx", ".jpg", ".jpeg", ".png", ".gif",
+        ".mp4", ".mp3", ".wav", ".zip", ".rar"
+    ]
+
+    # 静态网站托管配置
+    STATIC_SITE_MAX_SIZE: int = 100 * 1024 * 1024  # 100MB
+    STATIC_SITE_SUBDOMAIN_LENGTH: int = 8
+
+    class Config:
+        env_file = ".env"
+        case_sensitive = True
+
+
+# 创建全局配置实例
+settings = Settings()
+
+# 获取当前目录
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+# 确保数据目录存在
+data_dir = os.path.join(BASE_DIR, "data")
+os.makedirs(data_dir, exist_ok=True)
+
+# 最终数据库 URL（根据配置选择）
+if settings.USE_MYSQL:
+    DATABASE_URL = settings.DATABASE_URL
+else:
+    DATABASE_URL = settings.DATABASE_URL_FALLBACK
+    # 确保 SQLite 数据目录存在
+    db_path = DATABASE_URL.replace("sqlite:///", "")
+    os.makedirs(os.path.dirname(db_path), exist_ok=True)

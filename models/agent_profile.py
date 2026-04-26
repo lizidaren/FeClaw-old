@@ -1,0 +1,30 @@
+"""
+AgentProfile 数据模型
+"""
+from datetime import datetime
+from sqlalchemy import Column, Integer, String, DateTime
+from models.database import Base
+
+
+class AgentProfile(Base):
+    """
+    Agent 配置表
+
+    每个 Agent 对应一个唯一的 4 位 hash
+    """
+    __tablename__ = "agent_profiles"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, nullable=False, index=True)  # 所属用户
+    hash = Column(String(4), unique=True, nullable=False, index=True)  # 4 位十六进制
+    totp_secret = Column(String(32), nullable=False)  # Base32 encoded secret
+    name = Column(String(100), default="")  # Agent 名称
+    description = Column(String(255), nullable=True)  # Agent 描述
+    status = Column(String(20), default="pending")  # pending | initialized | suspended
+    permissions = Column(String(255), default="chat,upload,session")  # 权限列表（逗号分隔）
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, nullable=True, onupdate=datetime.utcnow)
+    initialized_at = Column(DateTime, nullable=True)
+    
+    def __repr__(self):
+        return f"<AgentProfile(hash={self.hash}, user_id={self.user_id}, status={self.status})>"

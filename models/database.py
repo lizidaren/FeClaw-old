@@ -1,0 +1,291 @@
+"""
+FeClaw 数据库模型定义
+使用 SQLAlchemy ORM，支持 MySQL 和 SQLite
+"""
+
+from sqlalchemy import create_engine, Column, Integer, String, Text, Boolean, DateTime, Date, Float, ForeignKey, text, inspect, JSON, Index, Numeric
+from sqlalchemy.ext.declarative import declarative_base
+from sqlalchemy.orm import sessionmaker, relationship
+from datetime import datetime
+import os
+
+from config import settings, DATABASE_URL
+
+# 创建引擎（根据数据库类型配置）
+if DATABASE_URL.startswith("mysql"):
+    engine = create_engine(
+        DATABASE_URL,
+        pool_pre_ping=True,  # MySQL 连接池健康检查
+        pool_recycle=3600,   # MySQL 连接回收时间
+        echo=settings.DEBUG
+    )
+else:
+    # SQLite 配置
+    engine = create_engine(
+        DATABASE_URL,
+        connect_args={"check_same_thread": False},
+        echo=settings.DEBUG
+    )
+
+# 创建会话工厂
+SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+
+# 创建基类
+Base = declarative_base()
+
+
+class User(Base):
+    """用户表"""
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True, index=True)
+    username = Column(String(64), unique=True, index=True, nullable=False)
+    password_hash = Column(String(128), nullable=False)
+    salt = Column(String(64), nullable=False)
+    is_admin = Column(Boolean, default=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    # 关系
+    chat_histories = relationship("ChatHistory", back_populates="user")
+    uploaded_files = relationship("UploadedFile", back_populates="user")
+
+
+class UserWorkspace(Base):
+    """用户工作空间表"""
+    __tablename__ = "user_workspace"
+
+    user_id = Column(String(32), primary_key=True, index=True)
+    cos_bucket = Column(String(128), nullable=True)
+    cos_prefix = Column(String(256), nullable=True)
+    memory_sync_at = Column(DateTime, nullable=True)
+    updated_at = Column(DateTime, nullable=True)
+
+
+class WeChatBinding(Base):
+    """微信绑定表 - 存储用户与微信的绑定关系"""
+    __tablename__ = "wechat_binding"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    wx_openid = Column(String(64), nullable=False)
+    bot_token = Column(String(128), nullable=False)
+    ilink_bot_id = Column(String(64), nullable=True)
+    ilink_user_id = Column(String(64), nullable=True)
+    context_token = Column(String(256), nullable=True)
+    base_url = Column(String(256), nullable=True)
+    status = Column(String(32), nullable=True)
+    bound_at = Column(DateTime, nullable=True)
+    last_msg_at = Column(DateTime, nullable=True)
+    ilink_token = Column(Text, nullable=True)
+    session_reset_at = Column(DateTime, nullable=True)
+
+
+class WeChatMessage(Base):
+    """微信消息表 - 存储微信消息记录"""
+    __tablename__ = "wechat_messages"
+
+    id = Column(Integer, primary_key=True, index=True)
+    binding_id = Column(Integer, ForeignKey("wechat_binding.id"), nullable=False)
+    wx_openid = Column(String(64), nullable=False)
+    direction = Column(String(16), nullable=False)  # "sent" 或 "received"
+    content = Column(Text, nullable=False)
+    message_type = Column(String(32), nullable=True)
+    client_id = Column(String(64), nullable=True)
+    msg_id = Column(String(64), nullable=True)
+    created_at = Column(DateTime, nullable=True)
+
+
+class UploadedFile(Base):
+    """已上传文件表（用于SHA1去重）"""
+    __tablename__ = "uploaded_files"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), index=True)
+    file_key = Column(String(256), unique=True, nullable=False)
+    file_sha1 = Column(String(64), unique=True, nullable=False)
+    cos_url = Column(String(512), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    # 关系
+    user = relationship("User", back_populates="uploaded_files")
+
+
+class FilePermission(Base):
+    """文件权限表"""
+    __tablename__ = "file_permissions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(String(32), nullable=False, index=True)
+    file_path = Column(String(512), nullable=False)
+    permission = Column(String(16), nullable=False)  # "read", "write", "readwrite", "none"
+    created_at = Column(DateTime, nullable=True)
+    updated_at = Column(DateTime, nullable=True)
+
+
+class AgentConfig(Base):
+    """Agent配置表"""
+    __tablename__ = "agent_config"
+    __table_args__ = (
+        Index("idx_agent_config_hash", "agent_hash"),
+        Index("idx_agent_config_hash_channel", "agent_hash", "channel"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    key = Column(String(128), nullable=False, unique=True)
+    value = Column(Text, nullable=True)
+    agent_hash = Column(String(16))
+    channel = Column(String(32))
+    description = Column(String(255))
+    updated_at = Column(DateTime, nullable=True)
+
+
+class AgentUsageLog(Base):
+    """Agent使用日志表"""
+    __tablename__ = "agent_usage_log"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(String(32), nullable=False, index=True)
+    provider = Column(String(32), nullable=True)
+    model = Column(String(64), nullable=True)
+    input_tokens = Column(Integer, nullable=True)
+    output_tokens = Column(Integer, nullable=True)
+    cached = Column(Boolean, nullable=True)
+    cost_yuan = Column(Numeric(10, 4), nullable=True)
+    created_at = Column(DateTime, nullable=True)
+
+
+class ConversationSession(Base):
+    """对话会话表"""
+    __tablename__ = "conversation_sessions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    session_id = Column(String(64), nullable=False, unique=True, index=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    created_at = Column(DateTime, nullable=True)
+    updated_at = Column(DateTime, nullable=True)
+    messages = Column(Text, nullable=False)
+    summary = Column(Text, nullable=True)
+    topic = Column(String(64), nullable=True)
+    importance = Column(Integer, default=3)
+    message_count = Column(Integer, default=0)
+    token_count = Column(Integer, default=0)
+    is_archived = Column(Boolean, default=False)
+
+
+class ScheduledTask(Base):
+    """定时任务表"""
+    __tablename__ = "scheduled_tasks"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(String(32), nullable=False, index=True)
+    task_type = Column(String(32), nullable=False)
+    content = Column(Text, nullable=False)
+    scheduled_at = Column(DateTime, nullable=False)
+    status = Column(String(16), nullable=True)
+    created_at = Column(DateTime, nullable=True)
+    pre_generated_content = Column(Text, nullable=True)
+    pre_generate_at = Column(DateTime, nullable=True)
+    pre_status = Column(Text, nullable=True)
+    context_messages = Column(Text, nullable=True)
+    cron_expression = Column(Text, nullable=True)
+
+
+class UserPoints(Base):
+    """用户积分表"""
+    __tablename__ = "user_points"
+
+    user_id = Column(String(32), primary_key=True, index=True)
+    daily_points = Column(Integer, default=0)
+    used_today = Column(Integer, default=0)
+    last_reset = Column(Date, nullable=True)
+    updated_at = Column(DateTime, nullable=True)
+
+
+class LLMStat(Base):
+    """LLM调用统计表"""
+    __tablename__ = "llm_stats"
+
+    id = Column(Integer, primary_key=True, index=True)
+    provider = Column(String(32))
+    model = Column(String(64))
+    tokens_used = Column(Integer, default=0)
+    request_type = Column(String(32))
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class ShareMapping(Base):
+    """分享链接映射表"""
+    __tablename__ = "share_mappings"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(String(32), nullable=False)
+    vfs_path = Column(String(512), nullable=False)
+    share_hash = Column(String(16), nullable=False, index=True)
+    mode = Column(String(16), nullable=False)
+    password = Column(String(128), nullable=True)
+    created_at = Column(DateTime, nullable=True)
+    expires_at = Column(DateTime, nullable=True)
+
+
+class StaticSite(Base):
+    """静态网站表"""
+    __tablename__ = "static_sites"
+    __table_args__ = (
+        Index("idx_static_sites_user_id", "user_id"),
+        Index("idx_static_sites_subdomain", "subdomain"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(String(32), nullable=False)
+    subdomain = Column(String(63), nullable=False, unique=True)
+    root_path = Column(String(256), nullable=False)
+    status = Column(String(32), default="active")
+    custom_cname = Column(String(256), nullable=True)
+    created_at = Column(DateTime, nullable=True)
+    updated_at = Column(DateTime, nullable=True)
+
+
+class ChatHistory(Base):
+    """AI对话记录表"""
+    __tablename__ = "chat_history"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), index=True)
+    role = Column(String(16), nullable=False)  # user/assistant
+    content = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    # 关系
+    user = relationship("User", back_populates="chat_histories")
+
+
+class SystemConfig(Base):
+    """系统配置表（动态配置）"""
+    __tablename__ = "system_config"
+
+    id = Column(Integer, primary_key=True, index=True)
+    key = Column(String(128), unique=True, nullable=False)
+    value = Column(Text)
+    description = Column(Text)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+# 创建所有表
+def init_db():
+    """初始化数据库"""
+    Base.metadata.create_all(bind=engine)
+    print("Database tables created")
+
+
+# 获取数据库会话
+def get_db():
+    """获取数据库会话"""
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+# 导入 AgentProfile
+from models.agent_profile import AgentProfile
