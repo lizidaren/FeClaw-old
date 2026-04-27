@@ -9,9 +9,10 @@ from datetime import datetime
 from typing import List, Dict, Any, Optional, Tuple, AsyncGenerator
 
 from config import settings
+from models.database import SessionLocal, AgentProfile
 from services.llm_service import llm_service
 from services.agent_tools_service import AgentToolsService, Step
-from services.workspace_service import get_user_workspace_root
+from services.workspace_service import get_agent_workspace_root
 from services.message_compactor import MessageCompactor
 
 # 110K tokens 触发压缩（简单实现）
@@ -19,10 +20,47 @@ CONTEXT_LIMIT = 110000
 
 
 class AgentService:
-    def __init__(self, user_id: str):
-        self.user_id = str(user_id)
-        self.tools = AgentToolsService(user_id)
-        self.workspace_root = get_user_workspace_root(user_id)
+    def __init__(self, agent_hash: str):
+        """
+        初始化 Agent 服务
+        
+        Args:
+            agent_hash: Agent 的 4 位 hash
+        """
+        self.agent_hash = agent_hash
+        self._user_id = None
+        self._agent_profile = None
+        self.tools = AgentToolsService(agent_hash)
+        self.workspace_root = get_agent_workspace_root(agent_hash)
+    
+    @property
+    def user_id(self) -> str:
+        """获取所属用户 ID（懒加载）"""
+        if self._user_id is None:
+            db = SessionLocal()
+            try:
+                agent = db.query(AgentProfile).filter(AgentProfile.hash == self.agent_hash).first()
+                if agent:
+                    self._user_id = str(agent.user_id)
+                    self._agent_profile = agent
+                else:
+                    raise ValueError(f"Agent {self.agent_hash} not found")
+            finally:
+                db.close()
+        return self._user_id
+    
+    @property
+    def agent_profile(self) -> AgentProfile:
+        """获取 AgentProfile（懒加载）"""
+        if self._agent_profile is None:
+            db = SessionLocal()
+            try:
+                self._agent_profile = db.query(AgentProfile).filter(AgentProfile.hash == self.agent_hash).first()
+                if not self._agent_profile:
+                    raise ValueError(f"Agent {self.agent_hash} not found")
+            finally:
+                db.close()
+        return self._agent_profile
 
     async def chat(self, messages: List[Dict], stream: bool = True) -> AsyncGenerator[str, None]:
         """对话入口，自动管理上下文和工具调用"""
@@ -165,7 +203,8 @@ class AgentService:
         # 传入 self 作为 agent 参数，使 MessageCompactor 能够：
         # 1. 在压缩前发送内部消息要求保存记忆
         # 2. 调用 chat_with_tools 获取 Agent 响应
-        compressed = compactor.compact(messages, agent=self)
+        # 现在 compact() 是异步方法，可以直接 await
+        compressed = await compactor.compact(messages, agent=self)
 
         # 写入 memory.md
         original_count = len(messages)
@@ -419,7 +458,7 @@ class AgentService:
                 "function": {
                     "name": "spawn_subagent",
                     "description": "启动子Agent处理任务。通用问题解决工具，支持文本和图片输入。详见 /public/feclaw/tools/spawn_subagent.md",
-                    "parameters": {"type": "object", "properties": {"model": {"type": "string", "description": "模型: doubao-seed-2-0-lite(快速) 或 doubao-seed-2-0-pro(复杂任务)"}, "reasoning_effort": {"type": "string", "description": "思考强度: high/medium/low 或 null"}, "task": {"type": "string", "description": "任务描述"}, "image_path": {"type": "string", "description": "VFS图片路径（可选）"}, "custom_system_prompt": {"type": "string", "description": "自定义系统提示词（可选）"}, "preset_role": {"type": "string", "description": "预置角色: code_review/data_analysis等（可选）"}, "timeout_seconds": {"type": "integer", "description": "超时时间（秒），默认600秒。简单任务可设60-120秒"}, "max_retries": {"type": "integer", "description": "最大重试次数，默认0。网络不稳定时可设1-2"}}, "required": ["model", "reasoning_effort", "task"]}
+                    "parameters": {"type": "object", "properties": {"model": {"type": "string", "description": "模型: doubao-seed-2-0-lite(快速) 或 doubao-seed-2-0-pro(复杂任务)"}, "reasoning_effort": {"type": "string", "description": "思考强度: high/medium/low 或 null"}, "task": {"type": "string", "description": "任务描述"}, "image_path": {"type": "string", "description": "VFS图片路径（可选）"}, "custom_system_prompt": {"type": "string", "description": "自定义系统提示词（可选）"}, "preset_role": {"type": "string", "description": "预置角色: code_review/data_analysis等（可选）"}, "timeout_seconds": {"type": "integer", "description": "超时时间（秒），默认600秒。简单任务可设60-120秒"}, "max_retries": {"type": "integer", "description": "最大重试次数，默认0。网络不稳定时可设1-2"}, "include_stats": {"type": "boolean", "description": "是否在结果中包含执行统计（耗时、模型等），默认false"}}, "required": ["model", "reasoning_effort", "task"]}
                 }
             },
             {
@@ -478,7 +517,7 @@ class AgentService:
             "analyze_intent": ["user_input"],
             "search_sessions": ["query"],
             "auto_suggest_session": ["user_input"],
-            "spawn_subagent": ["model", "reasoning_effort", "task", "image_path", "custom_system_prompt", "preset_role", "timeout_seconds", "max_retries"],
+            "spawn_subagent": ["model", "reasoning_effort", "task", "image_path", "custom_system_prompt", "preset_role", "timeout_seconds", "max_retries", "include_stats"],
             "create_share_link": ["path", "mode"],
             "generate_totp": ["description"],
             "python_background": ["code", "name", "port"],

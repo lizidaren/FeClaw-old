@@ -217,9 +217,9 @@ memory_save(content="要保存的内容", section_title="当前状态")
         """
         return await self.pre_compact_memory_save(messages, agent)
 
-    def compact(self, messages: list[dict], agent: Any = None) -> list[dict]:
+    async def compact(self, messages: list[dict], agent: Any = None) -> list[dict]:
         """
-        压缩消息列表。
+        压缩消息列表（异步版本）。
 
         流程：
         1. 检查是否需要压缩
@@ -248,23 +248,8 @@ memory_save(content="要保存的内容", section_title="当前状态")
         pre_save_result = {"saved": False, "summary": "no_agent"}
         if agent is not None:
             try:
-                import asyncio
-                try:
-                    loop = asyncio.get_running_loop()
-                    # 如果能获取到运行中的循环，说明我们在异步上下文中
-                    # 使用 ThreadPoolExecutor 在新线程中运行
-                    import concurrent.futures
-                    with concurrent.futures.ThreadPoolExecutor() as executor:
-                        future = executor.submit(
-                            asyncio.run,
-                            self.pre_compact_memory_save(messages, agent)
-                        )
-                        pre_save_result = future.result(timeout=60)
-                except RuntimeError:
-                    # 没有运行中的事件循环，可以直接用 asyncio.run()
-                    pre_save_result = asyncio.run(
-                        self.pre_compact_memory_save(messages, agent)
-                    )
+                # 直接 await 异步方法，避免 ThreadPoolExecutor 的复杂性
+                pre_save_result = await self.pre_compact_memory_save(messages, agent)
             except Exception as e:
                 logger.warning(f"[MessageCompactor] pre_compact_memory_save failed: {e}")
                 pre_save_result = {"saved": False, "summary": str(e)}
@@ -299,7 +284,7 @@ memory_save(content="要保存的内容", section_title="当前状态")
         summaries = []
         for group in groups:
             try:
-                summary = self._summarize_group_sync(group)
+                summary = await self._summarize_group_async(group)
                 summaries.append(summary)
             except Exception as e:
                 logger.warning(f"[MessageCompactor] 摘要失败: {e}，保留原始消息")

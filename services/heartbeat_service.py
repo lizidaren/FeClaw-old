@@ -276,12 +276,24 @@ class HeartbeatService:
         workspace = os.path.expanduser("~/.openclaw/workspace")
         return os.path.join(workspace, "memory", f"{date}.md")
     
-    def append_heartbeat_to_memory(self, stats: Optional[Dict[str, Any]] = None) -> bool:
+    def append_heartbeat_to_memory(
+        self, 
+        stats: Optional[Dict[str, Any]] = None,
+        cron_total: Optional[int] = None,
+        cron_errors: Optional[int] = None,
+        note: str = "—"
+    ) -> bool:
         """
         将心跳统计追加到每日记忆文件
         
+        与 heartbeat_check.sh 使用相同的表格格式：
+        | 时间 | 后端状态 | Cron任务数 | 异常数 | 备注 |
+        
         Args:
             stats: 心跳统计数据，如果为 None 则使用上次运行结果
+            cron_total: Cron 任务总数（None 则尝试自动获取）
+            cron_errors: Cron 错误数（None 则尝试自动获取）
+            note: 备注信息
             
         Returns:
             是否成功
@@ -302,17 +314,20 @@ class HeartbeatService:
             # 构建心跳记录行
             timestamp = datetime.now().strftime("%H:%M")
             backend_status = "healthy" if stats.get("failed", 0) == 0 else "unhealthy"
-            cron_errors = stats.get("failed", 0)
             
-            heartbeat_line = f"| {timestamp} | {backend_status} | {stats.get('executed', 0)} | {stats.get('succeeded', 0)} | {cron_errors} |"
+            # 尝试获取 Cron 统计（如果未提供）
+            if cron_total is None or cron_errors is None:
+                cron_total, cron_errors = self._get_cron_stats()
+            
+            heartbeat_line = f"| {timestamp} | {backend_status} | {cron_total} | {cron_errors} | {note} |"
             
             # 检查文件是否存在
             if not os.path.exists(memory_path):
                 # 创建新文件（简单header）
                 content = f"# {datetime.now().strftime('%Y-%m-%d')} 日志\n\n"
-                content += "## 心跳记录\n\n"
-                content += "| 时间 | 后端状态 | 执行数 | 成功数 | 错误数 |\n"
-                content += "|------|----------|--------|--------|--------|\n"
+                content += "## 系统心跳记录\n\n"
+                content += "| 时间 | 后端状态 | Cron任务数 | 异常数 | 备注 |\n"
+                content += "|--------|----------|------------|--------|------|\n"
                 content += heartbeat_line + "\n"
             else:
                 # 追加到现有文件
@@ -320,10 +335,12 @@ class HeartbeatService:
                     content = f.read()
                 
                 # 如果文件没有心跳表头，先添加
-                if "## 心跳记录" not in content:
-                    content += "\n## 心跳记录\n\n"
-                    content += "| 时间 | 后端状态 | 执行数 | 成功数 | 错误数 |\n"
-                    content += "|------|----------|--------|--------|--------|\n"
+                # 使用 heartbeat_check.sh 相同的标题
+                if "## 系统心跳记录" not in content:
+                    content += "\n---\n\n"
+                    content += "## 系统心跳记录\n\n"
+                    content += "| 时间 | 后端状态 | Cron任务数 | 异常数 | 备注 |\n"
+                    content += "|--------|----------|------------|--------|------|\n"
                 
                 content += heartbeat_line + "\n"
             
@@ -336,6 +353,43 @@ class HeartbeatService:
         except Exception as e:
             print(f"[Heartbeat] Failed to append to memory: {e}")
             return False
+    
+    def _get_cron_stats(self) -> tuple:
+        """
+        获取 Cron 任务统计
+        
+        Returns:
+            (total_jobs, error_count) 元组
+        """
+        try:
+            import subprocess
+            import json
+            
+            # 调用 openclaw cron list --json
+            result = subprocess.run(
+                ["openclaw", "cron", "list", "--json"],
+                capture_output=True,
+                text=True,
+                timeout=30
+            )
+            
+            # 提取 JSON 部分（跳过日志输出）
+            output = result.stdout
+            json_start = output.find("{")
+            if json_start == -1:
+                return ("?", 0)
+            
+            json_data = json.loads(output[json_start:])
+            
+            total = json_data.get("total", 0)
+            jobs = json_data.get("jobs", [])
+            errors = sum(1 for j in jobs if j.get("state", {}).get("lastRunStatus") == "error")
+            
+            return (total, errors)
+            
+        except Exception as e:
+            print(f"[Heartbeat] Failed to get cron stats: {e}")
+            return ("?", 0)
 
 
 # ============================================================================

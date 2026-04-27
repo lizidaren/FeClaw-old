@@ -362,6 +362,121 @@ async def get_sts_credential(authorization: Optional[str] = Header(None)):
 
 # ==================== 页面路由 ====================
 
+# FeClaw 介绍页（主域名 feclaw.chat）
+LANDING_HTML = """<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FeClaw - 智能体网关平台</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            background: linear-gradient(135deg, #0f0f23 0%, #1a1a2e 100%);
+            color: #e0e0e0;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+        .container {
+            max-width: 800px;
+            text-align: center;
+        }
+        .logo {
+            width: 100px;
+            height: 100px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            border-radius: 24px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 50px;
+            margin: 0 auto 30px;
+            box-shadow: 0 10px 40px rgba(102, 126, 234, 0.3);
+        }
+        h1 {
+            font-size: 48px;
+            margin-bottom: 15px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+        .subtitle {
+            font-size: 20px;
+            color: #888;
+            margin-bottom: 40px;
+        }
+        .description {
+            font-size: 16px;
+            color: #aaa;
+            line-height: 1.8;
+            margin-bottom: 50px;
+            max-width: 600px;
+            margin-left: auto;
+            margin-right: auto;
+        }
+        .btn {
+            display: inline-block;
+            padding: 16px 40px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            text-decoration: none;
+            border-radius: 12px;
+            font-size: 18px;
+            font-weight: 600;
+            transition: all 0.3s;
+            box-shadow: 0 4px 20px rgba(102, 126, 234, 0.3);
+        }
+        .btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 30px rgba(102, 126, 234, 0.4);
+        }
+        .footer {
+            margin-top: 60px;
+            font-size: 14px;
+            color: #555;
+        }
+        .status {
+            margin-top: 30px;
+            padding: 10px 20px;
+            background: rgba(39, 174, 96, 0.1);
+            border: 1px solid rgba(39, 174, 96, 0.3);
+            border-radius: 8px;
+            display: inline-block;
+            color: #27ae60;
+            font-size: 14px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="logo">🌊</div>
+        <h1>FeClaw</h1>
+        <p class="subtitle">智能体网关平台</p>
+        <p class="description">
+            FeClaw 是一个专注于为学习提供帮助的 Agent 平台。<br>
+            在这里，你可以创建自己的 AI 助手，管理对话历史和文件。<br><br>
+            🎓 学习辅导<br>
+            💬 智能对话<br>
+            📁 文件管理<br>
+            🔗 多渠道接入（Web、微信）
+        </p>
+        <a href="/api/oauth/login" class="btn">登录控制台</a>
+        <div class="status">✨ 当前内测中</div>
+        <div class="footer">
+            Powered by FirstEntrance · 开发者: lizidaren
+        </div>
+    </div>
+</body>
+</html>
+"""
+
+
 HOME_HTML = """<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -530,9 +645,19 @@ HOME_HTML = """<!DOCTYPE html>
 
 
 @router.get("/", response_class=HTMLResponse)
-async def home():
-    """主页"""
-    return HOME_HTML
+async def home(request: Request):
+    """主页 - 根据域名返回不同页面"""
+    host = request.headers.get("host", "")
+    
+    # 判断是否为 Agent 子域名（如 5178.feclaw.chat）
+    agent_hash = extract_hash_from_host(host)
+    
+    if agent_hash:
+        # Agent 子域名：返回 Agent 控制台
+        return HOME_HTML
+    else:
+        # 主域名：返回介绍页
+        return LANDING_HTML
 
 
 LOGIN_HTML = """<!DOCTYPE html>
@@ -831,15 +956,357 @@ async def login_page():
     return LOGIN_HTML
 
 
+# ==================== Agent 初始化 API ====================
+
+class InitializeRequest(BaseModel):
+    persona: str
+    name: Optional[str] = ""
+    description: Optional[str] = ""
+
+
+@router.get("/api/agent/status")
+async def get_agent_status_api(request: Request):
+    """获取 Agent 状态"""
+    agent_hash = extract_hash_from_host(request.headers.get("host", ""))
+    if not agent_hash:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Invalid agent hash")
+    
+    db = SessionLocal()
+    try:
+        agent = db.query(AgentProfile).filter(AgentProfile.hash == agent_hash).first()
+        if not agent:
+            from fastapi import HTTPException
+            raise HTTPException(status_code=404, detail="Agent not found")
+        
+        from services.agent_init_service import agent_init_service
+        status = agent_init_service.get_agent_status(db, agent)
+        
+        return {
+            "agent_hash": agent_hash,
+            "name": agent.name,
+            "description": agent.description,
+            "status": agent.status,
+            "initialized_at": agent.initialized_at.isoformat() if agent.initialized_at else None,
+            "profile_files": status.get("profile_files", {}),
+            "vfs_directories": status.get("vfs_directories", [])
+        }
+    finally:
+        db.close()
+
+
+@router.post("/api/agent/initialize")
+async def initialize_agent_api(request: Request, body: InitializeRequest):
+    """初始化 Agent"""
+    agent_hash = extract_hash_from_host(request.headers.get("host", ""))
+    if not agent_hash:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Invalid agent hash")
+    
+    db = SessionLocal()
+    try:
+        agent = db.query(AgentProfile).filter(AgentProfile.hash == agent_hash).first()
+        if not agent:
+            from fastapi import HTTPException
+            raise HTTPException(status_code=404, detail="Agent not found")
+        
+        if agent.status == "initialized":
+            from fastapi import HTTPException
+            raise HTTPException(status_code=400, detail="Agent already initialized")
+        
+        from services.agent_init_service import agent_init_service
+        
+        # 更新 Agent 名称和描述
+        if body.name:
+            agent.name = body.name
+        if body.description:
+            agent.description = body.description
+        
+        # 初始化 Agent（创建 persona、tools.json、config.json、VFS 目录）
+        result = agent_init_service.initialize_agent(
+            db=db,
+            agent=agent,
+            persona=body.persona
+        )
+        
+        return {
+            "status": "success",
+            "message": f"Agent {agent_hash} initialized successfully",
+            "result": result
+        }
+    finally:
+        db.close()
+
+
+INITIALIZE_HTML = """<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>初始化 Agent</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            background: linear-gradient(135deg, #0f0f23 0%, #1a1a2e 100%);
+            color: #e0e0e0;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+        .container {
+            background: rgba(255,255,255,0.05);
+            border-radius: 16px;
+            padding: 40px;
+            width: 100%;
+            max-width: 700px;
+            box-shadow: 0 8px 32px rgba(0,0,0,0.3);
+        }
+        h1 {
+            font-size: 28px;
+            margin-bottom: 8px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+        .subtitle {
+            color: #888;
+            margin-bottom: 30px;
+            font-size: 14px;
+        }
+        .form-group {
+            margin-bottom: 24px;
+        }
+        label {
+            display: block;
+            margin-bottom: 8px;
+            font-weight: 500;
+            color: #ccc;
+        }
+        input[type="text"], textarea {
+            width: 100%;
+            padding: 12px 16px;
+            background: rgba(255,255,255,0.05);
+            border: 1px solid rgba(255,255,255,0.1);
+            border-radius: 8px;
+            color: #fff;
+            font-size: 14px;
+            transition: border-color 0.2s;
+        }
+        input[type="text"]:focus, textarea:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+        textarea {
+            min-height: 300px;
+            font-family: 'Monaco', 'Menlo', monospace;
+            font-size: 13px;
+            line-height: 1.6;
+            resize: vertical;
+        }
+        .hint {
+            font-size: 12px;
+            color: #666;
+            margin-top: 8px;
+        }
+        .btn {
+            width: 100%;
+            padding: 14px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            border: none;
+            border-radius: 8px;
+            color: white;
+            font-size: 16px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+        .btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(102,126,234,0.4);
+        }
+        .btn:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+            transform: none;
+        }
+        .error {
+            color: #e74c3c;
+            margin-top: 16px;
+            padding: 12px;
+            background: rgba(231,76,60,0.1);
+            border-radius: 8px;
+        }
+        .success {
+            color: #2ecc71;
+            margin-top: 16px;
+            padding: 12px;
+            background: rgba(46,204,113,0.1);
+            border-radius: 8px;
+        }
+        .loading {
+            display: inline-block;
+            width: 16px;
+            height: 16px;
+            border: 2px solid #fff;
+            border-radius: 50%;
+            border-top-color: transparent;
+            animation: spin 1s linear infinite;
+            margin-right: 8px;
+        }
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🚀 初始化 Agent</h1>
+        <p class="subtitle" id="agentHash">Agent: loading...</p>
+        
+        <form id="initForm">
+            <div class="form-group">
+                <label for="name">Agent 名称</label>
+                <input type="text" id="name" placeholder="给我的 Agent 起个名字">
+                <p class="hint">可选，默认使用 Agent hash 作为名称</p>
+            </div>
+            
+            <div class="form-group">
+                <label for="description">描述</label>
+                <input type="text" id="description" placeholder="一句话介绍这个 Agent">
+                <p class="hint">可选，帮助你和他人了解这个 Agent 的用途</p>
+            </div>
+            
+            <div class="form-group">
+                <label for="persona">人格设定</label>
+                <textarea id="persona" placeholder="定义 Agent 的行为、能力和风格..."></textarea>
+                <p class="hint">使用 Markdown 格式，支持标题、列表、代码块等</p>
+            </div>
+            
+            <button type="submit" class="btn" id="submitBtn">初始化 Agent</button>
+        </form>
+        
+        <div id="message"></div>
+    </div>
+    
+    <script>
+        const hashElement = document.getElementById('agentHash');
+        const form = document.getElementById('initForm');
+        const message = document.getElementById('message');
+        const submitBtn = document.getElementById('submitBtn');
+        
+        // 从域名提取 agent hash
+        const host = window.location.host;
+        const hashMatch = host.match(/^([a-f0-9]{4})\./);
+        const agentHash = hashMatch ? hashMatch[1] : null;
+        
+        if (agentHash) {
+            hashElement.textContent = `Agent: ${agentHash}`;
+            checkStatus();
+        } else {
+            hashElement.textContent = '无法识别 Agent';
+            submitBtn.disabled = true;
+        }
+        
+        async function checkStatus() {
+            try {
+                const res = await fetch('/api/agent/status');
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data.status === 'initialized') {
+                        message.innerHTML = '<div class="success">✅ Agent 已初始化，正在跳转到聊天页面...</div>';
+                        setTimeout(() => {
+                            window.location.href = '/chat';
+                        }, 2000);
+                    } else {
+                        // 加载默认 persona
+                        loadDefaultPersona();
+                    }
+                }
+            } catch (e) {
+                console.error('Status check failed:', e);
+            }
+        }
+        
+        async function loadDefaultPersona() {
+            const defaultPersona = `# FeClaw 助手
+
+我是一个智能助手，帮助你完成各种任务。
+
+## 核心能力
+
+1. **文件操作**: 读写 workspace 目录下的文件
+2. **对话管理**: 支持多轮对话、上下文压缩、会话保存
+3. **工具调用**: 支持文件读写、bash 命令、网页搜索等
+4. **子Agent**: 可启动子 Agent 处理复杂任务
+
+## 使用规范
+
+- 文件操作限制在 workspace 目录内
+- 重要信息应保存到 memory/ 目录
+- 可以使用 create_share_link 分享文件
+
+## 工作模式
+
+- **learning**: 学习模式，适合信息收集和整理
+- **code**: 编码模式，适合编程任务
+`;
+            document.getElementById('persona').value = defaultPersona;
+        }
+        
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            
+            const name = document.getElementById('name').value.trim();
+            const description = document.getElementById('description').value.trim();
+            const persona = document.getElementById('persona').value.trim();
+            
+            if (!persona) {
+                message.innerHTML = '<div class="error">请填写人格设定</div>';
+                return;
+            }
+            
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = '<span class="loading"></span>初始化中...';
+            message.innerHTML = '';
+            
+            try {
+                const res = await fetch('/api/agent/initialize', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ name, description, persona })
+                });
+                
+                const data = await res.json();
+                
+                if (res.ok) {
+                    message.innerHTML = '<div class="success">✅ 初始化成功！正在跳转到聊天页面...</div>';
+                    setTimeout(() => {
+                        window.location.href = '/chat';
+                    }, 2000);
+                } else {
+                    message.innerHTML = `<div class="error">❌ 初始化失败: ${data.detail || JSON.stringify(data)}</div>`;
+                    submitBtn.disabled = false;
+                    submitBtn.textContent = '初始化 Agent';
+                }
+            } catch (e) {
+                message.innerHTML = `<div class="error">❌ 网络错误: ${e.message}</div>`;
+                submitBtn.disabled = false;
+                submitBtn.textContent = '初始化 Agent';
+            }
+        });
+    </script>
+</body>
+</html>
+"""
+
+
 @router.get("/initialize", response_class=HTMLResponse)
-async def initialize_redirect(request: Request):
-    """初始化页面 - 重定向到登录页（向后兼容）"""
-    # 保留 URL 参数（如 totp）
-    query_string = request.url.query
-    redirect_url = "/login"
-    if query_string:
-        redirect_url += "?" + query_string
-    return RedirectResponse(url=redirect_url, status_code=302)
+async def initialize_page(request: Request):
+    """初始化页面"""
+    return INITIALIZE_HTML
 
 
 FILES_HTML = """<!DOCTYPE html>
@@ -1472,12 +1939,15 @@ async def files(path: str = ""):
 # ==================== 配置管理 API ====================
 
 @router.get("/api/settings")
-async def get_settings_api(authorization: Optional[str] = Header(None)):
+async def get_settings_api(request: Request, authorization: Optional[str] = Header(None)):
     """获取所有配置"""
-    user_id = await get_user_from_jwt(authorization)
+    agent_hash = extract_hash_from_host(request.headers.get("host", ""))
+    if not agent_hash:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Invalid agent hash")
 
     from services.agent_tools_service import AgentToolsService
-    service = AgentToolsService(user_id)
+    service = AgentToolsService(agent_hash)
 
     # 获取全局配置
     global_config = service.get_effective_config()
@@ -1502,14 +1972,17 @@ class SettingsUpdateRequest(BaseModel):
 
 
 @router.put("/api/settings")
-async def update_settings_api(request: SettingsUpdateRequest, authorization: Optional[str] = Header(None)):
+async def update_settings_api(request: Request, body: SettingsUpdateRequest, authorization: Optional[str] = Header(None)):
     """更新配置"""
-    user_id = await get_user_from_jwt(authorization)
+    agent_hash = extract_hash_from_host(request.headers.get("host", ""))
+    if not agent_hash:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Invalid agent hash")
 
     from services.agent_tools_service import AgentToolsService
-    service = AgentToolsService(user_id)
+    service = AgentToolsService(agent_hash)
 
-    result = service.set_config(request.key, request.value, request.channel)
+    result = service.set_config(body.key, body.value, body.channel)
 
     if result.startswith("Error"):
         from fastapi import HTTPException

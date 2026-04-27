@@ -16,8 +16,7 @@
     "generate_totp",
     "python_background",
     "python_task_list",
-    "python_task_output",
-    "python_task_stop"
+    "python_task_output"
   ],
   "disabled": []
 }

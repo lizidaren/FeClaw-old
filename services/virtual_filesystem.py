@@ -124,22 +124,41 @@ class VirtualFileSystem:
     DATE_FORMAT = "%b %d %H:%M"
     DATE_FORMAT_YEAR = "%b %d  %Y"
 
-    def __init__(self, user_id: str, storage_service=None, agent_id: str = None):
+    def __init__(self, user_id: str = None, storage_service=None, agent_id: str = None, agent_hash: str = None):
         """
         初始化虚拟文件系统
 
         Args:
-            user_id: 用户 ID
+            user_id: 用户 ID（向后兼容，或从 agent_hash 获取）
             storage_service: 可选的存储服务实例（用于测试）
-            agent_id: 可选的 Agent ID（4 位 hash），用于 Agent 绑定
+            agent_id: 可选的 Agent ID（4 位 hash），用于 Agent 绑定（已弃用，使用 agent_hash）
+            agent_hash: Agent 的 4 位 hash（推荐）
         """
-        self.user_id = str(user_id)
-        self.agent_id = agent_id  # Agent 4 位 hash，用于 Agent 绑定
+        # 支持 agent_hash 参数（推荐）
+        if agent_hash:
+            self.agent_id = agent_hash
+        elif agent_id:
+            self.agent_id = agent_id
+        else:
+            self.agent_id = None
+        
+        # 如果没有 user_id 但有 agent_hash，从数据库获取
+        if user_id is None and self.agent_id:
+            from models.database import SessionLocal, AgentProfile
+            db = SessionLocal()
+            try:
+                agent = db.query(AgentProfile).filter(AgentProfile.hash == self.agent_id).first()
+                if agent:
+                    user_id = str(agent.user_id)
+            finally:
+                db.close()
+        
+        self.user_id = str(user_id) if user_id else ""
 
         # 根据 agent_id 设置 base_path
-        if agent_id:
+        if self.agent_id:
             # Agent 绑定模式：路径格式为 agents/{agent_id}/
-            self.base_path = f"{settings.TENCENT_COS_PREFIX}agents/{agent_id}/"
+            self.base_path = f"{settings.TENCENT_COS_PREFIX}agents/{self.agent_id}/"
         else:
             # 用户模式：路径格式为 user_workspaces/{user_id}/
             self.base_path = f"feclaw/user_workspaces/{self.user_id}/"

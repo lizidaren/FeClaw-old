@@ -62,11 +62,15 @@ class UserWorkspace(Base):
 
 
 class WeChatBinding(Base):
-    """微信绑定表 - 存储用户与微信的绑定关系"""
+    """微信绑定表 - 存储 Agent 与微信的绑定关系（一个微信用户绑定一个 Agent）"""
     __tablename__ = "wechat_binding"
+    __table_args__ = (
+        Index("idx_wechat_binding_agent_hash", "agent_hash"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
-    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)  # 所属用户（从 AgentProfile 获取）
+    agent_hash = Column(String(4), nullable=False, index=True)  # 绑定的 Agent hash
     wx_openid = Column(String(64), nullable=False)
     bot_token = Column(String(128), nullable=False)
     ilink_bot_id = Column(String(64), nullable=True)
@@ -81,11 +85,15 @@ class WeChatBinding(Base):
 
 
 class WeChatMessage(Base):
-    """微信消息表 - 存储微信消息记录"""
+    """微信消息表 - 存储微信消息记录（按 Agent 隔离）"""
     __tablename__ = "wechat_messages"
+    __table_args__ = (
+        Index("idx_wechat_messages_agent_hash", "agent_hash"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     binding_id = Column(Integer, ForeignKey("wechat_binding.id"), nullable=False)
+    agent_hash = Column(String(4), nullable=False, index=True)  # Agent hash（便于查询）
     wx_openid = Column(String(64), nullable=False)
     direction = Column(String(16), nullable=False)  # "sent" 或 "received"
     content = Column(Text, nullable=False)
@@ -111,11 +119,15 @@ class UploadedFile(Base):
 
 
 class FilePermission(Base):
-    """文件权限表"""
+    """文件权限表（按 Agent 隔离）"""
     __tablename__ = "file_permissions"
+    __table_args__ = (
+        Index("idx_file_permissions_agent_hash", "agent_hash"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
-    user_id = Column(String(32), nullable=False, index=True)
+    user_id = Column(String(32), nullable=False, index=True)  # 所属用户（从 AgentProfile 获取）
+    agent_hash = Column(String(4), nullable=False, index=True)  # Agent hash
     file_path = Column(String(512), nullable=False)
     permission = Column(String(16), nullable=False)  # "read", "write", "readwrite", "none"
     created_at = Column(DateTime, nullable=True)
@@ -140,11 +152,15 @@ class AgentConfig(Base):
 
 
 class AgentUsageLog(Base):
-    """Agent使用日志表"""
+    """Agent使用日志表（按 Agent 隔离）"""
     __tablename__ = "agent_usage_log"
+    __table_args__ = (
+        Index("idx_agent_usage_log_agent_hash", "agent_hash"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
-    user_id = Column(String(32), nullable=False, index=True)
+    user_id = Column(String(32), nullable=False, index=True)  # 所属用户（从 AgentProfile 获取）
+    agent_hash = Column(String(4), nullable=False, index=True)  # Agent hash
     provider = Column(String(32), nullable=True)
     model = Column(String(64), nullable=True)
     input_tokens = Column(Integer, nullable=True)
@@ -155,12 +171,16 @@ class AgentUsageLog(Base):
 
 
 class ConversationSession(Base):
-    """对话会话表"""
+    """对话会话表（按 Agent 隔离）"""
     __tablename__ = "conversation_sessions"
+    __table_args__ = (
+        Index("idx_conversation_sessions_agent_hash", "agent_hash"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     session_id = Column(String(64), nullable=False, unique=True, index=True)
-    user_id = Column(Integer, nullable=False, index=True)
+    user_id = Column(Integer, nullable=False, index=True)  # 所属用户（从 AgentProfile 获取）
+    agent_hash = Column(String(4), nullable=False, index=True)  # Agent hash
     created_at = Column(DateTime, nullable=True)
     updated_at = Column(DateTime, nullable=True)
     messages = Column(Text, nullable=False)
@@ -173,11 +193,15 @@ class ConversationSession(Base):
 
 
 class ScheduledTask(Base):
-    """定时任务表"""
+    """定时任务表（按 Agent 隔离）"""
     __tablename__ = "scheduled_tasks"
+    __table_args__ = (
+        Index("idx_scheduled_tasks_agent_hash", "agent_hash"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
-    user_id = Column(String(32), nullable=False, index=True)
+    user_id = Column(String(32), nullable=False, index=True)  # 所属用户（从 AgentProfile 获取）
+    agent_hash = Column(String(4), nullable=False, index=True)  # Agent hash
     task_type = Column(String(32), nullable=False)
     content = Column(Text, nullable=False)
     scheduled_at = Column(DateTime, nullable=False)
@@ -214,11 +238,15 @@ class LLMStat(Base):
 
 
 class ShareMapping(Base):
-    """分享链接映射表"""
+    """分享链接映射表（按 Agent 隔离）"""
     __tablename__ = "share_mappings"
+    __table_args__ = (
+        Index("idx_share_mappings_agent_hash", "agent_hash"),
+    )
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    user_id = Column(String(32), nullable=False)
+    user_id = Column(String(32), nullable=False)  # 所属用户（从 AgentProfile 获取）
+    agent_hash = Column(String(4), nullable=False, index=True)  # Agent hash
     vfs_path = Column(String(512), nullable=False)
     share_hash = Column(String(16), nullable=False, index=True)
     mode = Column(String(16), nullable=False)
@@ -246,11 +274,15 @@ class StaticSite(Base):
 
 
 class ChatHistory(Base):
-    """AI对话记录表"""
+    """AI对话记录表（按 Agent 隔离）"""
     __tablename__ = "chat_history"
+    __table_args__ = (
+        Index("idx_chat_history_agent_hash", "agent_hash"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
-    user_id = Column(Integer, ForeignKey("users.id"), index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), index=True)  # 所属用户（从 AgentProfile 获取）
+    agent_hash = Column(String(4), nullable=False, index=True)  # Agent hash
     role = Column(String(16), nullable=False)  # user/assistant
     content = Column(Text, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)

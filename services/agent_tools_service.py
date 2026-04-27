@@ -4,7 +4,7 @@ Agent 工具服务
 """
 
 # 模块加载时立即打印，确认模块被正确加载
-print("=== agent_tools_service.py LOADED (2026-04-19 18:59) ===", flush=True)
+print("=== agent_tools_service.py LOADED (2026-04-26 18:15) ===", flush=True)
 
 import os
 import re
@@ -22,6 +22,7 @@ from typing import List, Dict, Any, Optional
 nest_asyncio.apply()
 
 from config import settings
+from models.database import SessionLocal, AgentProfile
 from services.virtual_filesystem import VirtualFileSystem
 from services.permission_service import PermissionService, Permission
 from services.scheduler_service import (
@@ -68,12 +69,49 @@ class AgentToolsService:
     # 类级搜索缓存：所有实例共享
     _search_cache: Dict[str, tuple] = {}
 
-    def __init__(self, user_id: str):
-        self.user_id = str(user_id)
-        self.base_path = f"feclaw/user_workspaces/{self.user_id}/"
-        self._vfs = VirtualFileSystem(self.user_id)
+    def __init__(self, agent_hash: str):
+        """
+        初始化 Agent 工具服务
+        
+        Args:
+            agent_hash: Agent 的 4 位 hash
+        """
+        self.agent_hash = agent_hash
+        self._user_id = None
+        self._agent_profile = None
+        self.base_path = f"feclaw/agents/{self.agent_hash}/"
+        self._vfs = VirtualFileSystem(agent_hash=agent_hash)
         self._storage = None
-        self._perm_service = PermissionService(self.user_id)
+        self._perm_service = PermissionService(agent_hash)
+    
+    @property
+    def user_id(self) -> str:
+        """获取所属用户 ID（懒加载）"""
+        if self._user_id is None:
+            db = SessionLocal()
+            try:
+                agent = db.query(AgentProfile).filter(AgentProfile.hash == self.agent_hash).first()
+                if agent:
+                    self._user_id = str(agent.user_id)
+                    self._agent_profile = agent
+                else:
+                    raise ValueError(f"Agent {self.agent_hash} not found")
+            finally:
+                db.close()
+        return self._user_id
+    
+    @property
+    def agent_profile(self) -> AgentProfile:
+        """获取 AgentProfile（懒加载）"""
+        if self._agent_profile is None:
+            db = SessionLocal()
+            try:
+                self._agent_profile = db.query(AgentProfile).filter(AgentProfile.hash == self.agent_hash).first()
+                if not self._agent_profile:
+                    raise ValueError(f"Agent {self.agent_hash} not found")
+            finally:
+                db.close()
+        return self._agent_profile
 
     @property
     def storage(self):
@@ -444,7 +482,8 @@ class AgentToolsService:
     async def web_search(
         self,
         query: str,
-        level: str = "auto"
+        level: str = "auto",
+        use_cache: bool = True
     ) -> str:
         """
         网页搜索，支持三级搜索服务。
@@ -456,10 +495,13 @@ class AgentToolsService:
                 - "advanced": L2 高级搜索（Kimi，~15s，LLM 总结）
                 - "research": L3 研究级搜索（百度千帆，~40s，深度分析）
                 - "auto": 自动选择（默认，根据查询长度决定）
+            use_cache: 是否使用缓存（默认 True）
         
         Returns:
             搜索结果文本
         """
+        import time
+        
         # 自动选择级别
         if level == "auto":
             query_len = len(query)
@@ -470,14 +512,43 @@ class AgentToolsService:
             else:
                 level = "research"
         
+        # 检查缓存
+        if use_cache:
+            cached_result = self._get_cached_search(query, level)
+            if cached_result:
+                return f"{cached_result}\n\n💾 (缓存命中)"
+        
+        start_time = time.time()
+        result = None
+        service_name = ""
+        
         if level == "minimal":
-            return await self._search_tencent(query)
+            result = await self._search_tencent(query)
+            service_name = "腾讯搜狗"
         elif level == "advanced":
-            return await self._search_kimi(query)
+            result = await self._search_kimi(query)
+            service_name = "Kimi"
         elif level == "research":
-            return await self._search_baidu(query)
+            result = await self._search_baidu(query)
+            service_name = "百度千帆"
         else:
             return f"Error: 未知的搜索级别 '{level}'，可选: minimal, advanced, research, auto"
+        
+        elapsed_sec = (time.time() - start_time)
+        
+        # 检查结果，失败时尝试降级
+        if result.startswith("Error:"):
+            # 尝试降级
+            fallback_result = await self._try_fallback_search_async(query, level, start_time)
+            if fallback_result:
+                return fallback_result
+            return f"{result} | 耗时: {elapsed_sec:.1f}s [{service_name}]"
+        
+        # 成功，写入缓存
+        if use_cache:
+            self._set_cached_search(query, level, result)
+        
+        return f"{result}\n\n⏱️ 耗时: {elapsed_sec:.1f}s | 级别: {level} ({service_name})"
     
     async def _search_tencent(self, query: str) -> str:
         """
@@ -825,6 +896,43 @@ class AgentToolsService:
                     service_name = "腾讯搜狗(降级)"
                 elif fallback_level == "advanced":
                     result = self._search_kimi_sync(query)
+                    service_name = "Kimi(降级)"
+                else:
+                    continue
+
+                if not result.startswith("Error:"):
+                    elapsed_sec = (time.time() - original_start_time)
+                    return f"{result}\n\n⏱️ 耗时: {elapsed_sec:.1f}s | 级别: {fallback_level} ({service_name})"
+            except Exception:
+                continue
+
+        return None  # 所有降级都失败
+
+    async def _try_fallback_search_async(self, query: str, failed_level: str, original_start_time: float) -> str:
+        """
+        搜索失败时尝试降级到其他级别（异步版本）
+
+        降级顺序：
+        - research 失败 → advanced → minimal
+        - advanced 失败 → minimal
+        - minimal 失败 → 无降级
+        """
+        import time
+
+        fallback_order = {
+            "research": ["advanced", "minimal"],
+            "advanced": ["minimal"],
+            "minimal": []
+        }
+
+        fallback_levels = fallback_order.get(failed_level, [])
+        for fallback_level in fallback_levels:
+            try:
+                if fallback_level == "minimal":
+                    result = await self._search_tencent(query)
+                    service_name = "腾讯搜狗(降级)"
+                elif fallback_level == "advanced":
+                    result = await self._search_kimi(query)
                     service_name = "Kimi(降级)"
                 else:
                     continue
@@ -1210,6 +1318,7 @@ class AgentToolsService:
         lines.append("\n可选参数：")
         lines.append('  timeout_seconds=60   # 超时时间（秒），默认600秒')
         lines.append('  max_retries=1        # 重试次数，默认0')
+        lines.append('  include_stats=true   # 在结果中显示执行统计（耗时、模型等），默认false')
         
         return "\n".join(lines)
 
@@ -1916,7 +2025,8 @@ class AgentToolsService:
         custom_system_prompt: Optional[str] = None,
         preset_role: Optional[str] = None,
         timeout_seconds: Optional[int] = None,
-        max_retries: int = 0
+        max_retries: int = 0,
+        include_stats: bool = False
     ) -> str:
         """
         启动子Agent处理任务（支持视觉分析和通用任务）
@@ -1938,18 +2048,37 @@ class AgentToolsService:
                             对于简单任务可以设置更短（如 60-120 秒）
             max_retries: 最大重试次数，默认 0（不重试）
                         超时或网络错误时会自动重试
+            include_stats: 是否在返回结果中包含执行统计信息，默认 False
 
         Returns:
-            子Agent的处理结果
+            子Agent的处理结果（如果 include_stats=True，会包含执行统计信息）
         """
-        # 调试：写入文件确认方法被调用（不依赖 stdout）
-        import datetime
-        with open("/tmp/spawn_subagent_debug.txt", "a") as f:
-            f.write(f"\n=== {datetime.datetime.now()} ===\n")
-            f.write(f"spawn_subagent CALLED!\n")
-            f.write(f"model={model}, reasoning_effort={reasoning_effort}\n")
-            f.write(f"task={task[:100]}...\n")
-            f.write(f"image_path={image_path}, image_base64={image_base64 is not None}\n")
+        # 设置超时时间（默认 600 秒）
+        actual_timeout = timeout_seconds if timeout_seconds else 600
+        
+        # 记录执行统计（用于调试和性能分析）
+        import time
+        start_time = time.time()
+        call_id = f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{self.agent_hash}"
+        
+        logger.info(f"[spawn_subagent] START - call_id={call_id}, model={model}, preset_role={preset_role}, timeout={actual_timeout}s")
+        
+        # 调试：写入文件确认方法被调用（限制文件大小，最多保留最近 100 条记录）
+        debug_log_path = "/tmp/spawn_subagent_debug.txt"
+        try:
+            # 检查文件大小，如果超过 1MB 则清空
+            if os.path.exists(debug_log_path):
+                file_size = os.path.getsize(debug_log_path)
+                if file_size > 1024 * 1024:  # 1MB
+                    os.remove(debug_log_path)
+            
+            with open(debug_log_path, "a") as f:
+                f.write(f"\n=== {datetime.now().isoformat()} [{call_id}] ===\n")
+                f.write(f"model={model}, reasoning_effort={reasoning_effort}\n")
+                f.write(f"task={task[:100]}...\n")
+                f.write(f"image_path={image_path}, image_base64={image_base64 is not None}\n")
+        except Exception:
+            pass  # 调试日志写入失败不应影响主流程
         
         print("\n\n\n\n启动subagent！！！！！", flush=True)
         import traceback
@@ -2027,9 +2156,6 @@ class AgentToolsService:
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": content}
         ]
-        
-        # 设置超时时间（默认 600 秒）
-        actual_timeout = timeout_seconds if timeout_seconds else 600
 
         def _run_async_in_thread():
             """使用 OpenAI SDK 调用 Doubao API（OpenAI 兼容）"""
@@ -2085,11 +2211,22 @@ class AgentToolsService:
 
         # 带重试的执行
         last_error = None
+        result_content = None
         for attempt in range(max_retries + 1):
             try:
                 with ThreadPoolExecutor(max_workers=1) as executor:
                     future = executor.submit(_run_async_in_thread)
-                    return future.result(timeout=actual_timeout + 10).strip()  # 给线程额外的 10 秒
+                    result_content = future.result(timeout=actual_timeout + 10).strip()  # 给线程额外的 10 秒
+                    
+                    # 记录成功执行的统计信息
+                    elapsed_time = time.time() - start_time
+                    logger.info(f"[spawn_subagent] SUCCESS - call_id={call_id}, elapsed={elapsed_time:.2f}s, output_len={len(result_content)}, attempts={attempt + 1}")
+                    
+                    # 如果请求包含统计信息，添加统计前缀
+                    if include_stats:
+                        stats_prefix = f"📊 执行统计: 耗时 {elapsed_time:.1f}s | 模型 {model} | 角色 {preset_role or 'default'} | 输出 {len(result_content)} 字符\n\n"
+                        return stats_prefix + result_content
+                    return result_content
             except Exception as e:
                 last_error = e
                 error_type = type(e).__name__
@@ -2113,7 +2250,11 @@ class AgentToolsService:
         
         # 所有重试都失败，返回错误信息
         import traceback
+        elapsed_time = time.time() - start_time
         error_msg = f"Error: spawn_subagent failed after {attempt + 1} attempt(s): {type(last_error).__name__}: {last_error}"
+        
+        # 记录失败执行的统计信息
+        logger.error(f"[spawn_subagent] FAILED - call_id={call_id}, elapsed={elapsed_time:.2f}s, attempts={attempt + 1}, error={type(last_error).__name__}")
         
         # 提供更友好的错误提示
         error_type = type(last_error).__name__

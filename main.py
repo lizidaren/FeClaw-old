@@ -148,14 +148,15 @@ app.mount("/static", StaticFiles(directory=os.path.join(os.path.dirname(__file__
 app.mount("/filemanager", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "app", "public", "filemanager"), html=True), name="filemanager")
 
 
-@app.get("/")
-async def root():
-    """根路径"""
-    return {
-        "name": "FeClaw Gateway",
-        "version": "1.0.0",
-        "status": "running"
-    }
+# 注释掉：/ 路由由 feclaw_domain.py 处理，根据域名返回不同页面
+# @app.get("/")
+# async def root():
+#     """根路径"""
+#     return {
+#         "name": "FeClaw Gateway",
+#         "version": "1.0.0",
+#         "status": "running"
+#     }
 
 
 @app.get("/health")

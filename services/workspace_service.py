@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import Optional, List
 from sqlalchemy.orm import Session
 
-from models.database import UserWorkspace, SessionLocal
+from models.database import UserWorkspace, SessionLocal, AgentProfile
 from services.storage_service import get_storage_service
 from services.virtual_filesystem import VirtualFileSystem
 
@@ -53,14 +53,55 @@ DEFAULT_MEMORY_HEADER = """# 长期记忆
 """
 
 
+def get_agent_workspace_root(agent_hash: str) -> str:
+    """获取 Agent 工作区根目录"""
+    return os.path.join(WORKSPACE_ROOT, "agents", agent_hash)
+
+
+def get_agent_workspace_cos_prefix(agent_hash: str) -> str:
+    """获取 Agent 工作区在 COS 中的路径前缀"""
+    return f"feclaw/agents/{agent_hash}/workspace/"
+
+
 def get_user_workspace_root(user_id: str) -> str:
-    """获取用户工作区根目录"""
-    return os.path.join(WORKSPACE_ROOT, str(user_id))
+    """获取用户工作区根目录（向后兼容，使用默认 Agent）"""
+    db = SessionLocal()
+    try:
+        # 查找用户的默认 Agent
+        agent = db.query(AgentProfile).filter(
+            AgentProfile.user_id == int(user_id),
+            AgentProfile.is_default == True
+        ).first()
+        if not agent:
+            # 如果没有默认 Agent，查找任意一个
+            agent = db.query(AgentProfile).filter(
+                AgentProfile.user_id == int(user_id)
+            ).first()
+        if agent:
+            return get_agent_workspace_root(agent.hash)
+        # 最后回退到旧的 user_id 路径
+        return os.path.join(WORKSPACE_ROOT, str(user_id))
+    finally:
+        db.close()
 
 
 def get_user_workspace_cos_prefix(user_id: str) -> str:
-    """获取用户工作区在 COS 中的路径前缀"""
-    return f"feclaw/user_workspaces/{str(user_id)}/workspace/"
+    """获取用户工作区在 COS 中的路径前缀（向后兼容）"""
+    db = SessionLocal()
+    try:
+        agent = db.query(AgentProfile).filter(
+            AgentProfile.user_id == int(user_id),
+            AgentProfile.is_default == True
+        ).first()
+        if not agent:
+            agent = db.query(AgentProfile).filter(
+                AgentProfile.user_id == int(user_id)
+            ).first()
+        if agent:
+            return get_agent_workspace_cos_prefix(agent.hash)
+        return f"feclaw/user_workspaces/{str(user_id)}/workspace/"
+    finally:
+        db.close()
 
 
 def get_user_workspace_db(user_id: str, db: Session) -> Optional[UserWorkspace]:
