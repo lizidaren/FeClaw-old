@@ -75,6 +75,18 @@ class Settings(BaseSettings):
     WECHAT_ILINK_BASE_URL: str = ""
     WECHAT_ILINK_API_KEY: str = ""
 
+    # 联网搜索配置（三级搜索架构）
+    # L1 极简搜索：腾讯搜狗（~1s，原始结果）
+    TENCENT_SEARCH_API_KEY: str = ""
+    TENCENT_SEARCH_URL: str = "https://api.lighthouse.sogou.com/v1/search"
+    # L2 高级搜索：Kimi（~15s，LLM 总结）
+    KIMI_API_KEY: str = ""
+    KIMI_BASE_URL: str = "https://api.moonshot.cn/v1"
+    KIMI_MODEL: str = "moonshot-v1-8k"
+    # L3 研究级搜索：百度千帆（~40s，深度分析）
+    BAIDU_SEARCH_API_KEY: str = ""
+    BAIDU_SEARCH_URL: str = "https://qianfan.baidubce.com/v2/app/conversation/runs"
+
     # 积分配置
     DAILY_FREE_POINTS: int = 100
     MAX_POINTS_PER_USE: int = 10
