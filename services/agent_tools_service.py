@@ -2507,11 +2507,11 @@ class AgentToolsService:
         def _run_async_in_thread():
             """使用 OpenAI SDK 调用 Doubao API（OpenAI 兼容）"""
             from openai import OpenAI
-            
-            print(f"[SPAWN_SUBAGENT] START - model={model}, provider=doubao (OpenAI SDK), reasoning_effort={reasoning_effort}")
-            print(f"[SPAWN_SUBAGENT] messages count={len(messages)}")
+
+            logger.debug(f"[SPAWN_SUBAGENT] START - model={model}, provider=doubao (OpenAI SDK), reasoning_effort={reasoning_effort}")
+            logger.debug(f"[SPAWN_SUBAGENT] messages count={len(messages)}")
             if image_base64:
-                print(f"[SPAWN_SUBAGENT] image_base64 length={len(image_base64)}")
+                logger.debug(f"[SPAWN_SUBAGENT] image_base64 length={len(image_base64)}")
             
             # Build messages with image
             chat_messages = []
@@ -2521,9 +2521,9 @@ class AgentToolsService:
                 else:
                     chat_messages.append({"role": "user", "content": str(msg)})
             
-            print(f"[SPAWN_SUBAGENT] Using OpenAI SDK...")
-            print(f"[SPAWN_SUBAGENT] Model: {model}")
-            print(f"[SPAWN_SUBAGENT] Timeout: {actual_timeout}s")
+            logger.debug(f"[SPAWN_SUBAGENT] Using OpenAI SDK...")
+            logger.debug(f"[SPAWN_SUBAGENT] Model: {model}")
+            logger.debug(f"[SPAWN_SUBAGENT] Timeout: {actual_timeout}s")
             
             try:
                 # Initialize OpenAI client with Doubao base_url
@@ -2547,13 +2547,11 @@ class AgentToolsService:
                 
                 # Extract content
                 content = response.choices[0].message.content
-                print(f"[SPAWN_SUBAGENT] SUCCESS - response length={len(content)}")
+                logger.info(f"[SPAWN_SUBAGENT] SUCCESS - response length={len(content)}")
                 return content
-                
+
             except Exception as e:
-                import traceback
-                print(f"[SPAWN_SUBAGENT] OpenAI SDK Error: {type(e).__name__}: {e}")
-                traceback.print_exc()
+                logger.error(f"[SPAWN_SUBAGENT] OpenAI SDK Error: {type(e).__name__}: {e}", exc_info=True)
                 raise
 
         # 带重试的执行
@@ -2654,8 +2652,8 @@ class AgentToolsService:
                 )
                 
                 if should_retry:
-                    print(f"[SPAWN_SUBAGENT] Attempt {attempt + 1}/{max_retries + 1} failed: {error_type}: {e}")
-                    print(f"[SPAWN_SUBAGENT] Retrying...")
+                    logger.warning(f"[SPAWN_SUBAGENT] Attempt {attempt + 1}/{max_retries + 1} failed: {error_type}: {e}")
+                    logger.warning(f"[SPAWN_SUBAGENT] Retrying...")
                     import time
                     time.sleep(2 ** attempt)  # 指数退避
                 else:
@@ -2681,10 +2679,7 @@ class AgentToolsService:
             error_msg += "\n1. 检查网络连接"
             error_msg += "\n2. 增加 max_retries 参数（如 2）"
         
-        import colorama
-        colorama.init(autoreset=True)
-        print(colorama.Fore.RED + f"[SPAWN_SUBAGENT] Exception: {error_msg}")
-        traceback.print_exc()
+        logger.error(f"[SPAWN_SUBAGENT] Exception: {error_msg}", exc_info=True)
         return error_msg
 
     def read_subagent_log(self, log_path: str) -> str:

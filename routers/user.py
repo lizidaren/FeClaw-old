@@ -70,8 +70,9 @@ async def register_user(
                 raise HTTPException(status_code=400, detail={"status": "error", "message": "邮箱格式不正确"})
 
             # 检查邮箱是否已存在
-            existing_email = db.query(User).filter(User.email == email if hasattr(User, 'email') else False).first()
-            # 注意：当前 User 模型可能没有 email 字段，暂时忽略邮箱唯一性检查
+            existing_email = db.query(User).filter(User.email == email).first()
+            if existing_email:
+                raise HTTPException(status_code=400, detail={"status": "error", "message": "邮箱已被注册"})
 
         # 创建用户
         salt = generate_salt()

@@ -19,14 +19,25 @@
 import logging
 from typing import AsyncGenerator, Optional, List, Dict, Any
 from datetime import datetime
+from contextlib import contextmanager
 
 from models.chat import ChatEvent, ChatEventType, ChatContext
 from services.virtual_filesystem import VirtualFileSystem
 from services.agent_service import AgentService
 from services.llm_service import llm_service
-from models.database import get_db, ConversationSession, SessionLocal, AgentProfile
+from models.database import get_db, ConversationSession, SessionLocal, AgentProfile, ChatHistory
 
 logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def get_session():
+    """SessionLocal 的上下文管理器"""
+    session = SessionLocal()
+    try:
+        yield session
+    finally:
+        session.close()
 
 # Agent 初始化提示模板
 AGENT_PENDING_PROMPT = """⚠️ Agent 尚未初始化
@@ -70,8 +81,7 @@ class ChatService:
             self._user_id = None  # 懒加载
         elif user_id:
             # 向后兼容：从用户获取活跃 Agent
-            db = SessionLocal()
-            try:
+            with get_session() as db:
                 agent = db.query(AgentProfile).filter(
                     AgentProfile.user_id == int(user_id),
                     AgentProfile.status == "initialized"
@@ -82,8 +92,6 @@ class ChatService:
                     self._agent_status = agent.status
                 else:
                     raise ValueError(f"No initialized agent found for user {user_id}")
-            finally:
-                db.close()
         else:
             raise ValueError("Either agent_hash or user_id must be provided")
 
@@ -95,30 +103,24 @@ class ChatService:
     def _check_agent_status(self) -> str:
         """检查 Agent 状态（懒加载）"""
         if self._agent_status is None:
-            db = SessionLocal()
-            try:
+            with get_session() as db:
                 agent = db.query(AgentProfile).filter(AgentProfile.hash == self.agent_hash).first()
                 if agent:
                     self._agent_status = agent.status
                 else:
                     self._agent_status = "unknown"
-            finally:
-                db.close()
         return self._agent_status
 
     @property
     def user_id(self) -> str:
         """获取所属用户 ID（懒加载）"""
         if self._user_id is None:
-            db = SessionLocal()
-            try:
+            with get_session() as db:
                 agent = db.query(AgentProfile).filter(AgentProfile.hash == self.agent_hash).first()
                 if agent:
                     self._user_id = str(agent.user_id)
                 else:
                     raise ValueError(f"Agent {self.agent_hash} not found")
-            finally:
-                db.close()
         return self._user_id
 
     async def chat(
@@ -324,13 +326,9 @@ class ChatService:
                             type=ChatEventType.TEXT,
                             content=step.content
                         )
-            
-            # 流式输出完成后，发送 DONE 事件
-            yield ChatEvent(
-                type=ChatEventType.DONE,
-                metadata={"input_tokens": 0, "output_tokens": 0}
-            )
-                    
+
+            # 注意：DONE 事件由 chat() 方法统一发送，避免重复
+
         except Exception as e:
             logger.error(f"[ChatService] AI response error: {e}", exc_info=True)
             yield ChatEvent(
@@ -339,13 +337,44 @@ class ChatService:
             )
     
     def _save_conversation(self, user_input: str, response: str):
-        """保存对话记录"""
+        """保存对话记录到内存和数据库"""
+        import json
+
+        # 保存到内存
         self.context.history.append({"role": "user", "content": user_input})
         self.context.history.append({"role": "assistant", "content": response})
-        
+
         # 限制历史长度
         if len(self.context.history) > MAX_HISTORY_MESSAGES * 2:
             self.context.history = self.context.history[-MAX_HISTORY_MESSAGES * 2:]
+
+        # 保存到数据库（ChatHistory 表）
+        try:
+            with get_session() as db:
+                # 保存用户消息
+                user_msg = ChatHistory(
+                    user_id=int(self.user_id),
+                    agent_hash=self.agent_hash,
+                    role="user",
+                    content=user_input,
+                    created_at=datetime.utcnow()
+                )
+                db.add(user_msg)
+
+                # 保存助手响应
+                assistant_msg = ChatHistory(
+                    user_id=int(self.user_id),
+                    agent_hash=self.agent_hash,
+                    role="assistant",
+                    content=response,
+                    created_at=datetime.utcnow()
+                )
+                db.add(assistant_msg)
+
+                db.commit()
+                logger.debug(f"[ChatService] Saved conversation to database: user_id={self.user_id}, agent_hash={self.agent_hash}")
+        except Exception as e:
+            logger.warning(f"[ChatService] Failed to save conversation to database: {e}")
     
     @staticmethod
     def compact_messages(messages: List[Dict], max_pairs: int = MAX_HISTORY_MESSAGES) -> List[Dict]:

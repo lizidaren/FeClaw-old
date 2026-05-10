@@ -40,6 +40,7 @@ class User(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     username = Column(String(64), unique=True, index=True, nullable=False)
+    email = Column(String(128), unique=True, index=True, nullable=True)  # 可选邮箱
     password_hash = Column(String(128), nullable=False)
     salt = Column(String(64), nullable=False)
     is_admin = Column(Boolean, default=False)
