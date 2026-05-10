@@ -117,6 +117,164 @@ async def create_agent(
     })
 
 
+# ==========================================
+# Agent 管理（基于 agent_hash）
+# ==========================================
+
+@router.get("/agents/by-hash/{agent_hash}")
+async def get_agent_by_hash(
+    agent_hash: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user)
+):
+    """
+    通过 agent_hash 获取 Agent 详情
+    """
+    agent = db.query(AgentProfile).filter(
+        AgentProfile.hash == agent_hash,
+        AgentProfile.user_id == user.id
+    ).first()
+
+    if agent is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+
+    return JSONResponse(content={
+        "status": "success",
+        "agent": {
+            "id": agent.id,
+            "hash": agent.hash,
+            "name": agent.name,
+            "status": agent.status,
+            "totp_secret": agent.totp_secret,
+            "created_at": agent.created_at.isoformat() if agent.created_at else None,
+            "initialized_at": agent.initialized_at.isoformat() if agent.initialized_at else None
+        }
+    })
+
+
+@router.post("/agents/by-hash/{agent_hash}/initialize")
+async def initialize_agent_by_hash(
+    agent_hash: str,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user)
+):
+    """
+    通过 agent_hash 初始化 Agent
+
+    创建 Agent 配置文件和 VFS 目录结构
+    """
+    agent = db.query(AgentProfile).filter(
+        AgentProfile.hash == agent_hash,
+        AgentProfile.user_id == user.id
+    ).first()
+
+    if agent is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+
+    if agent.status == "initialized":
+        return JSONResponse(content={
+            "status": "already_initialized",
+            "message": "Agent already initialized",
+            "agent_hash": agent.hash
+        })
+
+    # 获取可选的自定义配置
+    body = await request.json() if request.headers.get("content-length") else {}
+    persona = body.get("persona", None)
+    tools_config = body.get("tools", None)
+    agent_config = body.get("config", None)
+
+    # 初始化 Agent
+    result = agent_init_service.initialize_agent(
+        db=db,
+        agent=agent,
+        persona=persona,
+        tools_config=tools_config,
+        agent_config=agent_config
+    )
+
+    return JSONResponse(content={
+        "status": "success",
+        "message": "Agent initialized successfully",
+        "agent": {
+            "id": agent.id,
+            "hash": agent.hash,
+            "name": agent.name,
+            "status": agent.status,
+            "initialized_at": agent.initialized_at.isoformat() if agent.initialized_at else None
+        },
+        "details": result
+    })
+
+
+@router.get("/agents/by-hash/{agent_hash}/status")
+async def get_agent_status_by_hash(
+    agent_hash: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user)
+):
+    """
+    通过 agent_hash 获取 Agent 状态
+
+    包括 profile 文件和 VFS 目录状态
+    """
+    agent = db.query(AgentProfile).filter(
+        AgentProfile.hash == agent_hash,
+        AgentProfile.user_id == user.id
+    ).first()
+
+    if agent is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+
+    status_info = agent_init_service.get_agent_status(db, agent)
+
+    return JSONResponse(content={
+        "status": "success",
+        "agent": {
+            "id": agent.id,
+            "hash": agent.hash,
+            "name": agent.name,
+            "db_status": agent.status,
+            "created_at": agent.created_at.isoformat() if agent.created_at else None,
+            "initialized_at": agent.initialized_at.isoformat() if agent.initialized_at else None
+        },
+        "initialization_status": status_info
+    })
+
+
+@router.get("/vfs-templates")
+async def get_vfs_templates():
+    """
+    获取 VFS 模板列表
+
+    返回可用的 VFS 目录结构和配置模板
+    """
+    templates = {
+        "directories": {
+            "workspace": "用户工作区，存放文件和项目",
+            "workspace/agent": "Agent 配置目录（自动生成）",
+            "workspace/agent/memory": "长期记忆存储",
+            "workspace/images": "图片存储目录",
+            "public": "公共空间（平台配置）"
+        },
+        "config_files": {
+            "persona.md": "Agent 人设配置",
+            "tools.json": "工具启用/禁用配置",
+            "config.json": "Agent 运行配置"
+        },
+        "examples": {
+            "memory_example": "memory/YYYY-MM-DD.md 格式，记录每日重要信息",
+            "persona_example": agent_init_service.PERSONA_TEMPLATES.get("default", {}).get("persona", "")
+        }
+    }
+
+    return JSONResponse(content={
+        "status": "success",
+        "templates": templates
+    })
+
+
 @router.get("/agents/{agent_id}")
 async def get_agent(
     agent_id: int,
@@ -205,7 +363,17 @@ async def delete_agent(
 ):
     """
     删除 Agent
+    
+    完整清理流程：
+    1. 清理数据库相关记录（会话、消息、权限等）
+    2. 清理 VFS 存储数据（COS）
+    3. 清理本地配置文件
+    4. 删除 Agent 记录本身
+    
+    使用事务确保数据一致性
     """
+    from services.agent_cleanup_service import agent_cleanup_service
+    
     agent = db.query(AgentProfile).filter(
         AgentProfile.id == agent_id,
         AgentProfile.user_id == user.id
@@ -213,17 +381,37 @@ async def delete_agent(
 
     if agent is None:
         raise HTTPException(status_code=404, detail="Agent not found")
+    
+    agent_hash = agent.hash
+    logger.info(f"Starting agent deletion: id={agent_id}, hash={agent_hash}, user_id={user.id}")
 
-    # 删除 Agent
-    db.delete(agent)
-    db.commit()
-
-    logger.info(f"Deleted agent: id={agent_id}, user_id={user.id}")
-
-    return JSONResponse(content={
-        "status": "success",
-        "message": "Agent deleted successfully"
-    })
+    try:
+        # 1. 清理所有资源（数据库记录、VFS、本地文件）
+        cleanup_results = agent_cleanup_service.cleanup_agent(db, agent)
+        
+        # 2. 删除 Agent 记录本身
+        db.delete(agent)
+        db.commit()
+        
+        logger.info(f"Agent deleted successfully: id={agent_id}, hash={agent_hash}, cleanup={cleanup_results}")
+        
+        return JSONResponse(content={
+            "status": "success",
+            "message": "Agent deleted successfully",
+            "agent_hash": agent_hash,
+            "cleanup_summary": {
+                "database_records": cleanup_results.get("database_records", {}),
+                "vfs_files_deleted": cleanup_results.get("vfs_files", {}).get("deleted_files", 0),
+                "local_files_deleted": len(cleanup_results.get("local_files", {}).get("deleted_files", [])),
+                "errors": cleanup_results.get("errors", [])
+            }
+        })
+        
+    except Exception as e:
+        # 回滚事务
+        db.rollback()
+        logger.error(f"Failed to delete agent {agent_id}: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Failed to delete agent: {str(e)}")
 
 
 @router.post("/agents/{agent_id}/token")
@@ -447,6 +635,123 @@ async def get_agent_config(
     })
 
 
+@router.put("/agents/{agent_id}/config")
+async def update_agent_config(
+    agent_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user)
+):
+    """
+    更新 Agent 配置（persona, style, tools）
+
+    支持更新：
+    - persona: Agent 人设（Markdown 格式）
+    - style: 回复风格（professional, friendly, casual, formal, creative）
+    - tools: 工具配置 {"enabled": [...], "disabled": [...]}
+
+    配置更新后会自动重新加载
+    """
+    agent = db.query(AgentProfile).filter(
+        AgentProfile.id == agent_id,
+        AgentProfile.user_id == user.id
+    ).first()
+
+    if agent is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+
+    if agent.status != "initialized":
+        raise HTTPException(status_code=400, detail="Agent must be initialized before updating config")
+
+    body = await request.json()
+
+    results = {}
+    errors = []
+
+    # 更新 persona
+    if "persona" in body:
+        persona_content = body["persona"]
+        if agent_init_service.save_agent_persona(agent.hash, persona_content):
+            results["persona"] = "updated"
+        else:
+            errors.append("Failed to save persona: content cannot be empty")
+
+    # 更新 style
+    if "style" in body:
+        success, error = agent_init_service.save_agent_config(agent.hash, {"style": body["style"]})
+        if success:
+            results["style"] = "updated"
+        else:
+            errors.append(error)
+
+    # 更新 tools
+    if "tools" in body:
+        tools_config = body["tools"]
+        success, error = agent_init_service.save_agent_tools(agent.hash, tools_config)
+        if success:
+            results["tools"] = "updated"
+        else:
+            errors.append(error)
+
+    # 如果有任何错误，返回部分成功状态
+    if errors:
+        return JSONResponse(
+            status_code=400,
+            content={
+                "status": "partial_success",
+                "results": results,
+                "errors": errors
+            }
+        )
+
+    # 重新加载配置
+    updated_config = agent_init_service.reload_agent_config(agent.hash)
+
+    # 更新数据库中的 updated_at
+    agent.updated_at = datetime.utcnow()
+    db.commit()
+
+    return JSONResponse(content={
+        "status": "success",
+        "agent": {
+            "id": agent.id,
+            "hash": agent.hash,
+            "name": agent.name,
+            "updated_at": agent.updated_at.isoformat() if agent.updated_at else None
+        },
+        "results": results,
+        "config": updated_config
+    })
+
+
+@router.get("/agents/{agent_id}/style")
+async def get_agent_style(
+    agent_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user)
+):
+    """
+    获取 Agent 回复风格
+    """
+    agent = db.query(AgentProfile).filter(
+        AgentProfile.id == agent_id,
+        AgentProfile.user_id == user.id
+    ).first()
+
+    if agent is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+
+    config = agent_init_service.load_agent_config(agent.hash)
+    style = config.get("style", "professional") if config else "professional"
+
+    return JSONResponse(content={
+        "status": "success",
+        "agent_hash": agent.hash,
+        "style": style,
+        "available_styles": agent_init_service.VALID_STYLES
+    })
+
+
 # ==========================================
 # Agent Session 管理
 # ==========================================
@@ -514,4 +819,109 @@ async def get_console_user(
             "is_admin": user.is_admin,
             "created_at": user.created_at.isoformat() if user.created_at else None
         }
+    })
+
+
+# ==========================================
+# Templates
+# ==========================================
+
+@router.get("/templates")
+async def get_persona_templates():
+    """
+    获取 persona 预设模板列表
+    """
+    templates = agent_init_service.get_persona_templates()
+
+    # 转换为前端友好的格式
+    template_list = [
+        {
+            "id": key,
+            "name": template["name"],
+            "description": template["description"],
+            "persona": template["persona"]
+        }
+        for key, template in templates.items()
+    ]
+
+    return JSONResponse(content={
+        "status": "success",
+        "templates": template_list
+    })
+
+
+@router.get("/tools")
+async def get_available_tools():
+    """
+    获取可用工具列表（带分组）
+    """
+    # 定义工具分组
+    tool_groups = [
+        {
+            "id": "file",
+            "name": "文件操作",
+            "tools": [
+                {"id": "file_read", "name": "读取文件", "description": "读取 VFS 中的文件内容"},
+                {"id": "file_write", "name": "写入文件", "description": "向 VFS 写入文件内容"},
+                {"id": "file_list", "name": "列出文件", "description": "列出目录中的文件"},
+                {"id": "file_delete", "name": "删除文件", "description": "删除 VFS 中的文件"}
+            ]
+        },
+        {
+            "id": "execution",
+            "name": "代码执行",
+            "tools": [
+                {"id": "bash", "name": "Bash 命令", "description": "执行 bash 命令"},
+                {"id": "python_background", "name": "Python 后台任务", "description": "启动后台 Python 任务"},
+                {"id": "python_task_list", "name": "任务列表", "description": "列出后台任务"},
+                {"id": "python_task_stop", "name": "停止任务", "description": "停止后台任务"},
+                {"id": "python_task_output", "name": "获取任务输出", "description": "获取后台任务输出"}
+            ]
+        },
+        {
+            "id": "search",
+            "name": "搜索与网络",
+            "tools": [
+                {"id": "web_search", "name": "网页搜索", "description": "搜索网页内容"}
+            ]
+        },
+        {
+            "id": "session",
+            "name": "会话管理",
+            "tools": [
+                {"id": "switch_mode", "name": "切换模式", "description": "切换工作模式"},
+                {"id": "schedule_reminder", "name": "定时提醒", "description": "设置定时提醒"},
+                {"id": "list_reminders", "name": "列出提醒", "description": "列出所有提醒"},
+                {"id": "cancel_reminder", "name": "取消提醒", "description": "取消定时提醒"},
+                {"id": "end_conversation", "name": "结束对话", "description": "结束当前对话"},
+                {"id": "memory_save", "name": "保存记忆", "description": "保存重要信息到 memory"},
+                {"id": "list_conversations", "name": "列出对话", "description": "列出历史对话"},
+                {"id": "load_conversation", "name": "加载对话", "description": "加载历史对话"},
+                {"id": "generate_summary", "name": "生成摘要", "description": "生成对话摘要"},
+                {"id": "search_sessions", "name": "搜索会话", "description": "搜索历史会话"},
+                {"id": "auto_suggest_session", "name": "自动建议", "description": "自动建议相关会话"}
+            ]
+        },
+        {
+            "id": "subagent",
+            "name": "子Agent",
+            "tools": [
+                {"id": "spawn_subagent", "name": "启动子Agent", "description": "启动子 Agent 处理任务"},
+                {"id": "list_subagent_roles", "name": "列出角色", "description": "列出可用的子 Agent 角色"}
+            ]
+        },
+        {
+            "id": "utility",
+            "name": "实用工具",
+            "tools": [
+                {"id": "create_share_link", "name": "创建分享链接", "description": "创建文件分享链接"},
+                {"id": "generate_totp", "name": "生成 TOTP", "description": "生成一次性密码"}
+            ]
+        }
+    ]
+
+    return JSONResponse(content={
+        "status": "success",
+        "tool_groups": tool_groups,
+        "available_styles": agent_init_service.VALID_STYLES
     })

@@ -273,6 +273,42 @@ class StaticSite(Base):
     updated_at = Column(DateTime, nullable=True)
 
 
+class StaticSiteUsage(Base):
+    """静态网站使用统计表（按天汇总）"""
+    __tablename__ = "static_site_usage"
+    __table_args__ = (
+        Index("idx_static_site_usage_site_date", "site_id", "date", unique=True),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    site_id = Column(Integer, ForeignKey("static_sites.id"), nullable=False)
+    date = Column(Date, nullable=False)  # 统计日期
+    visit_count = Column(Integer, default=0)  # 访问次数
+    bandwidth_bytes = Column(Integer, default=0)  # 带宽使用（字节）
+    unique_ips = Column(Integer, default=0)  # 独立 IP 数
+    request_count = Column(Integer, default=0)  # 请求数（包括静态资源）
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class StaticSiteVisitLog(Base):
+    """静态网站访问日志表（详细记录）"""
+    __tablename__ = "static_site_visit_logs"
+    __table_args__ = (
+        Index("idx_static_site_visit_logs_site_created", "site_id", "created_at"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    site_id = Column(Integer, ForeignKey("static_sites.id"), nullable=False)
+    file_path = Column(String(512), nullable=False)  # 访问的文件路径
+    client_ip = Column(String(64), nullable=True)  # 客户端 IP
+    user_agent = Column(String(512), nullable=True)  # User-Agent
+    referer = Column(String(512), nullable=True)  # 来源页面
+    response_size = Column(Integer, default=0)  # 响应大小（字节）
+    response_status = Column(Integer, default=200)  # HTTP 状态码
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
 class ChatHistory(Base):
     """AI对话记录表（按 Agent 隔离）"""
     __tablename__ = "chat_history"

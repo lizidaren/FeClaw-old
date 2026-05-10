@@ -851,7 +851,8 @@ async def setup_message_handler():
                         user_input,
                         from_user_id,
                         context_token,
-                        image_url=image_url if is_image else None
+                        image_url=image_url if is_image else None,
+                        agent_hash=binding.agent_hash
                     ),
                     timeout=120.0
                 )
@@ -879,10 +880,18 @@ async def setup_message_handler():
             print(f"[WeChat] Error handling message traceback:\n{traceback.format_exc()}", flush=True)
             logger.error(f"[WeChat] Error handling message: {e}")
 
-    async def stream_ai_service(user_id: int, user_input: str, to_user_id: str, context_token: Optional[str], image_url: Optional[str] = None):
+    async def stream_ai_service(user_id: int, user_input: str, to_user_id: str, context_token: Optional[str], image_url: Optional[str] = None, agent_hash: str = None):
         """
         调用 AI 服务获取回复（流式，逐步骤发送微信消息）
         使用 AgentService 对话，支持工具调用和上下文管理
+
+        Args:
+            user_id: 用户 ID
+            user_input: 用户输入
+            to_user_id: 接收方微信用户 ID
+            context_token: 上下文 token
+            image_url: 图片 URL（可选）
+            agent_hash: Agent hash（用于 Agent 隔离）
 
         消息限流机制：
         - 第1条：第一个 pre_tool 单独发送
@@ -948,9 +957,13 @@ async def setup_message_handler():
                 # 积分检查失败不阻止请求
 
             # 使用 ChatService（渠道无关的聊天服务）
-            chat_service = ChatService(user_id=str(user_id), channel="wechat")
+            if agent_hash:
+                chat_service = ChatService(agent_hash=agent_hash, channel="wechat")
+            else:
+                # 向后兼容：使用 user_id
+                chat_service = ChatService(user_id=str(user_id), channel="wechat")
             agent = chat_service.agent  # 获取底层 AgentService 用于 chat_with_tools
-            logger.info(f"[WeChat] stream_ai_service: ChatService created for user {user_id}")
+            logger.info(f"[WeChat] stream_ai_service: ChatService created for user {user_id}, agent_hash={agent_hash or 'fallback'}")
 
             # 使用 ChatService 构建系统提示词（从 VFS 读取 soul/identity/user/memory）
             system_prompt = chat_service.build_system_prompt()
@@ -976,7 +989,8 @@ async def setup_message_handler():
                         db = SessionLocal()
                         try:
                             db_messages = db.query(WeChatMessage).filter(
-                                WeChatMessage.binding_id == binding.id
+                                WeChatMessage.binding_id == binding.id,
+                                WeChatMessage.agent_hash == binding.agent_hash
                             ).order_by(WeChatMessage.created_at.asc()).limit(50).all()
                             for msg in db_messages:
                                 if msg.direction == "received" and msg.content and not msg.content.startswith("{"):
@@ -1027,7 +1041,8 @@ async def setup_message_handler():
                             session_reset_at = db_binding.session_reset_at if db_binding else None
                             
                             query = db.query(WeChatMessage).filter(
-                                WeChatMessage.binding_id == binding.id
+                                WeChatMessage.binding_id == binding.id,
+                                WeChatMessage.agent_hash == binding.agent_hash
                             )
                             # 如果有 session_reset_at，只读取之后的消息
                             if session_reset_at:
@@ -1461,7 +1476,8 @@ async def debug_test_message(request: Request):
                 db = SessionLocal()
                 try:
                     db_messages = db.query(WeChatMessage).filter(
-                        WeChatMessage.binding_id == binding.id
+                        WeChatMessage.binding_id == binding.id,
+                        WeChatMessage.agent_hash == binding.agent_hash
                     ).order_by(WeChatMessage.created_at.asc()).limit(50).all()
                     history_count = len(db_messages)
                 finally:

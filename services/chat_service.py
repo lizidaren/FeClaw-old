@@ -24,9 +24,26 @@ from models.chat import ChatEvent, ChatEventType, ChatContext
 from services.virtual_filesystem import VirtualFileSystem
 from services.agent_service import AgentService
 from services.llm_service import llm_service
-from models.database import get_db, ConversationSession
+from models.database import get_db, ConversationSession, SessionLocal, AgentProfile
 
 logger = logging.getLogger(__name__)
+
+# Agent 初始化提示模板
+AGENT_PENDING_PROMPT = """⚠️ Agent 尚未初始化
+
+此 Agent 正处于待初始化状态，需要完成初始化后才能正常使用。
+
+请访问以下 API 进行初始化：
+- POST /api/console/agents/by-hash/{agent_hash}/initialize
+
+初始化完成后，Agent 将能够：
+- 读取人格设定（soul.md）
+- 配置身份信息（identity.md）
+- 存储用户偏好（user.md）
+- 管理长期记忆（memory.md）
+
+如果您是管理员，请尽快完成初始化配置。
+"""
 
 # 最大历史消息对数
 MAX_HISTORY_MESSAGES = 20
@@ -34,72 +51,142 @@ MAX_HISTORY_MESSAGES = 20
 
 class ChatService:
     """聊天业务服务 - 渠道无关"""
-    
-    def __init__(self, user_id: str, channel: str = "api"):
+
+    def __init__(self, agent_hash: str = None, user_id: str = None, channel: str = "api"):
         """
         初始化聊天服务
-        
+
         Args:
-            user_id: 用户 ID
+            agent_hash: Agent hash（推荐，用于 Agent 隔离）
+            user_id: 用户 ID（向后兼容，如果没有 agent_hash 则从用户获取活跃 Agent）
             channel: 渠道标识（wechat, api, web 等）
         """
-        self.user_id = str(user_id)
         self.channel = channel
-        self.vfs = VirtualFileSystem(self.user_id)
-        self.agent = AgentService(self.user_id)
+        self._agent_status = None  # 缓存 Agent 状态
+
+        # 确定 agent_hash
+        if agent_hash:
+            self.agent_hash = agent_hash
+            self._user_id = None  # 懒加载
+        elif user_id:
+            # 向后兼容：从用户获取活跃 Agent
+            db = SessionLocal()
+            try:
+                agent = db.query(AgentProfile).filter(
+                    AgentProfile.user_id == int(user_id),
+                    AgentProfile.status == "initialized"
+                ).order_by(AgentProfile.updated_at.desc()).first()
+                if agent:
+                    self.agent_hash = agent.hash
+                    self._user_id = str(user_id)
+                    self._agent_status = agent.status
+                else:
+                    raise ValueError(f"No initialized agent found for user {user_id}")
+            finally:
+                db.close()
+        else:
+            raise ValueError("Either agent_hash or user_id must be provided")
+
+        # 使用 agent_hash 初始化 VFS 和 Agent
+        self.vfs = VirtualFileSystem(agent_hash=self.agent_hash)
+        self.agent = AgentService(self.agent_hash)
         self.context = ChatContext(user_id=self.user_id, channel=channel)
-    
+
+    def _check_agent_status(self) -> str:
+        """检查 Agent 状态（懒加载）"""
+        if self._agent_status is None:
+            db = SessionLocal()
+            try:
+                agent = db.query(AgentProfile).filter(AgentProfile.hash == self.agent_hash).first()
+                if agent:
+                    self._agent_status = agent.status
+                else:
+                    self._agent_status = "unknown"
+            finally:
+                db.close()
+        return self._agent_status
+
+    @property
+    def user_id(self) -> str:
+        """获取所属用户 ID（懒加载）"""
+        if self._user_id is None:
+            db = SessionLocal()
+            try:
+                agent = db.query(AgentProfile).filter(AgentProfile.hash == self.agent_hash).first()
+                if agent:
+                    self._user_id = str(agent.user_id)
+                else:
+                    raise ValueError(f"Agent {self.agent_hash} not found")
+            finally:
+                db.close()
+        return self._user_id
+
     async def chat(
-        self, 
-        user_input: str, 
+        self,
+        user_input: str,
         image_url: Optional[str] = None,
         skip_history: bool = False
     ) -> AsyncGenerator[ChatEvent, None]:
         """
         核心 AI 对话方法
-        
+
         Args:
             user_input: 用户输入
             image_url: 图片 URL（可选）
             skip_history: 是否跳过历史加载
-        
+
         Yields:
             ChatEvent: 对话事件流
         """
         try:
-            # 1. 构建系统提示词
+            # 1. 检查 Agent 状态
+            agent_status = self._check_agent_status()
+            if agent_status == "pending":
+                # Agent 未初始化，返回提示信息
+                yield ChatEvent(
+                    type=ChatEventType.TEXT,
+                    content=AGENT_PENDING_PROMPT.replace("{agent_hash}", self.agent_hash)
+                )
+                yield ChatEvent(
+                    type=ChatEventType.DONE,
+                    content=AGENT_PENDING_PROMPT.replace("{agent_hash}", self.agent_hash),
+                    metadata={"channel": self.channel, "agent_status": "pending"}
+                )
+                return
+
+            # 2. 构建系统提示词
             system_prompt = self.build_system_prompt()
-            
-            # 2. 加载历史消息
+
+            # 3. 加载历史消息
             if not skip_history:
                 await self._load_history()
                 yield ChatEvent(
                     type=ChatEventType.HISTORY_LOADED,
                     metadata={"count": len(self.context.history)}
                 )
-            
-            # 3. 构建消息列表
+
+            # 4. 构建消息列表
             messages = self._build_messages(system_prompt, user_input, image_url)
-            
-            # 4. 调用 AI 进行对话
+
+            # 5. 调用 AI 进行对话
             full_response = ""
             current_tool_call = None
-            
+
             async for event in self._stream_ai_response(messages):
                 if event.type == ChatEventType.TEXT:
                     full_response += event.content
                 yield event
-            
-            # 5. 保存对话历史
+
+            # 6. 保存对话历史
             self._save_conversation(user_input, full_response)
-            
-            # 6. 发送完成事件
+
+            # 7. 发送完成事件
             yield ChatEvent(
                 type=ChatEventType.DONE,
                 content=full_response,
                 metadata={"channel": self.channel}
             )
-            
+
         except Exception as e:
             logger.error(f"[ChatService] chat error: {e}", exc_info=True)
             yield ChatEvent(
@@ -136,8 +223,13 @@ class ChatService:
         if platform_info:
             parts.append(f"【平台信息】\n{platform_info}")
         
-        # 6. 工具调用原则
-        parts.append("""【重要：工具调用原则】
+        # 6. 工具调用原则（从公共空间读取）
+        principles_content = self._read_vfs_file('/public/feclaw/principles.md')
+        if principles_content:
+            parts.append(f"【重要：工具调用原则】\n{principles_content}")
+        else:
+            # 回退：如果公共空间文件不存在，使用内置默认原则
+            parts.append("""【重要：工具调用原则】
 - 当需要获取信息或执行操作时，必须真正调用工具，不要编造或复用历史结果。
 - 历史消息中带有 [⚠️ 历史工具调用结果/历史错误信息] 标记的内容可能已过时，请重新调用工具确认当前状态。
 - 即使历史中某个工具曾报错，也请再次尝试调用，因为问题可能已修复。""")

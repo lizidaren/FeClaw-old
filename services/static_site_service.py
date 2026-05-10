@@ -7,14 +7,22 @@
 Phase 1 实现：
 - 站点创建/查询/删除（数据库管理）
 - 文件管理（COS 对象存储）
+
+Phase 2 实现：
+- 使用统计（访问量、带宽）
 """
 
-from dataclasses import dataclass
-from typing import Optional, List
-from datetime import datetime
+import logging
+from dataclasses import dataclass, field
+from typing import Optional, List, Dict, Any
+from datetime import datetime, UTC, date, timedelta
 
 from models.database import SessionLocal
 from models.database import StaticSite as StaticSiteModel
+from models.database import StaticSiteUsage as StaticSiteUsageModel
+from models.database import StaticSiteVisitLog as StaticSiteVisitLogModel
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -37,6 +45,27 @@ class SiteFile:
     size: int        # 文件大小（字节）
     is_dir: bool
     modified_at: Optional[datetime] = None
+
+
+@dataclass
+class SiteUsageStats:
+    """站点使用统计数据"""
+    site_id: int
+    date: date
+    visit_count: int = 0
+    bandwidth_bytes: int = 0
+    unique_ips: int = 0
+    request_count: int = 0
+
+
+@dataclass
+class SiteUsageSummary:
+    """站点使用统计汇总"""
+    site_id: int
+    total_visits: int = 0
+    total_bandwidth_bytes: int = 0
+    total_requests: int = 0
+    daily_stats: List[SiteUsageStats] = field(default_factory=list)
 
 
 class StaticSiteService:
@@ -92,8 +121,8 @@ class StaticSiteService:
                 root_path=root_path,
                 status="active",
                 custom_cname=custom_cname,
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(UTC),
+                updated_at=datetime.now(UTC),
             )
             db.add(db_site)
             db.commit()
@@ -151,7 +180,7 @@ class StaticSiteService:
         if not update:
             return self.get_site(site_id, user_id)
 
-        update["updated_at"] = datetime.utcnow()
+        update["updated_at"] = datetime.now(UTC)
         db = SessionLocal()
         try:
             row = db.query(StaticSiteModel).filter(
@@ -179,7 +208,7 @@ class StaticSiteService:
             if not row:
                 return False
             row.status = "deleted"
-            row.updated_at = datetime.utcnow()
+            row.updated_at = datetime.now(UTC)
             db.commit()
             return True
         finally:
@@ -393,6 +422,225 @@ class StaticSiteService:
         if file_path:
             return f"{prefix}{user_id}/{file_path}"
         return f"{prefix}{user_id}/"
+
+    # ==================== 使用统计 ====================
+
+    def record_visit(
+        self,
+        site_id: int,
+        file_path: str,
+        client_ip: str = None,
+        user_agent: str = None,
+        referer: str = None,
+        response_size: int = 0,
+        response_status: int = 200
+    ) -> bool:
+        """
+        记录一次访问
+
+        Args:
+            site_id: 站点 ID
+            file_path: 访问的文件路径
+            client_ip: 客户端 IP
+            user_agent: User-Agent
+            referer: 来源页面
+            response_size: 响应大小（字节）
+            response_status: HTTP 状态码
+
+        Returns:
+            是否成功
+        """
+        db = SessionLocal()
+        try:
+            today = date.today()
+
+            # 1. 记录详细日志
+            log = StaticSiteVisitLogModel(
+                site_id=site_id,
+                file_path=file_path,
+                client_ip=client_ip,
+                user_agent=user_agent,
+                referer=referer,
+                response_size=response_size,
+                response_status=response_status,
+                created_at=datetime.now(UTC)
+            )
+            db.add(log)
+
+            # 2. 更新每日汇总
+            usage = db.query(StaticSiteUsageModel).filter(
+                StaticSiteUsageModel.site_id == site_id,
+                StaticSiteUsageModel.date == today
+            ).first()
+
+            if usage:
+                usage.request_count += 1
+                usage.bandwidth_bytes += response_size
+                # 对于 HTML 页面访问，增加 visit_count
+                if file_path.endswith(('.html', '.htm')) or file_path == '' or '/' in file_path and not '.' in file_path.split('/')[-1]:
+                    usage.visit_count += 1
+                usage.updated_at = datetime.now(UTC)
+            else:
+                # 创建新的每日记录
+                is_page_visit = file_path.endswith(('.html', '.htm')) or file_path == '' or '/' in file_path and not '.' in file_path.split('/')[-1]
+                usage = StaticSiteUsageModel(
+                    site_id=site_id,
+                    date=today,
+                    visit_count=1 if is_page_visit else 0,
+                    bandwidth_bytes=response_size,
+                    request_count=1,
+                    unique_ips=1 if client_ip else 0,
+                    created_at=datetime.now(UTC),
+                    updated_at=datetime.now(UTC)
+                )
+                db.add(usage)
+
+            # 3. 异步更新 unique_ips（简化实现：每天第一次访问时计算）
+            # 生产环境可用定时任务重新计算
+            if client_ip and usage:
+                # 检查今天是否已经有这个 IP 的记录
+                ip_exists = db.query(StaticSiteVisitLogModel).filter(
+                    StaticSiteVisitLogModel.site_id == site_id,
+                    StaticSiteVisitLogModel.client_ip == client_ip,
+                    StaticSiteVisitLogModel.created_at >= datetime.combine(today, datetime.min.time())
+                ).first()
+                if not ip_exists:
+                    usage.unique_ips += 1
+
+            db.commit()
+            return True
+        except Exception as e:
+            db.rollback()
+            logger.error(f"[StaticSiteService] record_visit error: {e}")
+            return False
+        finally:
+            db.close()
+
+    def get_usage_stats(self, site_id: int, user_id: int, days: int = 7) -> Optional[SiteUsageSummary]:
+        """
+        获取站点使用统计
+
+        Args:
+            site_id: 站点 ID
+            user_id: 用户 ID（权限验证）
+            days: 统计天数，默认 7 天
+
+        Returns:
+            SiteUsageSummary 或 None
+        """
+        # 验证权限
+        site = self.get_site(site_id, user_id)
+        if not site:
+            return None
+
+        db = SessionLocal()
+        try:
+            today = date.today()
+            start_date = today - timedelta(days=days - 1)
+
+            # 查询每日统计
+            daily_records = db.query(StaticSiteUsageModel).filter(
+                StaticSiteUsageModel.site_id == site_id,
+                StaticSiteUsageModel.date >= start_date,
+                StaticSiteUsageModel.date <= today
+            ).order_by(StaticSiteUsageModel.date.desc()).all()
+
+            # 构建每日统计列表
+            daily_stats = []
+            total_visits = 0
+            total_bandwidth = 0
+            total_requests = 0
+
+            for record in daily_records:
+                daily_stats.append(SiteUsageStats(
+                    site_id=record.site_id,
+                    date=record.date,
+                    visit_count=record.visit_count,
+                    bandwidth_bytes=record.bandwidth_bytes,
+                    unique_ips=record.unique_ips,
+                    request_count=record.request_count
+                ))
+                total_visits += record.visit_count
+                total_bandwidth += record.bandwidth_bytes
+                total_requests += record.request_count
+
+            return SiteUsageSummary(
+                site_id=site_id,
+                total_visits=total_visits,
+                total_bandwidth_bytes=total_bandwidth,
+                total_requests=total_requests,
+                daily_stats=daily_stats
+            )
+        finally:
+            db.close()
+
+    def get_all_sites_usage(self, user_id: int, days: int = 7) -> Dict[int, SiteUsageSummary]:
+        """
+        获取用户所有站点的使用统计
+
+        Args:
+            user_id: 用户 ID
+            days: 统计天数
+
+        Returns:
+            {site_id: SiteUsageSummary} 字典
+        """
+        sites = self.list_user_sites(user_id)
+        result = {}
+        for site in sites:
+            stats = self.get_usage_stats(site.id, user_id, days)
+            if stats:
+                result[site.id] = stats
+        return result
+
+    def get_popular_pages(self, site_id: int, user_id: int, days: int = 7, limit: int = 10) -> List[Dict[str, Any]]:
+        """
+        获取热门页面
+
+        Args:
+            site_id: 站点 ID
+            user_id: 用户 ID（权限验证）
+            days: 统计天数
+            limit: 返回数量
+
+        Returns:
+            [{path, visits, bandwidth}] 列表
+        """
+        # 验证权限
+        site = self.get_site(site_id, user_id)
+        if not site:
+            return []
+
+        db = SessionLocal()
+        try:
+            start_date = datetime.now(UTC) - timedelta(days=days)
+
+            # 使用 SQLAlchemy 查询热门页面
+            from sqlalchemy import func
+
+            results = db.query(
+                StaticSiteVisitLogModel.file_path,
+                func.count(StaticSiteVisitLogModel.id).label('visits'),
+                func.sum(StaticSiteVisitLogModel.response_size).label('bandwidth')
+            ).filter(
+                StaticSiteVisitLogModel.site_id == site_id,
+                StaticSiteVisitLogModel.created_at >= start_date
+            ).group_by(
+                StaticSiteVisitLogModel.file_path
+            ).order_by(
+                func.count(StaticSiteVisitLogModel.id).desc()
+            ).limit(limit).all()
+
+            return [
+                {
+                    "path": r.file_path,
+                    "visits": r.visits,
+                    "bandwidth": r.bandwidth or 0
+                }
+                for r in results
+            ]
+        finally:
+            db.close()
 
     # ==================== 工具方法 ====================
 

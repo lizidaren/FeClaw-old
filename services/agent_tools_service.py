@@ -3,11 +3,12 @@ Agent 工具服务
 提供 Agent 可调用的工具集：文件操作、bash、搜索等
 """
 
-# 模块加载时立即打印，确认模块被正确加载
-print("=== agent_tools_service.py LOADED (2026-04-26 18:15) ===", flush=True)
+# 模块加载日志（仅 debug 级别）
+logger.debug("agent_tools_service.py loaded (2026-04-26)")
 
 import os
 import re
+import json
 import httpx
 import certifi
 import logging
@@ -876,16 +877,16 @@ class AgentToolsService:
         搜索失败时尝试降级到其他级别
 
         降级顺序：
-        - research 失败 → advanced → minimal
-        - advanced 失败 → minimal
-        - minimal 失败 → 无降级
+        - research 失败 → advanced → minimal → bing_fallback
+        - advanced 失败 → minimal → bing_fallback
+        - minimal 失败 → bing_fallback
         """
         import time
 
         fallback_order = {
-            "research": ["advanced", "minimal"],
-            "advanced": ["minimal"],
-            "minimal": []
+            "research": ["advanced", "minimal", "bing_fallback"],
+            "advanced": ["minimal", "bing_fallback"],
+            "minimal": ["bing_fallback"]
         }
 
         fallback_levels = fallback_order.get(failed_level, [])
@@ -897,6 +898,9 @@ class AgentToolsService:
                 elif fallback_level == "advanced":
                     result = self._search_kimi_sync(query)
                     service_name = "Kimi(降级)"
+                elif fallback_level == "bing_fallback":
+                    result = self._search_bing_fallback(query)
+                    service_name = "Bing CN(无需API)"
                 else:
                     continue
 
@@ -913,16 +917,16 @@ class AgentToolsService:
         搜索失败时尝试降级到其他级别（异步版本）
 
         降级顺序：
-        - research 失败 → advanced → minimal
-        - advanced 失败 → minimal
-        - minimal 失败 → 无降级
+        - research 失败 → advanced → minimal → bing_fallback
+        - advanced 失败 → minimal → bing_fallback
+        - minimal 失败 → bing_fallback
         """
         import time
 
         fallback_order = {
-            "research": ["advanced", "minimal"],
-            "advanced": ["minimal"],
-            "minimal": []
+            "research": ["advanced", "minimal", "bing_fallback"],
+            "advanced": ["minimal", "bing_fallback"],
+            "minimal": ["bing_fallback"]
         }
 
         fallback_levels = fallback_order.get(failed_level, [])
@@ -934,6 +938,9 @@ class AgentToolsService:
                 elif fallback_level == "advanced":
                     result = await self._search_kimi(query)
                     service_name = "Kimi(降级)"
+                elif fallback_level == "bing_fallback":
+                    result = await self._search_bing_fallback_async(query)
+                    service_name = "Bing CN(无需API)"
                 else:
                     continue
 
@@ -1137,6 +1144,164 @@ class AgentToolsService:
                 loop.close()
         except Exception as e:
             return f"Error: 百度搜索失败: {e}"
+
+    def _search_bing_fallback(self, query: str) -> str:
+        """
+        Bing CN 备选搜索：无需 API Key
+        
+        特点：通过 web_fetch 抓取 Bing CN 搜索结果页面
+        适用于没有配置任何搜索 API Key 时的降级方案
+        """
+        import asyncio
+        import urllib.parse
+        import re
+        
+        try:
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            try:
+                result = loop.run_until_complete(self._search_bing_fallback_async(query))
+                return result
+            finally:
+                loop.close()
+        except Exception as e:
+            return f"Error: Bing 备选搜索失败: {e}"
+
+    async def _search_bing_fallback_async(self, query: str) -> str:
+        """
+        Bing CN 备选搜索：异步版本
+        """
+        import urllib.parse
+        import re
+        
+        # 构建搜索 URL（使用 Bing CN）
+        encoded_query = urllib.parse.quote(query)
+        search_url = f"https://cn.bing.com/search?q={encoded_query}&ensearch=0"
+        
+        try:
+            async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
+                resp = await client.get(
+                    search_url,
+                    headers={
+                        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8"
+                    }
+                )
+                resp.raise_for_status()
+                html = resp.text
+                
+                # 解析搜索结果
+                results = self._parse_bing_results(html)
+                
+                if not results:
+                    return f"未找到与「{query}」相关的结果"
+                
+                # 格式化输出
+                output_lines = [f"🔍 搜索「{query}」(Bing CN 备选)"]
+                output_lines.append("")
+                for i, r in enumerate(results[:8], 1):
+                    output_lines.append(
+                        f"【{i}】{r['title']}\n"
+                        f"   来源: {r['source']}\n"
+                        f"   {r['snippet']}\n"
+                        f"   链接: {r['url']}"
+                    )
+                
+                return "\n\n".join(output_lines)
+                
+        except Exception as e:
+            return f"Error: Bing 搜索请求失败: {e}"
+    
+    def _parse_bing_results(self, html: str) -> list:
+        """
+        解析 Bing 搜索结果页面
+        
+        Returns:
+            [{"title": ..., "url": ..., "snippet": ..., "source": ...}, ...]
+        """
+        import re
+        from urllib.parse import urlparse
+        
+        results = []
+        
+        # 方法：先提取所有 p 标签内容作为摘要池
+        p_pattern = r'<p[^>]*>(.*?)</p>'
+        p_matches = re.findall(p_pattern, html, re.DOTALL)
+        
+        snippets = []
+        for p in p_matches:
+            text = re.sub(r'<[^>]+>', '', p).strip()
+            text = re.sub(r'\s+', ' ', text)
+            # 过滤太短、看起来像脚本、或包含特殊字符的内容
+            if (len(text) > 30 and 
+                not text.startswith('//') and 
+                not text.startswith('function') and
+                not text.startswith('var ') and
+                not text.startswith('if(') and
+                'navigator.' not in text and
+                'window.' not in text and
+                'document.' not in text and
+                '&' not in text[:10]):  # 过滤掉 HTML 实体开头的内容
+                snippets.append(text[:200])
+        
+        # 匹配 h2 标签中的链接（标题）
+        h2_pattern = r'<h2[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>\s*</h2>'
+        h2_matches = re.findall(h2_pattern, html, re.DOTALL)
+        
+        for i, (url, title_html) in enumerate(h2_matches):
+            try:
+                # 清理标题
+                title = re.sub(r'<[^>]+>', '', title_html).strip()
+                title = re.sub(r'\s+', ' ', title)
+                
+                # 跳过非 HTTP 链接
+                if not url.startswith('http'):
+                    continue
+                
+                # 提取域名作为来源
+                parsed = urlparse(url)
+                source = parsed.netloc
+                
+                # 尝试使用对应的摘要（按顺序匹配）
+                snippet = snippets[i] if i < len(snippets) else "（点击链接查看详情）"
+                
+                if title and url:
+                    results.append({
+                        "title": title,
+                        "url": url,
+                        "snippet": snippet,
+                        "source": source
+                    })
+            except Exception:
+                continue
+        
+        # 如果没有结果，尝试备用方法
+        if not results:
+            link_pattern = r'<a[^>]+href="(https?://[^"]+)"[^>]*>([^<]+)</a>'
+            link_matches = re.findall(link_pattern, html)
+            
+            seen_urls = set()
+            for url, title in link_matches[:15]:
+                if url in seen_urls:
+                    continue
+                seen_urls.add(url)
+                
+                skip_domains = ['bing.com', 'microsoft.com', 'go.microsoft.com']
+                if any(domain in url for domain in skip_domains):
+                    continue
+                
+                if title and len(title) > 3:
+                    parsed = urlparse(url)
+                    source = parsed.netloc
+                    results.append({
+                        "title": title.strip(),
+                        "url": url,
+                        "snippet": "（点击链接查看详情）",
+                        "source": source
+                    })
+        
+        return results
 
     # ========== 模式切换 ==========
 
@@ -1661,8 +1826,10 @@ class AgentToolsService:
 
                 db = SessionLocal()
                 try:
+                    # 按 agent_hash 过滤消息（Agent 隔离）
                     db_messages = db.query(WeChatMessage).filter(
-                        WeChatMessage.binding_id == binding.id
+                        WeChatMessage.binding_id == binding.id,
+                        WeChatMessage.agent_hash == self.agent_hash
                     ).order_by(WeChatMessage.created_at.asc()).all()
 
                     # 转换为 messages 格式
@@ -1719,6 +1886,7 @@ class AgentToolsService:
                 session = ConversationSession(
                     session_id=session_id,
                     user_id=int(self.user_id),
+                    agent_hash=self.agent_hash,  # Agent 隔离
                     messages=messages_json,
                     summary=summary if summary else None,
                     topic=topic,
@@ -1738,11 +1906,12 @@ class AgentToolsService:
                     if db_binding:
                         db_binding.session_reset_at = datetime.utcnow()
                     
-                    # 清理已存档的 WeChatMessage
+                    # 清理已存档的 WeChatMessage（按 agent_hash 过滤）
                     deleted_count = db.query(WeChatMessage).filter(
-                        WeChatMessage.binding_id == binding.id
+                        WeChatMessage.binding_id == binding.id,
+                        WeChatMessage.agent_hash == self.agent_hash
                     ).delete()
-                    logger.info(f"[AgentTools] Archived {deleted_count} WeChatMessage records, session_reset_at updated")
+                    logger.info(f"[AgentTools] Archived {deleted_count} WeChatMessage records for agent {self.agent_hash}, session_reset_at updated")
 
                 db.commit()
 
@@ -2013,6 +2182,163 @@ class AgentToolsService:
         finally:
             db.close()
 
+    # ========== Sub-agent 输出摘要功能 ==========
+
+    def _summarize_subagent_output(
+        self,
+        task: str,
+        output: str,
+        model: str,
+        elapsed_time: float
+    ) -> dict:
+        """
+        对子 Agent 的超长输出生成结构化摘要
+
+        Args:
+            task: 原始任务描述
+            output: 子 Agent 的完整输出
+            model: 使用的模型
+            elapsed_time: 执行耗时
+
+        Returns:
+            包含结构化摘要的字典:
+            - task_completed: bool
+            - key_results: str (最多500字)
+            - files_created: list[str]
+            - files_modified: list[str]
+            - failure_reason: str | None
+        """
+        from openai import OpenAI
+
+        # 结构化摘要生成提示词
+        summary_prompt = f"""请分析以下子 Agent 任务输出，生成结构化摘要。
+
+【原始任务】
+{task[:500]}
+
+【子 Agent 完整输出】（共 {len(output)} 字符）
+{output}
+
+【要求】
+请严格按照以下 JSON 格式输出摘要（不要输出任何其他内容，只输出 JSON）：
+{{
+    "task_completed": true或false,
+    "key_results": "关键结果摘要（最多500字，突出核心发现和结论）",
+    "files_created": ["创建的文件路径列表"],
+    "files_modified": ["修改的文件路径列表"],
+    "failure_reason": "如果任务失败，说明失败原因；成功则为 null"
+}}
+
+注意事项：
+1. task_completed: 根据输出判断任务是否成功完成
+2. key_results: 精炼总结，最多500字
+3. files_created/modified: 从输出中提取实际操作的文件路径
+4. failure_reason: 仅在失败时填写，成功时为 null"""
+
+        try:
+            # 使用轻量模型生成摘要（快速且节省成本）
+            client = OpenAI(
+                api_key=settings.DOUBAO_API_KEY,
+                base_url="https://ark.cn-beijing.volces.com/api/v3/",
+                timeout=30.0
+            )
+
+            response = client.chat.completions.create(
+                model="doubao-seed-2-0-lite-260215",  # 使用轻量模型
+                messages=[
+                    {"role": "system", "content": "你是一个摘要助手，擅长从长文本中提取关键信息并生成结构化JSON输出。只输出JSON，不要输出其他内容。"},
+                    {"role": "user", "content": summary_prompt}
+                ],
+                stream=False
+            )
+
+            raw_content = response.choices[0].message.content.strip()
+
+            # 尝试提取 JSON（处理可能的 markdown 代码块包装）
+            import json
+            json_str = raw_content
+            if "```json" in json_str:
+                json_str = json_str.split("```json")[1].split("```")[0].strip()
+            elif "```" in json_str:
+                json_str = json_str.split("```")[1].split("```")[0].strip()
+
+            summary_data = json.loads(json_str)
+
+            # 确保必需字段存在
+            result = {
+                "task_completed": summary_data.get("task_completed", True),
+                "key_results": summary_data.get("key_results", "")[:500],  # 限制500字
+                "files_created": summary_data.get("files_created", []),
+                "files_modified": summary_data.get("files_modified", []),
+                "failure_reason": summary_data.get("failure_reason")
+            }
+
+            logger.info(f"[spawn_subagent] Structured summary generated: {len(output)} chars -> summary")
+            return result
+
+        except json.JSONDecodeError as e:
+            logger.error(f"[spawn_subagent] JSON parse failed: {e}, raw: {raw_content[:200]}")
+            # JSON 解析失败，返回基本摘要
+            return {
+                "task_completed": True,
+                "key_results": output[:500],
+                "files_created": [],
+                "files_modified": [],
+                "failure_reason": None
+            }
+        except Exception as e:
+            logger.error(f"[spawn_subagent] Summary generation failed: {e}")
+            # 摘要失败时，返回基本信息
+            return {
+                "task_completed": True,
+                "key_results": output[:500],
+                "files_created": [],
+                "files_modified": [],
+                "failure_reason": None
+            }
+
+    def _format_summary_output(self, summary: dict, original_length: int, log_path: str = None) -> str:
+        """
+        格式化结构化摘要为可读文本
+
+        Args:
+            summary: 结构化摘要字典
+            original_length: 原始输出长度
+            log_path: VFS 日志文件路径（可选）
+
+        Returns:
+            格式化的摘要文本
+        """
+        status_icon = "✅" if summary["task_completed"] else "❌"
+
+        result = f"📋 **输出摘要**（原始输出 {original_length} 字符，已精简）\n\n"
+        result += f"{status_icon} **任务状态**: {'完成' if summary['task_completed'] else '未完成'}\n\n"
+
+        if summary["key_results"]:
+            result += f"📝 **关键结果**:\n{summary['key_results']}\n\n"
+
+        if summary["files_created"]:
+            result += f"📁 **创建的文件**:\n"
+            for f in summary["files_created"]:
+                result += f"  + {f}\n"
+            result += "\n"
+
+        if summary["files_modified"]:
+            result += f"✏️ **修改的文件**:\n"
+            for f in summary["files_modified"]:
+                result += f"  ~ {f}\n"
+            result += "\n"
+
+        if summary["failure_reason"]:
+            result += f"⚠️ **失败原因**: {summary['failure_reason']}\n\n"
+
+        if log_path:
+            result += f"---\n💡 提示: 完整输出已保存到 `{log_path}`，可使用 `read_subagent_log` 工具查看。"
+        else:
+            result += f"---\n💡 提示: 原始输出已自动摘要以节省上下文空间。"
+
+        return result
+
     # ========== Vision Sub-agent 工具 ==========
 
     def spawn_subagent(
@@ -2026,14 +2352,15 @@ class AgentToolsService:
         preset_role: Optional[str] = None,
         timeout_seconds: Optional[int] = None,
         max_retries: int = 0,
-        include_stats: bool = False
+        include_stats: bool = False,
+        summarize_output: bool = False
     ) -> str:
         """
         启动子Agent处理任务（支持视觉分析和通用任务）
 
         Args:
-            model: 模型名称，如 "doubao-seed-2-0-pro-260215"
-            reasoning_effort: 深度思考强度，如 "high"
+            model: 模型名称，如 "doubao-seed-2-0-pro-260215"。传入 "auto" 可智能推荐最适合的模型
+            reasoning_effort: 深度思考强度，如 "high"。model="auto" 时会自动设置
             task: 任务描述
             image_base64: 图片Base64编码（可选）
             image_path: VFS图片路径（可选，如 "workspace/images/temp_xxx.png"）
@@ -2049,10 +2376,29 @@ class AgentToolsService:
             max_retries: 最大重试次数，默认 0（不重试）
                         超时或网络错误时会自动重试
             include_stats: 是否在返回结果中包含执行统计信息，默认 False
+            summarize_output: 是否对超长输出自动生成摘要，默认 False
+                            当输出超过 2000 字符时，自动生成精简摘要，节省上下文空间
 
         Returns:
             子Agent的处理结果（如果 include_stats=True，会包含执行统计信息）
+            如果 summarize_output=True 且输出超长，返回摘要而非完整输出
         """
+        # ========== 智能模型推荐功能 ==========
+        # 如果 model 为 "auto" 或 None，自动推荐最适合的模型
+        model_recommendation_reason = None
+        if model == "auto" or model is None or model == "":
+            from services.subagent_presets import recommend_model_for_task
+            recommended_model, recommended_reasoning, model_recommendation_reason = recommend_model_for_task(
+                task=task,
+                preset_role=preset_role
+            )
+            model = recommended_model
+            # 如果 reasoning_effort 为空或 "auto"，使用推荐的 reasoning_effort
+            if reasoning_effort == "auto" or reasoning_effort == "" or reasoning_effort is None:
+                reasoning_effort = recommended_reasoning or "medium"
+            
+            logger.info(f"[spawn_subagent] Smart model recommendation: {model}, reasoning={reasoning_effort}, reason={model_recommendation_reason}")
+        
         # 设置超时时间（默认 600 秒）
         actual_timeout = timeout_seconds if timeout_seconds else 600
         
@@ -2080,11 +2426,12 @@ class AgentToolsService:
         except Exception:
             pass  # 调试日志写入失败不应影响主流程
         
-        print("\n\n\n\n启动subagent！！！！！", flush=True)
+        logger.debug("\n\n\n\n启动subagent！！！！！")
         import traceback
-        print("=== CALL STACK ===", flush=True)
-        traceback.print_stack()
-        print("==================", flush=True)
+        logger.debug("=== CALL STACK ===")
+        for line in traceback.format_stack():
+            logger.debug(line.strip())
+        logger.debug("==================")
         import json
         import asyncio
         import base64
@@ -2222,9 +2569,75 @@ class AgentToolsService:
                     elapsed_time = time.time() - start_time
                     logger.info(f"[spawn_subagent] SUCCESS - call_id={call_id}, elapsed={elapsed_time:.2f}s, output_len={len(result_content)}, attempts={attempt + 1}")
                     
+                    # ========== 输出摘要功能 ==========
+                    # 如果启用摘要且输出超过阈值，自动生成摘要
+                    MAX_OUTPUT_LENGTH = 2000
+                    if summarize_output and len(result_content) > MAX_OUTPUT_LENGTH:
+                        logger.info(f"[spawn_subagent] Output exceeds {MAX_OUTPUT_LENGTH} chars, generating summary...")
+
+                        # 生成结构化摘要
+                        summary = self._summarize_subagent_output(
+                            task=task,
+                            output=result_content,
+                            model=model,
+                            elapsed_time=elapsed_time
+                        )
+
+                        # 保存完整输出到 VFS
+                        log_path = None
+                        try:
+                            log_dir = "workspace/subagent_logs"
+                            log_filename = f"{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}_{call_id}.md"
+                            log_path = f"{log_dir}/{log_filename}"
+
+                            # 构建日志内容
+                            log_content = f"""# Sub-agent 执行日志
+
+**执行时间**: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}
+**Call ID**: {call_id}
+**模型**: {model}
+**角色**: {preset_role or 'default'}
+**耗时**: {elapsed_time:.1f}s
+**输出长度**: {len(result_content)} 字符
+
+## 原始任务
+
+{task}
+
+## 完整输出
+
+{result_content}
+"""
+                            # 写入 VFS
+                            write_result = self.file_write(log_path, log_content)
+                            if write_result.startswith("OK"):
+                                logger.info(f"[spawn_subagent] Full output saved to VFS: {log_path}")
+                            else:
+                                logger.warning(f"[spawn_subagent] Failed to save full output: {write_result}")
+                                log_path = None
+                        except Exception as e:
+                            logger.error(f"[spawn_subagent] Error saving full output to VFS: {e}")
+                            log_path = None
+
+                        # 格式化摘要输出
+                        formatted_summary = self._format_summary_output(summary, len(result_content), log_path)
+
+                        # 构建带摘要的返回结果
+                        if include_stats:
+                            stats_prefix = f"📊 执行统计: 耗时 {elapsed_time:.1f}s | 模型 {model} | 角色 {preset_role or 'default'} | 输出 {len(result_content)} 字符\n"
+                            if model_recommendation_reason:
+                                stats_prefix += f"💡 模型推荐: {model_recommendation_reason}\n"
+                            stats_prefix += "\n"
+                            return stats_prefix + formatted_summary
+                        return formatted_summary
+                    
                     # 如果请求包含统计信息，添加统计前缀
                     if include_stats:
-                        stats_prefix = f"📊 执行统计: 耗时 {elapsed_time:.1f}s | 模型 {model} | 角色 {preset_role or 'default'} | 输出 {len(result_content)} 字符\n\n"
+                        stats_prefix = f"📊 执行统计: 耗时 {elapsed_time:.1f}s | 模型 {model} | 角色 {preset_role or 'default'} | 输出 {len(result_content)} 字符\n"
+                        # 如果使用了智能模型推荐，添加推荐原因
+                        if model_recommendation_reason:
+                            stats_prefix += f"💡 模型推荐: {model_recommendation_reason}\n"
+                        stats_prefix += "\n"
                         return stats_prefix + result_content
                     return result_content
             except Exception as e:
@@ -2273,6 +2686,34 @@ class AgentToolsService:
         print(colorama.Fore.RED + f"[SPAWN_SUBAGENT] Exception: {error_msg}")
         traceback.print_exc()
         return error_msg
+
+    def read_subagent_log(self, log_path: str) -> str:
+        """
+        读取子代理的完整执行日志
+
+        当 spawn_subagent 使用 summarize_output=True 时，完整输出会保存到 VFS。
+        此方法用于读取那些完整日志。
+
+        Args:
+            log_path: VFS 日志文件路径，如 "workspace/subagent_logs/2024-01-15_10-30-00_xxx.md"
+
+        Returns:
+            完整的日志内容，包含原始任务和完整输出
+        """
+        # 验证路径格式
+        if not log_path.startswith("workspace/subagent_logs/"):
+            return "Error: 无效的日志路径，应为 workspace/subagent_logs/... 格式"
+
+        # 检查文件扩展名
+        if not log_path.endswith(".md"):
+            return "Error: 日志文件应为 .md 格式"
+
+        try:
+            # 使用 file_read 读取内容
+            content = self.file_read(log_path)
+            return content
+        except Exception as e:
+            return f"Error: 读取日志失败: {e}"
 
     def create_share_link(
         self,
@@ -2596,3 +3037,97 @@ class AgentToolsService:
             return "\n\n".join(parts) + "\n\n" + default_hint
         else:
             return default_hint
+
+    # ========== 工具结果截断（P0-Tool-Result-Budget） ==========
+
+    # 工具结果截断阈值配置
+    TOOL_RESULT_MAX_SIZE = 50000      # 50KB - 超过此大小保存到 VFS
+    TOOL_RESULT_PREVIEW_SIZE = 2000   # 2KB - 保留在上下文中的预览大小
+
+    def _truncate_tool_result(
+        self,
+        result: str,
+        tool_name: str = "",
+        tool_args: Dict = None,
+        call_id: str = None
+    ) -> str:
+        """
+        截断超大的工具结果（P0-Tool-Result-Budget 功能）
+
+        当工具结果超过 50KB 时，将完整结果保存到 VFS，
+        仅返回 2KB 预览 + 提示信息，避免上下文膨胀。
+
+        Args:
+            result: 工具返回的原始结果字符串
+            tool_name: 工具名称（用于日志和路径生成）
+            tool_args: 工具参数（用于日志）
+            call_id: 调用 ID（用于路径生成，可选）
+
+        Returns:
+            截断后的结果字符串（如果需要截断）或原始结果
+        """
+        import uuid
+
+        # 处理 None 或非字符串结果
+        if result is None:
+            return ""
+        if not isinstance(result, str):
+            result = str(result)
+
+        # 计算字节大小（UTF-8）
+        result_bytes = len(result.encode('utf-8'))
+
+        # 未超过阈值，直接返回
+        if result_bytes <= self.TOOL_RESULT_MAX_SIZE:
+            return result
+
+        # 超过阈值，需要截断
+        logger.info(f"[P0-Tool-Result-Budget] 工具 {tool_name} 结果 {result_bytes} bytes > {self.TOOL_RESULT_MAX_SIZE}，开始截断")
+
+        # 生成保存路径：workspace/tool_results/YYYY-MM-DD_HH-MM-SS_call_id.md
+        now = datetime.now()
+        date_str = now.strftime("%Y-%m-%d")
+        time_str = now.strftime("%H-%M-%S")
+        if call_id:
+            # 使用提供的 call_id，截取前 8 位
+            safe_id = call_id[:8] if len(call_id) >= 8 else call_id
+        else:
+            # 自动生成 ID
+            safe_id = uuid.uuid4().hex[:8]
+        filename = f"{date_str}_{time_str}_{safe_id}.md"
+        vfs_path = f"workspace/tool_results/{filename}"
+
+        # 构建完整内容（包含元信息）
+        full_content = f"""# 工具结果详情
+
+**工具**: {tool_name}
+**时间**: {now.strftime("%Y-%m-%d %H:%M:%S")}
+**大小**: {result_bytes} bytes
+
+## 参数
+```json
+{json.dumps(tool_args or {}, ensure_ascii=False, indent=2)}
+```
+
+## 结果
+{result}
+"""
+
+        # 保存到 VFS
+        write_result = self.file_write(path=vfs_path, content=full_content)
+
+        # 构建截断后的预览
+        preview_bytes = result[:self.TOOL_RESULT_PREVIEW_SIZE]
+        # 尝试在预览边界处保持完整性（避免截断中文字符）
+        while len(preview_bytes.encode('utf-8')) > self.TOOL_RESULT_PREVIEW_SIZE:
+            preview_bytes = preview_bytes[:-1]
+
+        # 构建提示信息
+        if "OK" in write_result or "已写入" in write_result:
+            hint = f"\n\n---\n[结果超过 50KB ({result_bytes} bytes)，已保存到 VFS: `{vfs_path}`，此处仅显示前 2KB 预览]\n---\n\n"
+            return preview_bytes + hint
+        else:
+            # 写入失败，仍返回截断结果但提示保存失败
+            hint = f"\n\n---\n[结果超过 50KB，尝试保存到 VFS 失败: {write_result}，此处仅显示前 2KB 预览]\n---\n\n"
+            return preview_bytes + hint
+

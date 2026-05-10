@@ -18,11 +18,15 @@ VFS Image Deduplication Service - 按 hash+大小避免重复存储图片
 
 import json
 import hashlib
+import logging
 from dataclasses import dataclass
 from typing import Optional, Tuple, Dict
 from datetime import datetime, timezone
 
+from config import settings
 from services.storage_service import get_storage_service
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -120,8 +124,26 @@ class VFSImageDeduplicationService:
             self._manifest_cache = manifest
             return True
         except Exception as e:
-            print(f"[VFSImageDedup] 保存 manifest 失败: {e}")
+            logger.error(f"[VFSImageDedup] 保存 manifest 失败: {e}")
             return False
+
+    def _vfs_path_to_cos_key(self, vfs_path: str) -> str:
+        """
+        将 VFS 路径转换为 COS key
+        
+        Args:
+            vfs_path: VFS 路径（如 /workspace/images/photo.png）
+        
+        Returns:
+            COS key（如 feclaw/123/workspace/images/photo.png）
+        """
+        # 去掉前导 /
+        normalized_path = vfs_path.lstrip("/")
+        
+        # 组合成 COS key: {TENCENT_COS_PREFIX}{user_id}/{normalized_path}
+        cos_key = f"{settings.TENCENT_COS_PREFIX}{self.user_id}/{normalized_path}"
+        
+        return cos_key
 
     def _compute_hash_and_size(self, data: bytes) -> Tuple[str, int]:
         """计算图片的 SHA256 hash 和大小"""
@@ -149,7 +171,7 @@ class VFSImageDeduplicationService:
         image_info = manifest.get("images", {}).get(dedup_key)
 
         if image_info:
-            print(f"[VFSImageDedup] 找到重复图片: {image_info['vfs_path']} (hash={sha256_hash[:16]}..., size={size})")
+            logger.info(f"[VFSImageDedup] 找到重复图片: {image_info['vfs_path']} (hash={sha256_hash[:16]}..., size={size})")
             return image_info["vfs_path"]
 
         return None
@@ -169,17 +191,19 @@ class VFSImageDeduplicationService:
         # 如果图片已存在，不重复注册
         existing = self.find_duplicate(image_data)
         if existing and existing != vfs_path:
-            print(f"[VFSImageDedup] 图片已存在，跳过注册: {existing}")
+            logger.info(f"[VFSImageDedup] 图片已存在，跳过注册: {existing}")
             return False
 
         sha256_hash, size = self._compute_hash_and_size(image_data)
         dedup_key = self._make_key(sha256_hash, size)
 
+        # 计算 COS key（用于后续清理验证）
+        cos_key = self._vfs_path_to_cos_key(vfs_path)
+
         manifest = self._get_manifest()
-        from datetime import datetime
         manifest["images"][dedup_key] = {
             "vfs_path": vfs_path,
-            "cos_key": "",  # COS key 由调用方设置
+            "cos_key": cos_key,
             "size": size,
             "sha256_hash": sha256_hash,
             "uploaded_at": datetime.now(timezone.utc).isoformat(),
@@ -235,4 +259,129 @@ class VFSImageDeduplicationService:
             "total_images": len(images),
             "total_size": total_size,
             "manifest_key": self._manifest_key()
+        }
+
+    def unregister_image(self, vfs_path: str) -> bool:
+        """
+        从去重清单中移除图片记录
+        
+        当用户通过 VFS 删除图片时，应调用此方法同步清理 manifest。
+        
+        Args:
+            vfs_path: VFS 路径（如 /workspace/images/photo.png）
+        
+        Returns:
+            是否成功移除（False 表示记录不存在）
+        """
+        manifest = self._get_manifest()
+        images = manifest.get("images", {})
+        
+        # 查找对应的记录（可能有多条，但正常情况应该只有一条）
+        keys_to_remove = []
+        for dedup_key, img_info in images.items():
+            if img_info.get("vfs_path") == vfs_path:
+                keys_to_remove.append(dedup_key)
+        
+        if not keys_to_remove:
+            logger.warning(f"[VFSImageDedup] 未找到要移除的记录: {vfs_path}")
+            return False
+        
+        for key in keys_to_remove:
+            del manifest["images"][key]
+        
+        self._save_manifest(manifest)
+        logger.info(f"[VFSImageDedup] 已移除 {len(keys_to_remove)} 条记录: {vfs_path}")
+        return True
+
+    def batch_check_duplicates(self, images: list) -> Dict[str, Optional[str]]:
+        """
+        批量检查图片是否重复
+        
+        Args:
+            images: 图片列表，每项为 {"data": bytes, "vfs_path": str} 或 (data, vfs_path) 元组
+        
+        Returns:
+            {vfs_path: existing_path_or_None}
+        
+        Example:
+            results = dedup.batch_check_duplicates([
+                {"data": img1_bytes, "vfs_path": "/img1.png"},
+                {"data": img2_bytes, "vfs_path": "/img2.png"},
+            ])
+            # results = {"/img1.png": None, "/img2.png": "/existing.png"}
+        """
+        results = {}
+        
+        for item in images:
+            # 支持字典和元组两种格式
+            if isinstance(item, dict):
+                data = item.get("data")
+                vfs_path = item.get("vfs_path", "unknown")
+            else:
+                data, vfs_path = item[0], item[1] if len(item) > 1 else "unknown"
+            
+            if data:
+                existing = self.find_duplicate(data)
+                results[vfs_path] = existing
+        
+        return results
+
+    def cleanup_stale_records(self, dry_run: bool = False) -> Dict:
+        """
+        清理指向不存在文件的记录
+        
+        当用户删除图片文件后，manifest 中的记录可能残留。
+        此方法检查每条记录对应的文件是否仍在 COS 中存在，
+        如果不存在，则清理该记录。
+        
+        Args:
+            dry_run: 只预览，不实际删除
+        
+        Returns:
+            {
+                "removed_count": N, 
+                "remaining_count": M, 
+                "removed_records": [{"vfs_path": "...", "reason": "..."}],
+                "dry_run": bool
+            }
+        """
+        manifest = self._get_manifest()
+        images = manifest.get("images", {})
+        
+        removed_records = []
+        keys_to_remove = []
+        
+        for dedup_key, img_info in images.items():
+            cos_key = img_info.get("cos_key", "")
+            vfs_path = img_info.get("vfs_path", "unknown")
+            
+            # 如果 cos_key 为空，尝试从 vfs_path 计算
+            if not cos_key:
+                cos_key = self._vfs_path_to_cos_key(vfs_path)
+            
+            # 检查文件是否存在
+            file_content = self.storage.get_file_content(cos_key)
+            if file_content is None:
+                # 文件不存在，标记为需要清理
+                removed_records.append({
+                    "vfs_path": vfs_path,
+                    "cos_key": cos_key,
+                    "reason": "file_not_found",
+                    "size": img_info.get("size", 0)
+                })
+                keys_to_remove.append(dedup_key)
+        
+        # 如果不是 dry_run，实际删除记录
+        if not dry_run and keys_to_remove:
+            for key in keys_to_remove:
+                del manifest["images"][key]
+            self._save_manifest(manifest)
+        
+        remaining_count = len(images) - len(keys_to_remove)
+        
+        return {
+            "removed_count": len(keys_to_remove),
+            "remaining_count": remaining_count,
+            "removed_records": removed_records,
+            "dry_run": dry_run
         }

@@ -5,11 +5,18 @@
 功能：
 1. pre_compact_memory_save() - 压缩前要求 Agent 保存重要信息到 memory/
 2. compact() - 执行对话压缩
+
+压缩管道（借鉴 Claude Code L2-L4）：
+- L2 历史剪切：删除重复包装器、旧跨度信息
+- L3 微压缩：双路径压缩（冷路径高强度压缩，热路径保留细节）
+- L4 上下文崩溃：投影折叠多个消息为摘要
+- LLM 摘要：最终压缩步骤
 """
 
 import json
 import math
 import logging
+import re
 from datetime import datetime
 from typing import List, Dict, Any, Optional
 
@@ -20,6 +27,11 @@ logger = logging.getLogger(__name__)
 # 默认 LLM 提供商（用于摘要）
 DEFAULT_SUMMARY_PROVIDER = "deepseek"
 DEFAULT_SUMMARY_MODEL = "deepseek-chat"
+
+# L2-L4 压缩参数默认值
+DEFAULT_COLD_THRESHOLD = 50  # 冷路径阈值：超过此数量的消息进入冷路径
+DEFAULT_HOT_WINDOW = 20     # 热路径窗口：最近 N 条消息保留更多细节
+DEFAULT_SHEAR_AGGRESSIVE = False  # 剪切激进程度
 
 
 class MessageCompactor:
@@ -46,6 +58,9 @@ class MessageCompactor:
         compression_ratio: float = 0.3,
         summary_provider: str = DEFAULT_SUMMARY_PROVIDER,
         summary_model: str = DEFAULT_SUMMARY_MODEL,
+        cold_threshold: int = DEFAULT_COLD_THRESHOLD,
+        hot_window: int = DEFAULT_HOT_WINDOW,
+        shear_aggressive: bool = DEFAULT_SHEAR_AGGRESSIVE,
     ):
         """
         Args:
@@ -54,12 +69,18 @@ class MessageCompactor:
             compression_ratio: 历史消息压缩后保留的比例（0.3 = 压缩到 30%）
             summary_provider: 摘要使用的 LLM 提供商
             summary_model: 摘要使用的模型
+            cold_threshold: L3 冷路径阈值，超过此数量的消息进入冷路径压缩
+            hot_window: L3 热路径窗口，最近 N 条消息保留更多细节
+            shear_aggressive: L2 剪切激进程度，激进模式下删除更多信息
         """
         self.max_recent = max_recent
         self.max_tokens = max_tokens
         self.compression_ratio = compression_ratio
         self.summary_provider = summary_provider
         self.summary_model = summary_model
+        self.cold_threshold = cold_threshold
+        self.hot_window = hot_window
+        self.shear_aggressive = shear_aggressive
 
     def _estimate_tokens(self, messages: list[dict]) -> int:
         """估算消息列表的总 token 数（粗略估算）"""
@@ -82,6 +103,439 @@ class MessageCompactor:
                         other_chars = len(text) - chinese_chars
                         total += chinese_chars / 2 + other_chars / 4
         return int(total)
+
+    # ========== L2-L4 压缩管道 ==========
+
+    def _l2_shear(self, messages: list[dict]) -> list[dict]:
+        """
+        L2 历史剪切（History Shear）
+
+        删除重复包装器和旧跨度信息：
+        1. 删除重复的 system 消息（如多个"可用工具"提示、"上下文压缩"标记）
+        2. 删除重复的工具调用格式包装（保留工具名和结果，删除格式包装）
+        3. 删除过时的 timestamp 信息（激进模式下）
+        4. 删除已处理的 tool_call_id 信息
+
+        Args:
+            messages: 消息列表
+
+        Returns:
+            剪切后的消息列表
+        """
+        if not messages:
+            return messages
+
+        logger.info(f"[L2 Shear] 开始剪切，原始消息数: {len(messages)}")
+
+        result = []
+        seen_system_contents = set()  # 用于检测重复的 system 消息
+        tool_call_ids_seen = set()    # 用于跟踪已处理的 tool_call_id
+
+        for msg in messages:
+            role = msg.get("role", "")
+            content = msg.get("content", "")
+
+            # 处理 system 消息：删除重复的包装器
+            if role == "system":
+                # 检测是否是重复的包装器消息
+                if self._is_repeated_wrapper(content, seen_system_contents):
+                    logger.debug(f"[L2 Shear] 删除重复 system 包装器: {content[:50]}...")
+                    continue
+                seen_system_contents.add(self._get_wrapper_key(content))
+
+            # 处理 tool 消息：删除已处理的 tool_call_id
+            if role == "tool":
+                tool_call_id = msg.get("tool_call_id", "")
+                if tool_call_id and tool_call_id in tool_call_ids_seen:
+                    logger.debug(f"[L2 Shear] 删除已处理的 tool_call_id: {tool_call_id}")
+                    continue
+                if tool_call_id:
+                    tool_call_ids_seen.add(tool_call_id)
+
+            # 清理消息中的冗余字段
+            cleaned_msg = self._clean_message_fields(msg)
+
+            result.append(cleaned_msg)
+
+        logger.info(f"[L2 Shear] 剪切完成，结果消息数: {len(result)}, 减少: {len(messages) - len(result)}")
+        return result
+
+    def _is_repeated_wrapper(self, content: str, seen: set) -> bool:
+        """
+        检测是否是重复的包装器消息。
+
+        包装器消息特征：
+        - 包含"可用工具"或"Available tools"
+        - 包含"上下文压缩"标记
+        - 包含重复的工具列表格式
+        """
+        if not isinstance(content, str):
+            return False
+
+        # 提取包装器关键特征
+        wrapper_patterns = [
+            r"可用工具[:：]",
+            r"Available tools[:：]",
+            r"【上下文压缩】",
+            r"【历史摘要】",
+            r"工具列表[:：]",
+        ]
+
+        for pattern in wrapper_patterns:
+            if re.search(pattern, content, re.IGNORECASE):
+                # 使用内容前 100 字符作为 key 检测重复
+                key = content[:100]
+                return key in seen
+
+        return False
+
+    def _get_wrapper_key(self, content: str) -> str:
+        """获取包装器消息的唯一标识 key"""
+        if not isinstance(content, str):
+            return ""
+        # 对于包装器消息，使用前 100 字符作为 key
+        # 这样可以检测相似但不完全相同的重复包装器
+        return content[:100]
+
+    def _clean_message_fields(self, msg: dict) -> dict:
+        """
+        清理消息中的冗余字段。
+
+        激进模式下删除更多字段。
+        """
+        cleaned = dict(msg)
+
+        # 基础清理：删除 tool_call_id（已处理的信息）
+        if "tool_call_id" in cleaned and self.shear_aggressive:
+            del cleaned["tool_call_id"]
+
+        # 激进模式：删除 timestamp
+        if self.shear_aggressive and "timestamp" in cleaned:
+            del cleaned["timestamp"]
+
+        # 清理过长的 content（截断重复的工具列表）
+        if isinstance(cleaned.get("content"), str):
+            cleaned["content"] = self._clean_repeated_tool_list(cleaned["content"])
+
+        return cleaned
+
+    def _clean_repeated_tool_list(self, content: str) -> str:
+        """
+        清理内容中重复的工具列表格式包装。
+
+        保留工具名和结果，删除格式包装。
+        """
+        if not isinstance(content, str):
+            return content
+
+        # 删除重复的工具调用格式包装（如 "调用工具 xxx..."）
+        patterns_to_remove = [
+            r"\n*工具调用[:：].*?\n",
+            r"\n*Tool call[:：].*?\n",
+        ]
+
+        for pattern in patterns_to_remove:
+            content = re.sub(pattern, "", content, flags=re.IGNORECASE)
+
+        return content.strip()
+
+    def _l3_micro_compact(self, messages: list[dict]) -> list[dict]:
+        """
+        L3 微压缩（Micro-Compact）
+
+        双路径压缩策略：
+        - 时间冷路径：超过 cold_threshold 的消息，高强度压缩（只保留关键摘要）
+        - 缓存热路径：在 hot_window 内的消息，保留更多细节
+
+        Args:
+            messages: 消息列表
+
+        Returns:
+            微压缩后的消息列表
+        """
+        if not messages:
+            return messages
+
+        logger.info(f"[L3 Micro-Compact] 开始微压缩，消息数: {len(messages)}, "
+                    f"冷阈值: {self.cold_threshold}, 热窗口: {self.hot_window}")
+
+        # 分离 system 消息（始终保留）
+        system_msgs = [m for m in messages if m.get("role") == "system"]
+        non_system = [m for m in messages if m.get("role") != "system"]
+
+        # 判断是否需要冷路径压缩
+        if len(non_system) <= self.cold_threshold:
+            logger.info(f"[L3 Micro-Compact] 消息数未超过冷阈值，跳过冷路径压缩")
+            return messages
+
+        # 分离冷路径和热路径
+        hot_start = len(non_system) - self.hot_window
+        cold_msgs = non_system[:hot_start]
+        hot_msgs = non_system[hot_start:]
+
+        logger.info(f"[L3 Micro-Compact] 冷路径消息: {len(cold_msgs)}, 热路径消息: {len(hot_msgs)}")
+
+        # 对冷路径消息进行高强度压缩
+        cold_compressed = self._compress_cold_path(cold_msgs)
+
+        # 热路径消息保留更多细节（只做基础清理）
+        hot_cleaned = [self._light_clean_message(m) for m in hot_msgs]
+
+        # 组装结果
+        result = system_msgs + cold_compressed + hot_cleaned
+
+        logger.info(f"[L3 Micro-Compact] 微压缩完成，结果数: {len(result)}, 减少: {len(messages) - len(result)}")
+        return result
+
+    def _compress_cold_path(self, messages: list[dict]) -> list[dict]:
+        """
+        对冷路径消息进行高强度压缩。
+
+        只保留关键信息：
+        - 用户意图（user 消息的关键内容）
+        - 工具调用结果（tool 消息的关键输出）
+        - 删除 assistant 消息中的详细推理过程
+        """
+        if not messages:
+            return messages
+
+        compressed = []
+
+        for msg in messages:
+            role = msg.get("role", "")
+            content = msg.get("content", "")
+
+            if role == "user":
+                # 用户消息：保留关键意图，截断过长内容
+                compressed_msg = {
+                    "role": "user",
+                    "content": self._extract_user_intent(content)
+                }
+                compressed.append(compressed_msg)
+
+            elif role == "assistant":
+                # assistant 消息：只保留结论，删除详细推理
+                compressed_msg = {
+                    "role": "assistant",
+                    "content": self._extract_assistant_summary(content)
+                }
+                # 只有有意义的内容才保留
+                if compressed_msg["content"]:
+                    compressed.append(compressed_msg)
+
+            elif role == "tool":
+                # tool 消息：保留关键结果，截断过长输出
+                compressed_msg = {
+                    "role": "tool",
+                    "content": self._extract_tool_result(content),
+                    "name": msg.get("name", ""),
+                    "tool_call_id": msg.get("tool_call_id", "")
+                }
+                compressed.append(compressed_msg)
+
+            else:
+                # 其他类型消息保留
+                compressed.append(msg)
+
+        return compressed
+
+    def _extract_user_intent(self, content: str) -> str:
+        """提取用户消息的关键意图"""
+        if not isinstance(content, str):
+            return str(content) if content else ""
+
+        # 截断到 200 字符，保留核心意图
+        if len(content) <= 200:
+            return content
+
+        # 提取前 150 字符 + "...[摘要]"
+        return content[:150] + "...[意图摘要]"
+
+    def _extract_assistant_summary(self, content: str) -> str:
+        """提取 assistant 消息的关键结论"""
+        if not isinstance(content, str):
+            return str(content) if content else ""
+
+        # 删除详细推理过程，只保留结论
+        # 查找结论性语句（如"结论"、"结果"、"完成"等）
+        conclusion_patterns = [
+            r"结论[:：].*",
+            r"结果[:：].*",
+            r"完成[:：].*",
+            r"总结[:：].*",
+        ]
+
+        conclusions = []
+        for pattern in conclusion_patterns:
+            matches = re.findall(pattern, content)
+            conclusions.extend(matches)
+
+        if conclusions:
+            # 如果找到结论，只保留结论部分
+            return "【结论】" + "; ".join(conclusions[:3])  # 最多 3 个结论
+
+        # 没有明确结论时，截断到 100 字符
+        if len(content) <= 100:
+            return content
+
+        return content[:80] + "...[摘要]"
+
+    def _extract_tool_result(self, content: str) -> str:
+        """提取工具结果的关键信息"""
+        if not isinstance(content, str):
+            return str(content) if content else ""
+
+        # 工具结果截断到 300 字符
+        if len(content) <= 300:
+            return content
+
+        return content[:250] + "...[结果摘要]"
+
+    def _light_clean_message(self, msg: dict) -> dict:
+        """轻度清理消息（热路径使用）"""
+        cleaned = dict(msg)
+
+        # 只删除明显的冗余字段
+        if "timestamp" in cleaned:
+            del cleaned["timestamp"]
+
+        return cleaned
+
+    def _l4_context_crash(self, messages: list[dict]) -> list[dict]:
+        """
+        L4 上下文崩溃（Context Crash）
+
+        破坏性投影折叠：
+        - 将多个连续的消息折叠成一个摘要
+        - 保留关键信息：用户意图、工具调用、结果
+        - 使用投影而非删除：关键信息投影到摘要中，次要信息折叠
+
+        Args:
+            messages: 消息列表
+
+        Returns:
+            折叠后的消息列表
+        """
+        if not messages:
+            return messages
+
+        logger.info(f"[L4 Context Crash] 开始上下文崩溃，消息数: {len(messages)}")
+
+        # 分离 system 消息
+        system_msgs = [m for m in messages if m.get("role") == "system"]
+        non_system = [m for m in messages if m.get("role") != "system"]
+
+        # 如果消息太少，不需要崩溃
+        if len(non_system) <= 10:
+            logger.info(f"[L4 Context Crash] 消息数太少，跳过崩溃")
+            return messages
+
+        # 将消息分组并折叠
+        # 每组包含一个完整的对话轮次（user + assistant + tool calls）
+        groups = self._group_messages_for_crash(non_system)
+
+        logger.info(f"[L4 Context Crash] 分为 {len(groups)} 个崩溃组")
+
+        # 对每个组生成投影摘要
+        crashed = []
+        for group in groups:
+            summary = self._crash_group_to_summary(group)
+            crashed.append(summary)
+
+        # 组装结果
+        result = system_msgs + crashed
+
+        logger.info(f"[L4 Context Crash] 崩溃完成，结果数: {len(result)}, 减少: {len(messages) - len(result)}")
+        return result
+
+    def _group_messages_for_crash(self, messages: list[dict]) -> list[list[dict]]:
+        """
+        将消息分组用于崩溃。
+
+        分组策略：
+        - 每组包含一个完整的对话轮次
+        - user 消息作为新组的开始
+        - 后续的 assistant 和 tool 消息归入同一组
+        """
+        groups = []
+        current_group = []
+
+        for msg in messages:
+            role = msg.get("role", "")
+
+            if role == "user":
+                # 新对话轮次开始
+                if current_group:
+                    groups.append(current_group)
+                current_group = [msg]
+            else:
+                # assistant 或 tool 消息归入当前组
+                current_group.append(msg)
+
+        # 添加最后一组
+        if current_group:
+            groups.append(current_group)
+
+        return groups
+
+    def _crash_group_to_summary(self, group: list[dict]) -> dict:
+        """
+        将一个消息组崩溃为摘要。
+
+        投影关键信息：
+        - 用户意图
+        - 工具调用名称
+        - 工具调用结果（关键部分）
+        """
+        if not group:
+            return {"role": "system", "content": "【空消息组】"}
+
+        # 提取关键信息
+        user_intent = ""
+        tool_calls = []
+        tool_results = []
+        assistant_summary = ""
+
+        for msg in group:
+            role = msg.get("role", "")
+            content = msg.get("content", "")
+            tool_name = msg.get("name", "")
+
+            if role == "user":
+                user_intent = self._extract_user_intent(content)
+
+            elif role == "tool":
+                if tool_name:
+                    tool_calls.append(tool_name)
+                tool_results.append(self._extract_tool_result(content))
+
+            elif role == "assistant":
+                assistant_summary = self._extract_assistant_summary(content)
+
+        # 构建摘要内容
+        summary_parts = []
+
+        if user_intent:
+            summary_parts.append(f"用户: {user_intent}")
+
+        if tool_calls:
+            summary_parts.append(f"工具: {', '.join(tool_calls)}")
+
+        if tool_results:
+            # 只保留关键结果
+            key_results = [r[:100] for r in tool_results if r][:2]
+            if key_results:
+                summary_parts.append(f"结果: {'; '.join(key_results)}")
+
+        if assistant_summary:
+            summary_parts.append(f"助手: {assistant_summary}")
+
+        summary_content = " | ".join(summary_parts)
+
+        return {
+            "role": "system",
+            "content": f"【对话摘要】{summary_content}"
+        }
 
     async def pre_compact_memory_save(
         self,
@@ -141,13 +595,17 @@ memory_save(content="要保存的内容", section_title="当前状态")
             memory_save_called = False
 
             try:
+                # 设置 skip_compact 标志，防止递归调用 compact
+                original_skip_compact = getattr(agent, '_skip_compact', False)
+                agent._skip_compact = True
+
                 # 调用 Agent（支持异步或同步）
                 if hasattr(agent, 'chat_with_tools'):
                     # 异步 Agent with tools
                     async for chunk in agent.chat_with_tools(internal_messages):
                         if hasattr(chunk, 'content'):
                             response_text += chunk.content
-                        elif isinstance(chunk, 'str'):
+                        elif isinstance(chunk, str):
                             response_text += chunk
                         # 检测是否调用了 memory_save 工具
                         if hasattr(chunk, 'tool_name') and chunk.tool_name == 'memory_save':
@@ -172,6 +630,10 @@ memory_save(content="要保存的内容", section_title="当前状态")
             except Exception as e:
                 logger.warning(f"[MessageCompactor] Agent memory save failed: {e}")
                 return {"saved": False, "summary": str(e)}
+            finally:
+                # 恢复 skip_compact 标志
+                if hasattr(agent, '_skip_compact'):
+                    agent._skip_compact = original_skip_compact
 
             response_text = response_text.strip()
 
@@ -221,12 +683,13 @@ memory_save(content="要保存的内容", section_title="当前状态")
         """
         压缩消息列表（异步版本）。
 
-        流程：
+        压缩管道（L2->L3->L4->LLM 摘要）：
         1. 检查是否需要压缩
-        2. 调用 pre_compact_memory_save() 要求 Agent 保存重要信息
-        3. 如果 Agent 未确认保存，使用简单截断模式
-        4. 对历史消息分组并生成摘要
-        5. 组装结果
+        2. L2 历史剪切：删除重复包装器、旧跨度信息
+        3. L3 微压缩：双路径压缩（冷路径高强度压缩，热路径保留细节）
+        4. L4 上下文崩溃：投影折叠多个消息为摘要
+        5. LLM 摘要：最终压缩步骤
+        6. 组装结果
 
         Args:
             messages: [{"role": "user"|"assistant"|"system"|"tool", "content": "...", ...}, ...]
@@ -240,15 +703,19 @@ memory_save(content="要保存的内容", section_title="当前状态")
             return messages
 
         total_tokens = self._estimate_tokens(messages)
+        original_count = len(messages)
+
+        logger.info(f"[Compact] 开始压缩，原始消息数: {original_count}, 估算 tokens: {total_tokens}")
+
         # Token 太少，不需要压缩
         if total_tokens <= self.max_tokens:
+            logger.info(f"[Compact] Token 数未超过阈值 ({self.max_tokens}), 跳过压缩")
             return messages
 
         # 0. 尝试预压缩记忆保存（要求 Agent 保存重要上下文）
         pre_save_result = {"saved": False, "summary": "no_agent"}
         if agent is not None:
             try:
-                # 直接 await 异步方法，避免 ThreadPoolExecutor 的复杂性
                 pre_save_result = await self.pre_compact_memory_save(messages, agent)
             except Exception as e:
                 logger.warning(f"[MessageCompactor] pre_compact_memory_save failed: {e}")
@@ -256,6 +723,37 @@ memory_save(content="要保存的内容", section_title="当前状态")
 
         logger.info(f"[MessageCompactor] pre_compact: saved={pre_save_result.get('saved')}, "
                     f"summary={str(pre_save_result.get('summary', ''))[:100]}")
+
+        # ========== L2-L4 压缩管道 ==========
+
+        # L2 历史剪切：删除重复包装器
+        messages = self._l2_shear(messages)
+        after_l2_count = len(messages)
+        logger.info(f"[Compact] L2 剪切后: {after_l2_count} 条消息")
+
+        # L3 微压缩：双路径压缩
+        messages = self._l3_micro_compact(messages)
+        after_l3_count = len(messages)
+        logger.info(f"[Compact] L3 微压缩后: {after_l3_count} 条消息")
+
+        # 重新估算 token 数，如果已经足够小，跳过 L4 和 LLM 摘要
+        current_tokens = self._estimate_tokens(messages)
+        if current_tokens <= self.max_tokens:
+            logger.info(f"[Compact] L2-L3 压缩后 tokens 已足够 ({current_tokens}), 跳过 L4 和 LLM 摘要")
+            return messages
+
+        # L4 上下文崩溃：投影折叠
+        messages = self._l4_context_crash(messages)
+        after_l4_count = len(messages)
+        logger.info(f"[Compact] L4 崩溃后: {after_l4_count} 条消息")
+
+        # 再次检查 token 数
+        current_tokens = self._estimate_tokens(messages)
+        if current_tokens <= self.max_tokens:
+            logger.info(f"[Compact] L2-L4 压缩后 tokens 已足够 ({current_tokens}), 跳过 LLM 摘要")
+            return messages
+
+        # ========== LLM 摘要（最终压缩步骤） ==========
 
         # 1. 分离 system 消息（始终保留在最前面）
         system_msgs = [m for m in messages if m.get("role") == "system"]
@@ -267,11 +765,10 @@ memory_save(content="要保存的内容", section_title="当前状态")
 
         if not older:
             # 没有需要压缩的历史
+            logger.info(f"[Compact] 无历史消息需要 LLM 摘要")
             return messages
 
         # 3. 对更早的消息分组
-        # 每组目标大小：让压缩后总条数 ≈ compression_ratio * 历史条数
-        # 组数 = 压缩后目标条数，但至少 1 组
         target_compressed_count = max(1, int(len(older) * self.compression_ratio))
         num_groups = max(1, min(target_compressed_count, len(older) // 3))
         group_size = math.ceil(len(older) / num_groups)
@@ -279,6 +776,8 @@ memory_save(content="要保存的内容", section_title="当前状态")
         groups = []
         for i in range(0, len(older), group_size):
             groups.append(older[i:i + group_size])
+
+        logger.info(f"[Compact] LLM 摘要: {len(older)} 条历史消息分为 {len(groups)} 组")
 
         # 4. 对每组进行摘要（串行，await）
         summaries = []
@@ -288,7 +787,6 @@ memory_save(content="要保存的内容", section_title="当前状态")
                 summaries.append(summary)
             except Exception as e:
                 logger.warning(f"[MessageCompactor] 摘要失败: {e}，保留原始消息")
-                # 摘要失败时保留原始消息
                 for msg in group:
                     summaries.append(msg)
 
@@ -301,13 +799,18 @@ memory_save(content="要保存的内容", section_title="当前状态")
             result.append({
                 "role": "system",
                 "content": (
-                    f"【上下文压缩】以下为 {len(groups)} 个历史会话段的摘要，"
-                    f"原始 {len(older)} 条消息已压缩为 {len(summaries)} 条。"
+                    f"【上下文压缩】原始 {original_count} 条消息 -> "
+                    f"L2剪切 {after_l2_count} -> L3压缩 {after_l3_count} -> "
+                    f"L4崩溃 {after_l4_count} -> LLM摘要 {len(summaries)} + 最近 {len(recent)}"
                 )
             })
 
         result.extend(summaries)
         result.extend(recent)
+
+        final_count = len(result)
+        logger.info(f"[Compact] 压缩完成: {original_count} -> {final_count}, "
+                    f"压缩率: {(original_count - final_count) / original_count * 100:.1f}%")
 
         return result
 

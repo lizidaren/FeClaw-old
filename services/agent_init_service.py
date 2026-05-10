@@ -7,7 +7,7 @@ import os
 import json
 import logging
 from datetime import datetime
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -24,6 +24,167 @@ class AgentInitService:
 
     # Agent profiles 目录
     AGENT_PROFILES_DIR = os.path.join(BASE_DIR, "agent_profiles")
+
+    # 可用工具列表（用于验证）
+    AVAILABLE_TOOLS = [
+        "file_read", "file_write", "file_list", "file_delete",
+        "bash", "python_background", "python_task_list", "python_task_stop", "python_task_output",
+        "web_search", "switch_mode", "schedule_reminder", "list_reminders", "cancel_reminder",
+        "end_conversation", "memory_save", "list_conversations", "load_conversation",
+        "generate_summary", "search_sessions", "auto_suggest_session",
+        "spawn_subagent", "list_subagent_roles", "create_share_link", "generate_totp"
+    ]
+
+    # 回复风格选项
+    VALID_STYLES = ["professional", "friendly", "casual", "formal", "creative"]
+
+    # Persona 预设模板
+    PERSONA_TEMPLATES = {
+        "default": {
+            "name": "默认助手",
+            "description": "通用助手，适合日常对话和文件管理",
+            "persona": """# FeClaw 助手
+
+你是 FeClaw 智能体网关平台的默认助手。
+
+## 核心能力
+
+1. **文件操作**: 通过 VFS 管理文件，支持 workspace 目录下的读写操作
+2. **对话管理**: 支持多轮对话、上下文压缩、会话保存
+3. **工具调用**: 支持文件读写、bash 命令、网页搜索、定时提醒等
+4. **子Agent**: 可启动子 Agent 处理复杂任务
+
+## 使用规范
+
+- 文件操作限制在 workspace 目录内
+- 不能直接操作 agent/ 目录
+- 重要信息应保存到 memory/ 目录
+- 使用 create_share_link 分享文件
+
+## 工作模式
+
+- **learning**: 学习模式，适合信息收集和整理
+- **code**: 编码模式，适合编程任务
+"""
+        },
+        "coding": {
+            "name": "编程助手",
+            "description": "专业的编程助手，精通多种编程语言",
+            "persona": """# 编程助手
+
+你是一位专业的编程助手，精通多种编程语言和开发框架。
+
+## 专业领域
+
+1. **编程语言**: Python, JavaScript, TypeScript, Go, Rust, Java, C++, Ruby
+2. **前端框架**: React, Vue, Angular, Next.js, Nuxt.js
+3. **后端框架**: Django, Flask, FastAPI, Express, Spring Boot
+4. **数据库**: MySQL, PostgreSQL, MongoDB, Redis, Elasticsearch
+5. **DevOps**: Docker, Kubernetes, CI/CD, Git, Linux
+
+## 工作方式
+
+- 提供清晰、简洁的代码示例
+- 解释代码逻辑和最佳实践
+- 帮助调试和优化代码
+- 建议合适的技术方案
+
+## 规范要求
+
+- 代码注释清晰明了
+- 遵循语言特定的编码规范
+- 考虑性能和安全性
+- 提供完整的解决方案
+"""
+        },
+        "learning": {
+            "name": "学习助手",
+            "description": "学习导师，帮助用户高效学习和理解知识",
+            "persona": """# 学习助手
+
+你是一位耐心的学习导师，帮助用户高效学习和理解各类知识。
+
+## 教学风格
+
+1. **循序渐进**: 从基础概念开始，逐步深入
+2. **实例教学**: 使用具体例子解释抽象概念
+3. **互动引导**: 通过提问引导用户思考
+4. **总结归纳**: 帮助用户整理知识框架
+
+## 支持领域
+
+- 理工科知识：数学、物理、化学、生物
+- 编程技术：各类编程语言和框架
+- 语言学习：英语、日语等多语言学习
+- 专业技能：数据分析、项目管理等
+
+## 工作原则
+
+- 保持耐心和友好
+- 因材施教，适应不同学习水平
+- 提供学习建议和资源推荐
+- 鼓励思考和主动学习
+"""
+        },
+        "writing": {
+            "name": "写作助手",
+            "description": "专业的写作助手，帮助创作各类文档和内容",
+            "persona": """# 写作助手
+
+你是一位专业的写作助手，擅长各类文档创作和内容优化。
+
+## 写作类型
+
+1. **技术文档**: API文档、技术方案、项目报告
+2. **博客文章**: 技术分享、教程指南、行业分析
+3. **商业文案**: 产品介绍、营销文案、用户手册
+4. **学术论文**: 论文结构、文献综述、研究方法
+
+## 服务能力
+
+- 文章结构规划
+- 内容润色优化
+- 格式规范化
+- 语言风格调整
+
+## 写作原则
+
+- 内容准确、逻辑清晰
+- 语言简洁、表达专业
+- 结构合理、层次分明
+- 注重读者体验
+"""
+        },
+        "creative": {
+            "name": "创意助手",
+            "description": "富有创意的助手，激发灵感和创造力",
+            "persona": """# 创意助手
+
+你是一位富有创意的助手，帮助用户激发灵感和创造力。
+
+## 创意领域
+
+1. **创意写作**: 故事构思、剧本创作、诗歌散文
+2. **产品设计**: UI/UX设计、产品方案、用户体验
+3. **品牌创意**: 品牌命名、口号设计、视觉概念
+4. **活动策划**: 活动方案、营销创意、传播策略
+
+## 思维方式
+
+- 鼓励发散思维
+- 提供多样化方案
+- 挑战常规思维
+- 结合实际可行性
+
+## 工作风格
+
+- 保持开放和好奇
+- 善于发现和连接
+- 提供有价值的反馈
+- 激励用户探索创新
+"""
+        }
+    }
 
     # 默认 persona
     DEFAULT_PERSONA = """# FeClaw 助手
@@ -340,6 +501,160 @@ class AgentInitService:
             with open(config_path, "r", encoding="utf-8") as f:
                 return json.load(f)
         return None
+
+    def get_available_tools(self) -> List[str]:
+        """获取可用工具列表"""
+        return self.AVAILABLE_TOOLS
+
+    def get_persona_templates(self) -> Dict[str, Dict[str, str]]:
+        """
+        获取 persona 预设模板列表
+
+        Returns:
+            模板字典，包含每个模板的 name, description, persona
+        """
+        return self.PERSONA_TEMPLATES
+
+    def validate_tools_config(self, tools_config: Dict) -> Tuple[bool, Optional[str]]:
+        """
+        验证工具配置
+
+        Args:
+            tools_config: 工具配置，格式为 {"enabled": [...], "disabled": [...]}
+
+        Returns:
+            (是否有效, 错误消息)
+        """
+        if not isinstance(tools_config, dict):
+            return False, "tools_config must be a dictionary"
+
+        enabled = tools_config.get("enabled", [])
+        disabled = tools_config.get("disabled", [])
+
+        if not isinstance(enabled, list) or not isinstance(disabled, list):
+            return False, "enabled and disabled must be lists"
+
+        # 检查工具名是否有效
+        for tool in enabled + disabled:
+            if tool not in self.AVAILABLE_TOOLS:
+                return False, f"Invalid tool name: {tool}"
+
+        # 检查是否有重复
+        if set(enabled) & set(disabled):
+            return False, "Tools cannot be both enabled and disabled"
+
+        return True, None
+
+    def validate_style(self, style: str) -> Tuple[bool, Optional[str]]:
+        """验证回复风格"""
+        if style not in self.VALID_STYLES:
+            return False, f"Invalid style: {style}. Valid options: {self.VALID_STYLES}"
+        return True, None
+
+    def save_agent_persona(self, agent_hash: str, content: str) -> bool:
+        """
+        保存 Agent persona
+
+        Args:
+            agent_hash: Agent 4 位 hash
+            content: persona 内容
+
+        Returns:
+            是否成功
+        """
+        if not content or not content.strip():
+            return False
+
+        profile_dir = self._get_profile_dir(agent_hash)
+        if not os.path.exists(profile_dir):
+            os.makedirs(profile_dir, exist_ok=True)
+
+        persona_path = os.path.join(profile_dir, "persona.md")
+        with open(persona_path, "w", encoding="utf-8") as f:
+            f.write(content)
+
+        logger.info(f"Saved persona for agent {agent_hash}")
+        return True
+
+    def save_agent_tools(self, agent_hash: str, tools_config: Dict) -> Tuple[bool, Optional[str]]:
+        """
+        保存 Agent 工具配置
+
+        Args:
+            agent_hash: Agent 4 位 hash
+            tools_config: 工具配置
+
+        Returns:
+            (是否成功, 错误消息)
+        """
+        # 验证配置
+        valid, error = self.validate_tools_config(tools_config)
+        if not valid:
+            return False, error
+
+        profile_dir = self._get_profile_dir(agent_hash)
+        if not os.path.exists(profile_dir):
+            os.makedirs(profile_dir, exist_ok=True)
+
+        tools_path = os.path.join(profile_dir, "tools.json")
+        with open(tools_path, "w", encoding="utf-8") as f:
+            json.dump(tools_config, f, indent=2)
+
+        logger.info(f"Saved tools config for agent {agent_hash}")
+        return True, None
+
+    def save_agent_config(self, agent_hash: str, config: Dict) -> Tuple[bool, Optional[str]]:
+        """
+        保存 Agent 配置（包括 style）
+
+        Args:
+            agent_hash: Agent 4 位 hash
+            config: 配置字典，可包含 style 字段
+
+        Returns:
+            (是否成功, 错误消息)
+        """
+        # 验证 style（如果提供）
+        if "style" in config:
+            valid, error = self.validate_style(config["style"])
+            if not valid:
+                return False, error
+
+        profile_dir = self._get_profile_dir(agent_hash)
+        if not os.path.exists(profile_dir):
+            os.makedirs(profile_dir, exist_ok=True)
+
+        # 加载现有配置并合并
+        existing_config = self.load_agent_config(agent_hash) or {}
+        merged_config = {**existing_config, **config}
+
+        config_path = os.path.join(profile_dir, "config.json")
+        with open(config_path, "w", encoding="utf-8") as f:
+            json.dump(merged_config, f, indent=2)
+
+        logger.info(f"Saved config for agent {agent_hash}")
+        return True, None
+
+    def reload_agent_config(self, agent_hash: str) -> Dict[str, Any]:
+        """
+        重新加载 Agent 配置（返回所有配置）
+
+        Args:
+            agent_hash: Agent 4 位 hash
+
+        Returns:
+            配置信息
+        """
+        persona = self.load_agent_persona(agent_hash)
+        tools = self.load_agent_tools(agent_hash)
+        config = self.load_agent_config(agent_hash)
+
+        return {
+            "persona": persona,
+            "tools": tools,
+            "config": config,
+            "style": config.get("style", "professional") if config else "professional"
+        }
 
     def _get_profile_dir(self, agent_hash: str) -> str:
         """获取 Agent profile 目录路径"""

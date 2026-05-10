@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import sys
 from dataclasses import asdict
@@ -13,6 +14,8 @@ from typing import Any, Callable
 from .errors import AuthError
 from .protocol import DEFAULT_BASE_URL, ILinkApi
 from .types import Credentials
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_CRED_DIR = Path.home() / ".wechatbot"
 DEFAULT_CRED_PATH = DEFAULT_CRED_DIR / "credentials.json"
@@ -78,7 +81,7 @@ async def login(
         if on_qr_url:
             on_qr_url(qr_url)
         else:
-            print(f"[wechatbot] Scan this URL in WeChat: {qr_url}", file=sys.stderr)
+            logger.info(f"[wechatbot] Scan this URL in WeChat: {qr_url}")
 
         last_status = ""
         while True:
@@ -91,14 +94,14 @@ async def login(
                     if on_scanned:
                         on_scanned()
                     else:
-                        print("[wechatbot] QR scanned — confirm in WeChat", file=sys.stderr)
+                        logger.info("[wechatbot] QR scanned — confirm in WeChat")
                 elif current == "expired":
                     if on_expired:
                         on_expired()
                     else:
-                        print("[wechatbot] QR expired — requesting new one", file=sys.stderr)
+                        logger.info("[wechatbot] QR expired — requesting new one")
                 elif current == "confirmed":
-                    print("[wechatbot] Login confirmed", file=sys.stderr)
+                    logger.info("[wechatbot] Login confirmed")
 
             if current == "confirmed":
                 token = status.get("bot_token")

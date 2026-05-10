@@ -1,9 +1,10 @@
 """
 Subagent 预置角色系统
-提供常用任务的预设 system prompt
+提供常用任务的预设 system prompt 和智能模型推荐
 """
 
-from typing import Optional
+from typing import Optional, Tuple
+import re
 
 
 # ============================================================
@@ -289,3 +290,207 @@ def list_preset_roles() -> dict:
         dict: {role_name: description}
     """
     return {name: info["description"] for name, info in PRESET_ROLES.items()}
+
+
+# ============================================================
+# 智能模型推荐系统
+# ============================================================
+
+# 模型配置：不同任务类型推荐的最佳模型
+MODEL_RECOMMENDATIONS = {
+    # 预设角色对应的推荐模型
+    "role_recommendations": {
+        "code_review": {
+            "primary": "doubao-seed-2-0-pro-260215",
+            "reason": "代码审查需要深度分析，推荐使用高质量模型",
+            "reasoning_effort": "high"
+        },
+        "data_analysis": {
+            "primary": "doubao-seed-2-0-lite-260215",
+            "reason": "数据分析通常不需要深度推理，轻量模型更高效",
+            "reasoning_effort": None
+        },
+        "content_creation": {
+            "primary": "doubao-seed-2-0-lite-260215",
+            "reason": "内容创作注重效率，轻量模型足够",
+            "reasoning_effort": None
+        },
+        "math_solver": {
+            "primary": "doubao-seed-2-0-pro-260215",
+            "reason": "数学求解需要精确推导，推荐使用高质量模型",
+            "reasoning_effort": "high"
+        },
+        "debug_assistant": {
+            "primary": "doubao-seed-2-0-pro-260215",
+            "reason": "调试需要深度分析错误根因，推荐使用高质量模型",
+            "reasoning_effort": "high"
+        },
+        "architecture": {
+            "primary": "doubao-seed-2-0-pro-260215",
+            "reason": "架构设计需要综合考虑，推荐使用高质量模型",
+            "reasoning_effort": "high"
+        },
+        "general_assistant": {
+            "primary": "doubao-seed-2-0-lite-260215",
+            "reason": "通用助手默认使用轻量模型，高效响应",
+            "reasoning_effort": None
+        },
+        "research_assistant": {
+            "primary": "doubao-seed-2-0-pro-260215",
+            "reason": "研究需要深度分析和信息整合，推荐使用高质量模型",
+            "reasoning_effort": "medium"
+        },
+        "translator": {
+            "primary": "doubao-seed-2-0-lite-260215",
+            "reason": "翻译任务较简单，轻量模型足够",
+            "reasoning_effort": None
+        },
+        "writing_assistant": {
+            "primary": "doubao-seed-2-0-lite-260215",
+            "reason": "写作注重效率，轻量模型足够",
+            "reasoning_effort": None
+        }
+    },
+
+    # 任务关键词对应的推荐模型
+    "keyword_recommendations": {
+        # 需要深度分析的关键词
+        "deep_analysis_keywords": [
+            "分析", "架构", "设计", "优化", "重构", "改进", "评估",
+            "对比", "方案", "决策", "研究", "深度", "根本"
+        ],
+        # 需要精确计算的关键词
+        "precision_keywords": [
+            "数学", "计算", "推导", "证明", "方程", "函数", "精确",
+            "验证", "求解", "公式"
+        ],
+        # 快速任务关键词
+        "quick_task_keywords": [
+            "快速", "简单", "简要", "概括", "总结", "提取", "翻译",
+            "格式化", "整理", "列表"
+        ],
+        # 视觉/图片关键词
+        "vision_keywords": [
+            "图片", "图像", "视觉", "识别", "截图", "照片", "看",
+            "分析图", "OCR", "提取文字"
+        ],
+        # 代码相关关键词
+        "code_keywords": [
+            "代码", "bug", "错误", "调试", "修复", "实现", "编程",
+            "脚本", "函数", "API", "逻辑"
+        ]
+    },
+
+    # 默认模型配置
+    "defaults": {
+        "primary": "doubao-seed-2-0-lite-260215",
+        "pro": "doubao-seed-2-0-pro-260215",
+        "reasoning_effort": None
+    }
+}
+
+
+def recommend_model_for_task(
+    task: str,
+    preset_role: Optional[str] = None,
+    prefer_speed: bool = False,
+    prefer_quality: bool = False
+) -> Tuple[str, Optional[str], str]:
+    """
+    根据任务内容智能推荐最适合的模型
+
+    Args:
+        task: 任务描述文本
+        preset_role: 预设角色名称（可选）
+        prefer_speed: 是否优先考虑速度（推荐轻量模型）
+        prefer_quality: 是否优先考虑质量（推荐高质量模型）
+
+    Returns:
+        Tuple[model_name, reasoning_effort, reason]
+        - model_name: 推荐的模型名称
+        - reasoning_effort: 推荐的推理强度（可选）
+        - reason: 推荐原因说明
+    """
+    defaults = MODEL_RECOMMENDATIONS["defaults"]
+    role_recs = MODEL_RECOMMENDATIONS["role_recommendations"]
+    keyword_recs = MODEL_RECOMMENDATIONS["keyword_recommendations"]
+
+    # 1. 用户偏好优先（最高优先级）
+    if prefer_speed:
+        return (defaults["primary"], None, "用户偏好速度，使用轻量模型")
+    elif prefer_quality:
+        return (defaults["pro"], "high", "用户偏好质量，使用高质量模型")
+
+    # 2. 如果有预设角色，使用角色推荐
+    if preset_role and preset_role in role_recs:
+        rec = role_recs[preset_role]
+        return (rec["primary"], rec["reasoning_effort"], rec["reason"])
+
+    # 3. 分析任务关键词
+    task_lower = task.lower()
+    
+    # 检查视觉关键词 - 图片任务需要视觉模型
+    for kw in keyword_recs["vision_keywords"]:
+        if kw.lower() in task_lower:
+            # 视觉任务需要使用支持 vision 的模型
+            return (defaults["pro"], None, f"任务涉及图片/视觉（关键词: {kw}），使用视觉能力强的模型")
+
+    # 检查深度分析关键词
+    for kw in keyword_recs["deep_analysis_keywords"]:
+        if kw.lower() in task_lower:
+            return (defaults["pro"], "high", f"任务需要深度分析（关键词: {kw}），使用高质量模型")
+
+    # 检查精确计算关键词
+    for kw in keyword_recs["precision_keywords"]:
+        if kw.lower() in task_lower:
+            return (defaults["pro"], "high", f"任务需要精确计算（关键词: {kw}），使用高质量模型")
+
+    # 检查代码关键词
+    for kw in keyword_recs["code_keywords"]:
+        if kw.lower() in task_lower:
+            return (defaults["pro"], "medium", f"任务涉及代码（关键词: {kw}），使用中等质量模型")
+
+    # 检查快速任务关键词
+    for kw in keyword_recs["quick_task_keywords"]:
+        if kw.lower() in task_lower:
+            return (defaults["primary"], None, f"任务快速简单（关键词: {kw}），使用轻量模型")
+
+    # 4. 默认推荐：轻量模型（高效）
+    return (defaults["primary"], None, "默认推荐轻量模型，高效响应")
+
+
+def get_model_recommendation_info() -> dict:
+    """
+    获取模型推荐系统的配置信息，供前端展示或调试
+
+    Returns:
+        dict: 包含所有推荐配置的信息
+    """
+    return {
+        "available_models": {
+            "doubao-seed-2-0-pro-260215": {
+                "name": "Doubao Seed 2.0 Pro",
+                "description": "高质量通用模型，适合深度分析、精确计算、代码相关任务",
+                "speed": "medium",
+                "quality": "high",
+                "supports_vision": True
+            },
+            "doubao-seed-2-0-lite-260215": {
+                "name": "Doubao Seed 2.0 Lite",
+                "description": "快速轻量模型，适合简单任务、翻译、内容创作等",
+                "speed": "fast",
+                "quality": "medium",
+                "supports_vision": True
+            },
+            "deepseek-chat": {
+                "name": "DeepSeek Chat",
+                "description": "文本处理专家，适合数据分析、文本处理等",
+                "speed": "fast",
+                "quality": "medium",
+                "supports_vision": False
+            }
+        },
+        "role_recommendations": MODEL_RECOMMENDATIONS["role_recommendations"],
+        "keyword_categories": MODEL_RECOMMENDATIONS["keyword_recommendations"],
+        "defaults": MODEL_RECOMMENDATIONS["defaults"]
+    }

@@ -5,12 +5,15 @@
 
 import os
 import yaml
+import logging
 import threading
 from datetime import datetime, timedelta
 from typing import List, Dict, Any, Optional
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 
 from models.database import SessionLocal
+
+logger = logging.getLogger(__name__)
 
 
 # ============================================================================
@@ -100,7 +103,7 @@ class HeartbeatService:
 
             return config
         except Exception as e:
-            print(f"[Heartbeat] Error loading config: {e}")
+            logger.error(f"[Heartbeat] Error loading config: {e}")
             return {
                 "enabled": False,
                 "interval": 2,
@@ -134,7 +137,7 @@ class HeartbeatService:
             return {"status": "disabled", "executed": 0}
 
         start_time = datetime.now()
-        print(f"[Heartbeat] Starting heartbeat tasks at {start_time.isoformat()}")
+        logger.info(f"[Heartbeat] Starting heartbeat tasks at {start_time.isoformat()}")
 
         results = {
             "executed": 0,
@@ -149,7 +152,7 @@ class HeartbeatService:
             task_name = task.get("name", "unknown")
             task_desc = task.get("description", "")
 
-            print(f"[Heartbeat] Executing task: {task_name} - {task_desc}")
+            logger.info(f"[Heartbeat] Executing task: {task_name} - {task_desc}")
 
             task_result = self._execute_single_task_with_timeout(task_name)
             results["executed"] += 1
@@ -172,7 +175,7 @@ class HeartbeatService:
         end_time = datetime.now()
         results["duration_ms"] = int((end_time - start_time).total_seconds() * 1000)
         
-        print(f"[Heartbeat] Completed: executed={results['executed']}, "
+        logger.info(f"[Heartbeat] Completed: executed={results['executed']}, "
               f"succeeded={results['succeeded']}, failed={results['failed']}, "
               f"timed_out={results['timed_out']}, duration={results['duration_ms']}ms")
         
@@ -210,7 +213,7 @@ class HeartbeatService:
         
         if thread.is_alive():
             # 任务超时
-            print(f"[Heartbeat] Task {task_name} timed out after {self.task_timeout}s")
+            logger.warning(f"[Heartbeat] Task {task_name} timed out after {self.task_timeout}s")
             return {
                 "status": "timeout",
                 "duration_ms": duration_ms,
@@ -247,7 +250,7 @@ class HeartbeatService:
         elif task_name == "cleanup":
             return _cleanup_task()
         else:
-            print(f"[Heartbeat] Unknown task: {task_name}")
+            logger.warning(f"[Heartbeat] Unknown task: {task_name}")
             return False
     
     def get_last_run_stats(self) -> Optional[Dict[str, Any]]:
@@ -302,7 +305,7 @@ class HeartbeatService:
             stats = self._last_run_stats
         
         if not stats:
-            print("[Heartbeat] No stats to append")
+            logger.warning("[Heartbeat] No stats to append")
             return False
         
         try:
@@ -347,11 +350,11 @@ class HeartbeatService:
             with open(memory_path, "w", encoding="utf-8") as f:
                 f.write(content)
             
-            print(f"[Heartbeat] Appended to {memory_path}")
+            logger.info(f"[Heartbeat] Appended to {memory_path}")
             return True
             
         except Exception as e:
-            print(f"[Heartbeat] Failed to append to memory: {e}")
+            logger.error(f"[Heartbeat] Failed to append to memory: {e}")
             return False
     
     def _get_cron_stats(self) -> tuple:
@@ -388,8 +391,422 @@ class HeartbeatService:
             return (total, errors)
             
         except Exception as e:
-            print(f"[Heartbeat] Failed to get cron stats: {e}")
+            logger.error(f"[Heartbeat] Failed to get cron stats: {e}")
             return ("?", 0)
+    
+    def check_cron_health(self, include_details: bool = False) -> Dict[str, Any]:
+        """
+        检查 Cron 任务健康状态
+        
+        获取所有 cron 任务的详细状态，识别错误状态的任务，
+        并返回健康报告。
+        
+        Args:
+            include_details: 是否包含每个任务的详细信息
+            
+        Returns:
+            健康报告字典，包含：
+            - total: 总任务数
+            - healthy: 健康任务数
+            - error: 错误任务数
+            - running: 运行中任务数
+            - ok: 正常任务数
+            - error_jobs: 错误任务列表（简要）
+            - jobs: 所有任务详情（仅当 include_details=True）
+        """
+        import subprocess
+        import json
+        
+        report = {
+            "total": 0,
+            "healthy": 0,
+            "error": 0,
+            "running": 0,
+            "ok": 0,
+            "error_jobs": [],
+            "jobs": []
+        }
+        
+        try:
+            # 调用 openclaw cron list --json
+            result = subprocess.run(
+                ["openclaw", "cron", "list", "--json"],
+                capture_output=True,
+                text=True,
+                timeout=30
+            )
+            
+            # 提取 JSON 部分（跳过日志输出）
+            output = result.stdout
+            json_start = output.find("{")
+            if json_start == -1:
+                logger.warning("[Heartbeat] No JSON in cron list output")
+                return report
+            
+            json_data = json.loads(output[json_start:])
+            jobs = json_data.get("jobs", [])
+            report["total"] = len(jobs)
+            
+            for job in jobs:
+                job_id = job.get("id", "unknown")
+                job_name = job.get("name", "unknown")
+                state = job.get("state", {})
+                last_status = state.get("lastRunStatus", "unknown")
+                
+                # 统计各状态数量
+                if last_status == "error":
+                    report["error"] += 1
+                    report["error_jobs"].append({
+                        "id": job_id,
+                        "name": job_name,
+                        "status": last_status
+                    })
+                elif last_status == "running":
+                    report["running"] += 1
+                elif last_status == "ok":
+                    report["ok"] += 1
+                
+                # 计算健康数（非 error 状态）
+                if last_status != "error":
+                    report["healthy"] += 1
+                
+                # 详细信息（可选）
+                if include_details:
+                    report["jobs"].append({
+                        "id": job_id,
+                        "name": job_name,
+                        "status": last_status,
+                        "next_run": state.get("nextRunAt"),
+                        "last_run": state.get("lastRunAt")
+                    })
+            
+            logger.info(f"[Heartbeat] Cron health: {report['healthy']}/{report['total']} healthy, "
+                  f"{report['error']} errors, {report['running']} running")
+            
+        except Exception as e:
+            logger.error(f"[Heartbeat] Failed to check cron health: {e}")
+        
+        return report
+    
+    def get_cron_error_summary(self) -> str:
+        """
+        获取 Cron 错误摘要字符串
+        
+        用于日志输出或心跳记录。
+        
+        Returns:
+            格式化的错误摘要，如 "4 errors: Slot4, Slot5, Slot6, Slot11"
+        """
+        report = self.check_cron_health(include_details=False)
+        
+        if report["error"] == 0:
+            return "0 errors"
+        
+        error_names = [j["name"].replace("[", "").replace("]", "").split()[0] 
+                       for j in report["error_jobs"]]
+        error_names = [n[:20] + "..." if len(n) > 20 else n for n in error_names]
+        
+        return f"{report['error']} errors: {', '.join(error_names)}"
+    
+    def check_backend_health(
+        self,
+        backend_url: Optional[str] = None,
+        timeout_seconds: int = 5,
+        include_details: bool = False
+    ) -> Dict[str, Any]:
+        """
+        检查后端服务健康状态
+        
+        这是一个公共 API 方法，供外部系统（监控面板、API调用）使用。
+        与内部 _health_check_task() 不同，这个方法返回详细的健康报告。
+        
+        Args:
+            backend_url: 后端健康检查 URL，如果为 None 则依次尝试本地和远程
+            timeout_seconds: 单个检查的超时时间（秒）
+            include_details: 是否包含详细的检查项结果
+        
+        Returns:
+            健康报告字典，包含：
+            - status: "healthy" / "unhealthy" / "degraded" / "error"
+            - backend: {"url", "response", "status", "duration_ms"}
+            - database: {"status", "duration_ms"}（仅当 include_details=True）
+            - scheduler: {"status", "running"}（仅当 include_details=True）
+            - timestamp: ISO 格式的时间戳
+            - duration_ms: 总检查耗时
+            - details: 详细检查项列表（仅当 include_details=True）
+        """
+        import subprocess
+        import time
+        
+        start_time = time.time()
+        timestamp = datetime.now().isoformat()
+        
+        report = {
+            "status": "unhealthy",
+            "backend": {
+                "url": backend_url or "auto",
+                "response": None,
+                "status": "unknown",
+                "duration_ms": 0
+            },
+            "timestamp": timestamp,
+            "duration_ms": 0
+        }
+        
+        if include_details:
+            report["database"] = {"status": "unknown", "duration_ms": 0}
+            report["scheduler"] = {"status": "unknown", "running": False}
+            report["details"] = []
+        
+        # 1. 检查后端 API 响应
+        urls_to_check = []
+        if backend_url:
+            urls_to_check = [backend_url]
+        else:
+            # 默认：先检查本地，再检查远程
+            urls_to_check = [
+                "http://localhost:8080/health",
+                "https://feclaw.chat/health"
+            ]
+        
+        backend_healthy = False
+        for url in urls_to_check:
+            try:
+                check_start = time.time()
+                response = subprocess.run(
+                    ["curl", "-s", "--max-time", str(timeout_seconds), url],
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout_seconds + 1
+                )
+                check_duration = int((time.time() - check_start) * 1000)
+                
+                response_text = response.stdout.strip()
+                if "healthy" in response_text.lower() or response_text == "":
+                    backend_healthy = True
+                    report["backend"]["url"] = url
+                    report["backend"]["response"] = response_text[:100] if response_text else "OK"
+                    report["backend"]["status"] = "healthy"
+                    report["backend"]["duration_ms"] = check_duration
+                    break
+                else:
+                    report["backend"]["url"] = url
+                    report["backend"]["response"] = response_text[:100]
+                    report["backend"]["status"] = "unhealthy"
+                    report["backend"]["duration_ms"] = check_duration
+                    
+            except subprocess.TimeoutExpired:
+                report["backend"]["status"] = "timeout"
+                report["backend"]["duration_ms"] = timeout_seconds * 1000
+            except Exception as e:
+                report["backend"]["status"] = "error"
+                report["backend"]["response"] = str(e)[:100]
+        
+        # 2. 检查数据库连接（如果 include_details=True）
+        if include_details:
+            try:
+                db_start = time.time()
+                db = SessionLocal()
+                from sqlalchemy import text
+                db.execute(text("SELECT 1"))
+                db.close()
+                db_duration = int((time.time() - db_start) * 1000)
+                
+                report["database"]["status"] = "healthy"
+                report["database"]["duration_ms"] = db_duration
+                report["details"].append({
+                    "name": "database",
+                    "status": "healthy",
+                    "duration_ms": db_duration
+                })
+            except Exception as e:
+                report["database"]["status"] = "error"
+                report["database"]["error"] = str(e)[:100]
+                report["details"].append({
+                    "name": "database",
+                    "status": "error",
+                    "error": str(e)[:100]
+                })
+            
+            # 3. 检查调度器状态
+            try:
+                from services.scheduler_service import _scheduler
+                if _scheduler and _scheduler.running:
+                    report["scheduler"]["status"] = "healthy"
+                    report["scheduler"]["running"] = True
+                    report["details"].append({
+                        "name": "scheduler",
+                        "status": "healthy",
+                        "running": True
+                    })
+                else:
+                    report["scheduler"]["status"] = "not_running"
+                    report["scheduler"]["running"] = False
+                    report["details"].append({
+                        "name": "scheduler",
+                        "status": "not_running",
+                        "running": False
+                    })
+            except ImportError:
+                report["scheduler"]["status"] = "not_available"
+                report["scheduler"]["running"] = False
+                report["details"].append({
+                    "name": "scheduler",
+                    "status": "not_available"
+                })
+        
+        # 计算总耗时和最终状态
+        total_duration = int((time.time() - start_time) * 1000)
+        report["duration_ms"] = total_duration
+        
+        # 确定最终状态
+        if backend_healthy:
+            if include_details:
+                # 如果有详细检查，综合判断
+                db_ok = report["database"]["status"] == "healthy"
+                scheduler_ok = report["scheduler"]["status"] in ("healthy", "not_available")
+                
+                if db_ok and scheduler_ok:
+                    report["status"] = "healthy"
+                elif db_ok or backend_healthy:
+                    report["status"] = "degraded"
+                else:
+                    report["status"] = "unhealthy"
+            else:
+                report["status"] = "healthy"
+        else:
+            report["status"] = "unhealthy"
+        
+        logger.info(f"[Heartbeat] Backend health: {report['status']} ({total_duration}ms)")
+        return report
+    
+    def get_backend_health_summary(self) -> str:
+        """
+        获取后端健康摘要字符串
+        
+        用于日志输出或心跳记录。
+        
+        Returns:
+            格式化的健康摘要，如 "healthy (backend OK, 23ms)"
+        """
+        report = self.check_backend_health(include_details=False)
+        
+        status = report["status"]
+        backend_status = report["backend"]["status"]
+        duration = report["duration_ms"]
+        
+        return f"{status} (backend {backend_status}, {duration}ms)"
+    
+    def get_task_summary(self) -> str:
+        """
+        获取心跳任务执行摘要
+        
+        Returns:
+            格式化的任务执行摘要字符串，用于日志或记录
+        """
+        if not self._last_run_stats:
+            return "No heartbeat stats available"
+        
+        stats = self._last_run_stats
+        lines = []
+        
+        # 整体状态
+        total = stats.get("executed", 0)
+        succeeded = stats.get("succeeded", 0)
+        failed = stats.get("failed", 0)
+        timed_out = stats.get("timed_out", 0)
+        duration_ms = stats.get("duration_ms", 0)
+        
+        lines.append(f"Tasks: {succeeded}/{total} succeeded")
+        if failed > 0:
+            lines.append(f"Failed: {failed}")
+        if timed_out > 0:
+            lines.append(f"Timed out: {timed_out}")
+        lines.append(f"Duration: {duration_ms}ms")
+        
+        # 详细任务状态
+        tasks = stats.get("tasks", [])
+        if tasks:
+            task_details = []
+            for task in tasks:
+                name = task.get("name", "unknown")
+                status = task.get("status", "unknown")
+                duration = task.get("duration_ms", 0)
+                error = task.get("error")
+                
+                status_icon = "✅" if status == "success" else "❌" if status in ("error", "failed") else "⏱️" if status == "timeout" else "❓"
+                detail = f"{status_icon} {name} ({duration}ms)"
+                if error:
+                    detail += f" - {error[:50]}..."
+                task_details.append(detail)
+            
+            lines.append("Details: " + " | ".join(task_details))
+        
+        return " | ".join(lines)
+    
+    def append_heartbeat_detail_to_memory(self) -> bool:
+        """
+        将心跳任务详细结果追加到每日记忆文件
+        
+        与 append_heartbeat_to_memory 不同，这个方法记录详细的任务执行结果：
+        - 每个任务的执行状态
+        - 执行耗时
+        - 错误信息（如果有）
+        
+        Returns:
+            是否成功
+        """
+        if not self._last_run_stats:
+            logger.warning("[Heartbeat] No stats to append")
+            return False
+        
+        try:
+            memory_path = self.get_memory_file_path()
+            
+            # 确保目录存在
+            os.makedirs(os.path.dirname(memory_path), exist_ok=True)
+            
+            # 构建详细记录
+            timestamp = datetime.now().strftime("%H:%M")
+            stats = self._last_run_stats
+            
+            # 格式化任务详情
+            tasks = stats.get("tasks", [])
+            if not tasks:
+                return False
+            
+            task_lines = []
+            for task in tasks:
+                name = task.get("name", "unknown")
+                status = task.get("status", "unknown")
+                duration = task.get("duration_ms", 0)
+                error = task.get("error")
+                
+                status_icon = "✅" if status == "success" else "❌" if status in ("error", "failed") else "⏱️" if status == "timeout" else "❓"
+                line = f"  - {name}: {status_icon} {status} ({duration}ms)"
+                if error:
+                    line += f"\n    Error: {error}"
+                task_lines.append(line)
+            
+            detail_block = f"""
+### 心跳任务执行详情 [{timestamp}]
+
+- **执行统计**: {stats.get('succeeded', 0)}/{stats.get('executed', 0)} 成功, 总耗时 {stats.get('duration_ms', 0)}ms
+- **任务详情**:
+{chr(10).join(task_lines)}
+
+"""
+            
+            # 追加到文件
+            with open(memory_path, "a", encoding="utf-8") as f:
+                f.write(detail_block)
+            
+            logger.info(f"[Heartbeat] Detail appended to {memory_path}")
+            return True
+            
+        except Exception as e:
+            logger.error(f"[Heartbeat] Failed to append detail to memory: {e}")
+            return False
 
 
 # ============================================================================
@@ -437,14 +854,14 @@ def _sync_memory_task() -> bool:
             for user in users:
                 try:
                     result = sync_daily_memory_to_memory(str(user.id), db)
-                    print(f"[Heartbeat] Synced memory for user {user.id}: {result.get('status')}")
+                    logger.info(f"[Heartbeat] Synced memory for user {user.id}: {result.get('status')}")
                 except Exception as e:
-                    print(f"[Heartbeat] Error syncing memory for user {user.id}: {e}")
+                    logger.error(f"[Heartbeat] Error syncing memory for user {user.id}: {e}")
             return True
         finally:
             db.close()
     except Exception as e:
-        print(f"[Heartbeat] sync_memory error: {e}")
+        logger.error(f"[Heartbeat] sync_memory error: {e}")
         return False
 
 
@@ -456,7 +873,7 @@ def _health_check_task() -> bool:
         try:
             from sqlalchemy import text
             db.execute(text("SELECT 1"))
-            print("[Heartbeat] Database: OK")
+            logger.info("[Heartbeat] Database: OK")
         finally:
             db.close()
 
@@ -464,15 +881,15 @@ def _health_check_task() -> bool:
         try:
             from services.scheduler_service import _scheduler
             if _scheduler and _scheduler.running:
-                print("[Heartbeat] Scheduler: OK")
+                logger.info("[Heartbeat] Scheduler: OK")
             else:
-                print("[Heartbeat] Scheduler: Not running")
+                logger.warning("[Heartbeat] Scheduler: Not running")
         except ImportError:
-            print("[Heartbeat] Scheduler: not available")
+            logger.warning("[Heartbeat] Scheduler: not available")
 
         return True
     except Exception as e:
-        print(f"[Heartbeat] health_check error: {e}")
+        logger.error(f"[Heartbeat] health_check error: {e}")
         return False
 
 
@@ -491,10 +908,10 @@ def _cleanup_task() -> bool:
                 ScheduledTask.created_at < cutoff
             ).delete()
             db.commit()
-            print(f"[Heartbeat] Cleanup: deleted {deleted} old tasks")
+            logger.info(f"[Heartbeat] Cleanup: deleted {deleted} old tasks")
             return True
         finally:
             db.close()
     except Exception as e:
-        print(f"[Heartbeat] cleanup error: {e}")
+        logger.error(f"[Heartbeat] cleanup error: {e}")
         return False

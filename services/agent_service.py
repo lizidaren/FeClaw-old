@@ -5,6 +5,7 @@ Agent 核心服务
 
 import os
 import json
+import logging
 from datetime import datetime
 from typing import List, Dict, Any, Optional, Tuple, AsyncGenerator
 
@@ -14,6 +15,8 @@ from services.llm_service import llm_service
 from services.agent_tools_service import AgentToolsService, Step
 from services.workspace_service import get_agent_workspace_root
 from services.message_compactor import MessageCompactor
+
+logger = logging.getLogger(__name__)
 
 # 110K tokens 触发压缩（简单实现）
 CONTEXT_LIMIT = 110000
@@ -32,6 +35,7 @@ class AgentService:
         self._agent_profile = None
         self.tools = AgentToolsService(agent_hash)
         self.workspace_root = get_agent_workspace_root(agent_hash)
+        self._skip_compact = False  # 防止 pre_compact_memory_save 递归调用 compact
     
     @property
     def user_id(self) -> str:
@@ -64,9 +68,9 @@ class AgentService:
 
     async def chat(self, messages: List[Dict], stream: bool = True) -> AsyncGenerator[str, None]:
         """对话入口，自动管理上下文和工具调用"""
-        # 1. 检查是否需要压缩
+        # 1. 检查是否需要压缩（跳过内部调用，防止递归）
         total_tokens = self._estimate_tokens(messages)
-        if total_tokens > CONTEXT_LIMIT:
+        if total_tokens > CONTEXT_LIMIT and not self._skip_compact:
             messages = await self._compact_context(messages)
 
         # 2. 调用 LLM（带工具）
@@ -93,9 +97,9 @@ class AgentService:
         """带工具调用的对话（流式），使用 DeepSeek function calling，逐token yield"""
         MAX_TOOL_ROUNDS = 50
 
-        # 1. 检查是否需要压缩
+        # 1. 检查是否需要压缩（跳过内部调用，防止递归）
         total_tokens = self._estimate_tokens(messages)
-        if total_tokens > CONTEXT_LIMIT:
+        if total_tokens > CONTEXT_LIMIT and not self._skip_compact:
             messages = await self._compact_context(messages)
 
         # 复制消息列表，避免修改原始消息
@@ -225,7 +229,7 @@ class AgentService:
             with open(memory_file, "w", encoding="utf-8") as f:
                 f.write(existing + content)
         except Exception as e:
-            print(f"[AgentService] 追加记忆失败: {e}")
+            logger.error(f"[AgentService] 追加记忆失败: {e}")
 
     def _build_tools_prompt(self) -> str:
         """构建工具使用提示"""
@@ -457,8 +461,8 @@ class AgentService:
                 "type": "function",
                 "function": {
                     "name": "spawn_subagent",
-                    "description": "启动子Agent处理任务。通用问题解决工具，支持文本和图片输入。详见 /public/feclaw/tools/spawn_subagent.md",
-                    "parameters": {"type": "object", "properties": {"model": {"type": "string", "description": "模型: doubao-seed-2-0-lite(快速) 或 doubao-seed-2-0-pro(复杂任务)"}, "reasoning_effort": {"type": "string", "description": "思考强度: high/medium/low 或 null"}, "task": {"type": "string", "description": "任务描述"}, "image_path": {"type": "string", "description": "VFS图片路径（可选）"}, "custom_system_prompt": {"type": "string", "description": "自定义系统提示词（可选）"}, "preset_role": {"type": "string", "description": "预置角色: code_review/data_analysis等（可选）"}, "timeout_seconds": {"type": "integer", "description": "超时时间（秒），默认600秒。简单任务可设60-120秒"}, "max_retries": {"type": "integer", "description": "最大重试次数，默认0。网络不稳定时可设1-2"}, "include_stats": {"type": "boolean", "description": "是否在结果中包含执行统计（耗时、模型等），默认false"}}, "required": ["model", "reasoning_effort", "task"]}
+                    "description": "启动子Agent处理任务。通用问题解决工具，支持文本和图片输入。model支持\"auto\"智能推荐。详见 /public/feclaw/tools/spawn_subagent.md",
+                    "parameters": {"type": "object", "properties": {"model": {"type": "string", "description": "模型: \"auto\"(智能推荐) 或 doubao-lite(快速) 或 doubao-pro(复杂任务)。传入\"auto\"会根据任务关键词自动选择最优模型"}, "reasoning_effort": {"type": "string", "description": "思考强度: high/medium/low 或 null（model=\"auto\"时会自动设置）"}, "task": {"type": "string", "description": "任务描述"}, "image_path": {"type": "string", "description": "VFS图片路径（可选）"}, "custom_system_prompt": {"type": "string", "description": "自定义系统提示词（可选）"}, "preset_role": {"type": "string", "description": "预置角色: code_review/data_analysis等（可选）"}, "timeout_seconds": {"type": "integer", "description": "超时时间（秒），默认600秒。简单任务可设60-120秒"}, "max_retries": {"type": "integer", "description": "最大重试次数，默认0。网络不稳定时可设1-2"}, "include_stats": {"type": "boolean", "description": "是否在结果中包含执行统计（耗时、模型等），默认false"}, "summarize_output": {"type": "boolean", "description": "是否对超长输出自动生成摘要，默认false。输出超过2000字符时自动生成精简摘要，节省上下文空间"}}, "required": ["model", "reasoning_effort", "task"]}
                 }
             },
             {
@@ -517,7 +521,7 @@ class AgentService:
             "analyze_intent": ["user_input"],
             "search_sessions": ["query"],
             "auto_suggest_session": ["user_input"],
-            "spawn_subagent": ["model", "reasoning_effort", "task", "image_path", "custom_system_prompt", "preset_role", "timeout_seconds", "max_retries", "include_stats"],
+            "spawn_subagent": ["model", "reasoning_effort", "task", "image_path", "custom_system_prompt", "preset_role", "timeout_seconds", "max_retries", "include_stats", "summarize_output"],
             "create_share_link": ["path", "mode"],
             "generate_totp": ["description"],
             "python_background": ["code", "name", "port"],
@@ -528,7 +532,14 @@ class AgentService:
 
         # list_subagent_roles 不需要参数映射（无参数工具）
         if tool_name == "list_subagent_roles":
-            return self.tools.list_subagent_roles()
+            result = self.tools.list_subagent_roles()
+            result_str = result if isinstance(result, str) else json.dumps(result)
+            # P0-Tool-Result-Budget: 截断超大工具结果
+            return self.tools._truncate_tool_result(
+                result=result_str,
+                tool_name=tool_name,
+                tool_args={}
+            )
 
         if not hasattr(self.tools, tool_name):
             return f"Error: 未知工具 {tool_name}"
@@ -550,7 +561,17 @@ class AgentService:
                 # 在新的事件循环中运行
                 result = asyncio.run(result)
 
-            return result if isinstance(result, str) else json.dumps(result)
+            result_str = result if isinstance(result, str) else json.dumps(result)
+
+            # P0-Tool-Result-Budget: 截断超大工具结果
+            # 超过 50KB 的结果保存到 VFS，仅保留 2KB 预览
+            result_str = self.tools._truncate_tool_result(
+                result=result_str,
+                tool_name=tool_name,
+                tool_args=valid_args
+            )
+
+            return result_str
         except Exception as e:
             return f"Error: {e}"
 

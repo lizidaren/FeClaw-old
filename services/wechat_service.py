@@ -101,16 +101,16 @@ class DatabaseBackedClient(WeChatBot):
 
     def _load_credentials_from_db(self) -> bool:
         """从 WeChatBinding.ilink_token 加载凭证到 _credentials"""
-        print("[WeChat] _load_credentials_from_db for user_id={}".format(self.user_id), flush=True)
+        logger.debug("[WeChat] _load_credentials_from_db for user_id={}".format(self.user_id))
         db = SessionLocal()
         try:
             binding = db.query(WeChatBinding).filter(
                 WeChatBinding.user_id == self.user_id
             ).first()
-            print("[WeChat] binding found={}, ilink_token not None={}".format(
-                bool(binding), bool(binding.ilink_token) if binding else False), flush=True)
+            logger.debug("[WeChat] binding found={}, ilink_token not None={}".format(
+                bool(binding), bool(binding.ilink_token) if binding else False))
             if not binding or not binding.ilink_token:
-                print("[WeChat] No credentials in DB for user {}".format(self.user_id), flush=True)
+                logger.warning("[WeChat] No credentials in DB for user {}".format(self.user_id))
                 return False
 
             cred_data = json.loads(binding.ilink_token)
@@ -121,10 +121,10 @@ class DatabaseBackedClient(WeChatBot):
                 user_id=cred_data.get("user_id")
             )
             self._base_url = self._credentials.base_url
-            print("[WeChat] Loaded credentials from DB: token={}...".format(self._credentials.token[:20]), flush=True)
+            logger.info("[WeChat] Loaded credentials from DB: token={}...".format(self._credentials.token[:20]))
             return True
         except Exception as e:
-            print("[WeChat] Error loading credentials: {}".format(e), flush=True)
+            logger.error("[WeChat] Error loading credentials: {}".format(e))
             return False
         finally:
             db.close()
@@ -132,10 +132,10 @@ class DatabaseBackedClient(WeChatBot):
     async def login(self, *, force: bool = False):
         """重写 login 方法：如果已有凭证则跳过扫码登录"""
         if self._credentials and not force:
-            print("[WeChat] Using existing credentials, skipping QR login", flush=True)
+            logger.info("[WeChat] Using existing credentials, skipping QR login")
             return self._credentials
         # 如果没有凭证或 force=True，调用父类 login（需要扫码）
-        print("[WeChat] No credentials in DB, calling parent login()", flush=True)
+        logger.info("[WeChat] No credentials in DB, calling parent login()")
         creds = await super().login(force=force)
         # 保存新凭证到数据库
         self._save_credentials_to_db(creds)
@@ -157,9 +157,9 @@ class DatabaseBackedClient(WeChatBot):
                 }
                 binding.ilink_token = json.dumps(cred_data)
                 db.commit()
-                print("[WeChat] Saved credentials to DB for user {}".format(self.user_id), flush=True)
+                logger.info("[WeChat] Saved credentials to DB for user {}".format(self.user_id))
         except Exception as e:
-            print("[WeChat] Error saving credentials: {}".format(e), flush=True)
+            logger.error("[WeChat] Error saving credentials: {}".format(e))
         finally:
             db.close()
 
@@ -494,26 +494,26 @@ class WeChatService:
 
     async def restore_all_polling(self):
         """启动时恢复所有 active 绑定的轮询（问题1修复）"""
-        import sys; print("[WeChat] restore_all_polling: STARTING", flush=True)
+        logger.info("[WeChat] restore_all_polling: STARTING")
         db = SessionLocal()
         try:
             bindings = db.query(WeChatBinding).filter(
                 WeChatBinding.status == "active"
             ).all()
-            print("[WeChat] restore_all_polling: found {} active bindings".format(len(bindings)), flush=True)
+            logger.info("[WeChat] restore_all_polling: found {} active bindings".format(len(bindings)))
             for binding in bindings:
-                print("[WeChat] restore_all_polling: checking user {}".format(binding.user_id), flush=True)
+                logger.debug("[WeChat] restore_all_polling: checking user {}".format(binding.user_id))
                 if not binding.ilink_token:
-                    print("[WeChat] restore_all_polling: user {} has no ilink_token, skipping".format(binding.user_id), flush=True)
+                    logger.warning("[WeChat] restore_all_polling: user {} has no ilink_token, skipping".format(binding.user_id))
                     continue
-                print("[WeChat] restore_all_polling: calling start_polling for user {}".format(binding.user_id), flush=True)
+                logger.info("[WeChat] restore_all_polling: calling start_polling for user {}".format(binding.user_id))
                 # 使用 user_id 调用，凭证已存在 DB 中
                 await self.start_polling(user_id=binding.user_id)
-                print("[WeChat] restore_all_polling: start_polling returned for user {}".format(binding.user_id), flush=True)
+                logger.debug("[WeChat] restore_all_polling: start_polling returned for user {}".format(binding.user_id))
                 logger.info("[WeChat] Restored polling for user {}".format(binding.user_id))
         finally:
             db.close()
-            print("[WeChat] restore_all_polling: DONE", flush=True)
+            logger.info("[WeChat] restore_all_polling: DONE")
 
     # ========== SDK 凭证保存（fake login）==========
 
@@ -641,7 +641,7 @@ class WeChatService:
         client.on_message(make_callback(user_id, loop))
 
         def sdk_loop():
-            import sys; print("[WeChat] sdk_loop started for user {}".format(user_id), flush=True)
+            logger.debug("[WeChat] sdk_loop started for user {}".format(user_id))
             retry_count = 0
             max_retries = 3
             bot_thread = None
@@ -657,7 +657,7 @@ class WeChatService:
 
             while self._polling_running.get(user_id, False) and retry_count < max_retries:
                 try:
-                    import sys; print("[WeChat] sdk_loop calling client.start() for user {}".format(user_id), flush=True)
+                    logger.debug("[WeChat] sdk_loop calling client.start() for user {}".format(user_id))
                     # Run bot.start() in a separate daemon thread with its own event loop
                     # This prevents blocking the main event loop
                     bot_thread = threading.Thread(target=run_bot, daemon=True)
@@ -667,12 +667,12 @@ class WeChatService:
                     while bot_thread.is_alive() and self._polling_running.get(user_id, False):
                         bot_thread.join(timeout=0.5)
 
-                    import sys; print("[WeChat] sdk_loop client.start() RETURNED for user {}".format(user_id), flush=True)
+                    logger.debug("[WeChat] sdk_loop client.start() RETURNED for user {}".format(user_id))
                     break
                 except RuntimeError as e:
                     # Handle "Event loop is closed" or similar
                     if "Event loop" in str(e):
-                        import sys; print("[WeChat] sdk_loop event loop error for user {}: {}".format(user_id, e), flush=True)
+                        logger.error("[WeChat] sdk_loop event loop error for user {}: {}".format(user_id, e))
                     raise
                 except Exception as e:
                     err_msg = str(e)
@@ -764,10 +764,10 @@ class WeChatService:
         import uuid
         trace_id = str(uuid.uuid4())[:8]
         msg_text = msg.text or ""
-        print(f"[WeChat] _on_sdk_message [{trace_id}]: msg.type={repr(msg.type)}, msg.text={repr(msg_text[:30])}", flush=True)
+        logger.debug(f"[WeChat] _on_sdk_message [{trace_id}]: msg.type={repr(msg.type)}, msg.text={repr(msg_text[:30])}")
         # Verify: check if msg is IncomingMessage or dict
         import inspect
-        print(f"[WeChat] _on_sdk_message [{trace_id}]: msg class={type(msg).__name__}, hasattr raw={hasattr(msg, 'raw')}", flush=True)
+        logger.debug(f"[WeChat] _on_sdk_message [{trace_id}]: msg class={type(msg).__name__}, hasattr raw={hasattr(msg, 'raw')}")
         msg_dict = {
             "msg_type": msg_type,
             "from_user_id": from_user_id,
@@ -789,17 +789,17 @@ class WeChatService:
             "_trace_id": trace_id,
         }
 
-        print(f"[WeChat] _on_sdk_message [{trace_id}]: msg_dict['content_type']={msg_dict.get('content_type')}, _trace_id={msg_dict.get('_trace_id')}", flush=True)
-        print(f"[WeChat] _on_sdk_message [{trace_id}]: msg.type={msg.type}, images_count={len(msg.images)}", flush=True)
+        logger.debug(f"[WeChat] _on_sdk_message [{trace_id}]: msg_dict['content_type']={msg_dict.get('content_type')}, _trace_id={msg_dict.get('_trace_id')}")
+        logger.debug(f"[WeChat] _on_sdk_message [{trace_id}]: msg.type={msg.type}, images_count={len(msg.images)}")
         
-        print("[WeChat] Received message from {}: {}...".format(
-            from_user_id, msg_text[:50] if msg_text else f"[{msg.type or 'unknown'}]"), flush=True)
+        logger.info("[WeChat] Received message from {}: {}...".format(
+            from_user_id, msg_text[:50] if msg_text else f"[{msg.type or 'unknown'}]"))
         
         # DEBUG: 打印图片信息
-        print(f"[WeChat] DEBUG: msg.images={msg.images}, msg.type={msg.type}, msg_text={msg_text[:30] if msg_text else 'None'}", flush=True)
+        logger.debug(f"[WeChat] DEBUG: msg.images={msg.images}, msg.type={msg.type}, msg_text={msg_text[:30] if msg_text else 'None'}")
         if msg.images:
             for i, img in enumerate(msg.images):
-                print(f"[WeChat] DEBUG: image[{i}]: url={img.url}, has_media={img.media is not None}", flush=True)
+                logger.debug(f"[WeChat] DEBUG: image[{i}]: url={img.url}, has_media={img.media is not None}")
 
         # Schedule the async handler in the main event loop (not the SDK's loop)
         future = asyncio.run_coroutine_threadsafe(
@@ -861,7 +861,7 @@ class WeChatService:
 
     async def _handle_message(self, msg: Dict[str, Any], user_id: int = None):
         """处理接收到的消息"""
-        print(f"[WeChat] _handle_message CALLED: msg_type={msg.get('msg_type')}, from_user_id={msg.get('from_user_id')}", flush=True)
+        logger.debug(f"[WeChat] _handle_message CALLED: msg_type={msg.get('msg_type')}, from_user_id={msg.get('from_user_id')}")
         try:
             msg_type = msg.get("msg_type")
             content = msg.get("content", {})
@@ -878,7 +878,7 @@ class WeChatService:
             # 用 ilink_user_id 查 binding（问题3修复）
             # from_user_id 在 iLink 协议里就是用户的 ilink_user_id
             binding = self.get_binding_by_ilink_user_id(from_user_id)
-            print(f"[WeChat] _handle_message: binding found={binding is not None}, binding_id={binding.id if binding else None}", flush=True)
+            logger.debug(f"[WeChat] _handle_message: binding found={binding is not None}, binding_id={binding.id if binding else None}")
             if binding:
                 self._update_last_msg_time(binding)
                 # 诊断日志：打印 from_user_id 和数据库存的 wx_openid / ilink_user_id 对比
@@ -888,8 +888,8 @@ class WeChatService:
                 logger.warning("[WeChat] No binding found for from_user_id (ilink_user_id)={}".format(from_user_id))
                 return
 
-            print(f"[WeChat] _handle_message: calling _save_message, content type={type(content)}, content={str(content)[:100]}", flush=True)
-            self._save_message(binding, "received", content, msg_type, client_id, msg.get("msg_id"))
+            logger.debug(f"[WeChat] _handle_message: calling _save_message, content type={type(content)}, content={str(content)[:100]}")
+            self._save_message(binding, "received", content, msg_type, client_id, msg.get("msg_id"), agent_hash=binding.agent_hash)
 
             # 传递所有必要字段，包括 _media_info（用于图片 CDN 下载）
             # msg 可能是 IncomingMessage dataclass 或 dict，根据类型选择访问方式
@@ -952,9 +952,20 @@ class WeChatService:
         content: Dict[str, Any],
         msg_type: int,
         client_id: str,
-        msg_id: str = None
+        msg_id: str = None,
+        agent_hash: str = None
     ):
-        """保存消息到数据库（直接接受 binding 对象）"""
+        """保存消息到数据库（直接接受 binding 对象）
+
+        Args:
+            binding: 微信绑定对象
+            direction: 消息方向 ("sent" 或 "received")
+            content: 消息内容字典
+            msg_type: 消息类型编号
+            client_id: 客户端 ID
+            msg_id: 消息 ID
+            agent_hash: Agent hash（用于消息隔离）
+        """
         db = SessionLocal()
         db_binding = None
         text_content = ""
@@ -983,8 +994,12 @@ class WeChatService:
             # content must not be empty for non-nullable column
             safe_content = text_content or ""
 
+            # agent_hash: 如果传入则使用，否则从 binding 获取（binding.agent_hash 是绑定时指定的）
+            msg_agent_hash = agent_hash or db_binding.agent_hash or ""
+
             message = WeChatMessage(
                 binding_id=db_binding.id,
+                agent_hash=msg_agent_hash,
                 wx_openid=wx_openid,
                 direction=safe_direction,
                 content=safe_content,
@@ -1300,7 +1315,8 @@ class WeChatService:
                         "sent",
                         {"text": text},
                         MSG_TYPE_TEXT,
-                        msg_body["client_id"]
+                        msg_body["client_id"],
+                        agent_hash=recipient_binding.agent_hash
                     )
                 return True
             else:

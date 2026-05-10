@@ -13,7 +13,7 @@
 - DELETE /api/v0.2/static-sites/{site_id}/files/{file_path} - 删除文件
 """
 
-from typing import Optional, List
+from typing import Optional, List, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
@@ -303,3 +303,131 @@ async def delete_file(
         raise HTTPException(status_code=404, detail=str(e))
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e))
+
+
+# ==================== 使用统计 API ====================
+
+class DailyStatsResponse(BaseModel):
+    """每日统计响应"""
+    date: str
+    visit_count: int
+    bandwidth_bytes: int
+    unique_ips: int
+    request_count: int
+
+
+class UsageStatsResponse(BaseModel):
+    """使用统计响应"""
+    site_id: int
+    total_visits: int
+    total_bandwidth_bytes: int
+    total_requests: int
+    daily_stats: List[DailyStatsResponse]
+
+
+class PopularPageResponse(BaseModel):
+    """热门页面响应"""
+    path: str
+    visits: int
+    bandwidth: int
+
+
+@router.get("/{site_id}/stats", response_model=UsageStatsResponse, summary="获取站点使用统计")
+async def get_site_stats(
+    site_id: int,
+    days: int = Query(7, ge=1, le=30, description="统计天数，1-30 天"),
+    user_id: int = Depends(get_current_user)
+):
+    """
+    获取站点使用统计
+
+    - **days**: 统计天数，默认 7 天，最多 30 天
+
+    返回：
+    - total_visits: 总访问量（HTML 页面访问）
+    - total_bandwidth_bytes: 总带宽使用（字节）
+    - total_requests: 总请求数（包括静态资源）
+    - daily_stats: 每日统计详情
+    """
+    service = get_static_site_service()
+    stats = service.get_usage_stats(site_id, user_id, days)
+
+    if not stats:
+        raise HTTPException(status_code=404, detail="Site not found or access denied")
+
+    return UsageStatsResponse(
+        site_id=stats.site_id,
+        total_visits=stats.total_visits,
+        total_bandwidth_bytes=stats.total_bandwidth_bytes,
+        total_requests=stats.total_requests,
+        daily_stats=[
+            DailyStatsResponse(
+                date=str(s.date),
+                visit_count=s.visit_count,
+                bandwidth_bytes=s.bandwidth_bytes,
+                unique_ips=s.unique_ips,
+                request_count=s.request_count
+            )
+            for s in stats.daily_stats
+        ]
+    )
+
+
+@router.get("/{site_id}/stats/popular", response_model=List[PopularPageResponse], summary="获取热门页面")
+async def get_popular_pages(
+    site_id: int,
+    days: int = Query(7, ge=1, le=30, description="统计天数，1-30 天"),
+    limit: int = Query(10, ge=1, le=50, description="返回数量，1-50"),
+    user_id: int = Depends(get_current_user)
+):
+    """
+    获取热门页面排行
+
+    - **days**: 统计天数，默认 7 天
+    - **limit**: 返回数量，默认 10 条
+    """
+    service = get_static_site_service()
+    pages = service.get_popular_pages(site_id, user_id, days, limit)
+
+    return [
+        PopularPageResponse(
+            path=p["path"],
+            visits=p["visits"],
+            bandwidth=p["bandwidth"]
+        )
+        for p in pages
+    ]
+
+
+@router.get("/stats/all", response_model=Dict[int, UsageStatsResponse], summary="获取所有站点统计")
+async def get_all_sites_stats(
+    days: int = Query(7, ge=1, le=30, description="统计天数，1-30 天"),
+    user_id: int = Depends(get_current_user)
+):
+    """
+    获取当前用户所有站点的使用统计
+
+    - **days**: 统计天数，默认 7 天
+    """
+    service = get_static_site_service()
+    all_stats = service.get_all_sites_usage(user_id, days)
+
+    return {
+        site_id: UsageStatsResponse(
+            site_id=stats.site_id,
+            total_visits=stats.total_visits,
+            total_bandwidth_bytes=stats.total_bandwidth_bytes,
+            total_requests=stats.total_requests,
+            daily_stats=[
+                DailyStatsResponse(
+                    date=str(s.date),
+                    visit_count=s.visit_count,
+                    bandwidth_bytes=s.bandwidth_bytes,
+                    unique_ips=s.unique_ips,
+                    request_count=s.request_count
+                )
+                for s in stats.daily_stats
+            ]
+        )
+        for site_id, stats in all_stats.items()
+    }

@@ -3,5 +3,6 @@
   "llm_model": "deepseek-chat",
   "max_context_tokens": 110000,
   "compression_ratio": 0.3,
-  "max_tool_rounds": 50
+  "max_tool_rounds": 50,
+  "style": "friendly"
 }

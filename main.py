@@ -27,10 +27,12 @@ import uvicorn
 from config import settings
 from models.database import init_db, SessionLocal, User
 from utils.auth import generate_salt, hash_password
-from routers import feclaw_domain, feclaw_chat, feclaw_chat_ui, static_site, workspace, wechat, oauth, console
+from routers import feclaw_domain, feclaw_chat, feclaw_chat_ui, static_site, static_site_public, workspace, wechat, oauth, console, agent_config_ui, user
 from routers.feclaw_domain import router as feclaw_domain_router
 from routers.feclaw_chat import router as feclaw_chat_router
 from routers.feclaw_chat_ui import router as feclaw_chat_ui_router
+from routers.agent_config_ui import router as agent_config_ui_router
+from routers.user import router as user_router
 from routers.wechat import ensure_message_handler
 from services.agent_init_service import ensure_default_agent_5178
 
@@ -137,9 +139,12 @@ app.include_router(feclaw_chat_router)  # FeClaw 聊天 API
 app.include_router(feclaw_chat_ui_router)  # FeClaw 聊天界面
 app.include_router(workspace.router)  # 工作区管理
 app.include_router(wechat.router)  # 微信接入
-app.include_router(static_site.router)  # 静态网站托管
+app.include_router(console.router)  # 控制台 API (必须在 static_site_public 之前)
+app.include_router(user_router)  # 用户 API (注册、登录)
+app.include_router(agent_config_ui_router)  # Agent 配置界面
+app.include_router(static_site.router)  # 静态网站托管 API
+app.include_router(static_site_public.router)  # 静态网站公开访问
 app.include_router(oauth.router)  # OAuth 认证
-app.include_router(console.router)  # 控制台 API
 
 # 静态文件服务
 app.mount("/static", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static")), name="static")

@@ -6,6 +6,7 @@
 import re
 import json
 import asyncio
+import logging
 from datetime import datetime, timedelta
 from typing import List, Dict, Optional
 
@@ -14,6 +15,8 @@ from apscheduler.triggers.date import DateTrigger
 from apscheduler.triggers.cron import CronTrigger
 
 from models.database import SessionLocal, ScheduledTask
+
+logger = logging.getLogger(__name__)
 
 
 # 全局调度器引用（由 main.py 注入）
@@ -40,9 +43,9 @@ def schedule_task(task_id: int, run_at: datetime, job_type: str):
             args=[task_id, job_type],
             replace_existing=True
         )
-        print(f"[Scheduler] Added job {job_id} scheduled for {run_at}")
+        logger.info(f"[Scheduler] Added job {job_id} scheduled for {run_at}")
     else:
-        print(f"[Scheduler] Cannot schedule task {task_id}: _scheduler={_scheduler}, running={_scheduler.running if _scheduler else 'N/A'}")
+        logger.warning(f"[Scheduler] Cannot schedule task {task_id}: _scheduler={_scheduler}, running={_scheduler.running if _scheduler else 'N/A'}")
 
 
 def reschedule_pending_tasks():
@@ -74,14 +77,14 @@ def reschedule_pending_tasks():
         ).all()
 
         for task in past_tasks:
-            print(f"[Scheduler] Rescheduling past task {task.id} (scheduled {task.scheduled_at})")
+            logger.info(f"[Scheduler] Rescheduling past task {task.id} (scheduled {task.scheduled_at})")
             if task.task_type == "reminder":
                 # 立即执行发送（给30秒宽限）
                 schedule_task(task.id, now + timedelta(seconds=30), "send")
             elif task.task_type == "task":
                 schedule_task(task.id, now + timedelta(seconds=30), "task")
 
-        print(f"[Scheduler] Rescheduled {len(future_tasks)} future tasks and {len(past_tasks)} past tasks")
+        logger.info(f"[Scheduler] Rescheduled {len(future_tasks)} future tasks and {len(past_tasks)} past tasks")
     finally:
         db.close()
 
@@ -114,9 +117,9 @@ def schedule_cron_task(task_id: int, cron_expression: str, job_type: str):
                     args=[task_id, job_type],
                     replace_existing=True
                 )
-                print(f"[Scheduler] Scheduled cron task {task_id} with expression {cron_expression}")
+                logger.info(f"[Scheduler] Scheduled cron task {task_id} with expression {cron_expression}")
         except Exception as e:
-            print(f"[Scheduler] Error scheduling cron task {task_id}: {e}")
+            logger.error(f"[Scheduler] Error scheduling cron task {task_id}: {e}")
 
 
 def execute_scheduled_task(task_id: int, job_type: str):
@@ -159,7 +162,7 @@ def _do_pregenerate(task_id: int):
             task.pre_status = "failed"
         db.commit()
     except Exception as e:
-        print(f"[Scheduler] Error pre-generating task {task_id}: {e}")
+        logger.error(f"[Scheduler] Error pre-generating task {task_id}: {e}")
         try:
             task.pre_status = "failed"
             db.commit()
@@ -171,7 +174,7 @@ def _do_pregenerate(task_id: int):
 
 def _do_send(task_id: int):
     """执行发送任务"""
-    print(f"[Scheduler] _do_send called for task_id={task_id}")
+    logger.debug(f"[Scheduler] _do_send called for task_id={task_id}")
     db = SessionLocal()
     try:
         task = db.query(ScheduledTask).filter(ScheduledTask.id == task_id).first()
@@ -198,15 +201,15 @@ def _do_send(task_id: int):
                 loop.close()
             if success:
                 mark_task_done(task_id)
-                print(f"[Scheduler] Sent reminder {task_id} to user {task.user_id}")
+                logger.info(f"[Scheduler] Sent reminder {task_id} to user {task.user_id}")
             else:
-                print(f"[Scheduler] Failed to send reminder {task_id}")
+                logger.warning(f"[Scheduler] Failed to send reminder {task_id}")
         else:
             # 无微信绑定，标记完成
             mark_task_done(task_id)
-            print(f"[Scheduler] No WeChat binding for user {task.user_id}, marking task {task_id} as done")
+            logger.info(f"[Scheduler] No WeChat binding for user {task.user_id}, marking task {task_id} as done")
     except Exception as e:
-        print(f"[Scheduler] Error sending task {task_id}: {e}")
+        logger.error(f"[Scheduler] Error sending task {task_id}: {e}")
     finally:
         db.close()
 
@@ -228,7 +231,7 @@ def _do_task(task_id: int):
             try:
                 context_messages = json.loads(task.context_messages)
             except json.JSONDecodeError:
-                print(f"[Scheduler] Failed to parse context_messages for task {task_id}")
+                logger.warning(f"[Scheduler] Failed to parse context_messages for task {task_id}")
                 context_messages = []
 
         # 恢复 Agent 状态并执行工具流
@@ -240,14 +243,14 @@ def _do_task(task_id: int):
             )
             if success:
                 mark_task_done(task_id)
-                print(f"[Scheduler] Task {task_id} completed successfully")
+                logger.info(f"[Scheduler] Task {task_id} completed successfully")
             else:
-                print(f"[Scheduler] Task {task_id} failed")
+                logger.warning(f"[Scheduler] Task {task_id} failed")
         finally:
             loop.close()
 
     except Exception as e:
-        print(f"[Scheduler] Error executing task {task_id}: {e}")
+        logger.error(f"[Scheduler] Error executing task {task_id}: {e}")
     finally:
         db.close()
 
@@ -286,11 +289,11 @@ async def execute_task_tool_flow(user_id: str, task_content: str, context_messag
         async for chunk in agent.chat(messages, stream=False):
             response_text += chunk
 
-        print(f"[Scheduler] Task tool flow completed for user {user_id}: {response_text[:100] if response_text else '(empty)'}...")
+        logger.info(f"[Scheduler] Task tool flow completed for user {user_id}: {response_text[:100] if response_text else '(empty)'}...")
         return bool(response_text)
 
     except Exception as e:
-        print(f"[Scheduler] Error in task tool flow for user {user_id}: {e}")
+        logger.error(f"[Scheduler] Error in task tool flow for user {user_id}: {e}")
         return False
 
 
@@ -720,7 +723,7 @@ async def generate_reminder_content_async(user_id: str, task_content: str) -> st
             return response_text.strip()
         return None
     except Exception as e:
-        print(f"[Scheduler] Agent generation failed for user {user_id}: {e}")
+        logger.error(f"[Scheduler] Agent generation failed for user {user_id}: {e}")
         return None
 
 
@@ -729,13 +732,13 @@ async def check_and_pregenerate_reminders():
     检查需要预生成的任务并调用 Agent 生成内容
     由调度器每 60 秒调用
     """
-    print("[Scheduler] Checking tasks for pre-generation...")
+    logger.info("[Scheduler] Checking tasks for pre-generation...")
     try:
         tasks = get_tasks_for_pregeneration()
         if not tasks:
             return
 
-        print(f"[Scheduler] Found {len(tasks)} tasks needing pre-generation")
+        logger.info(f"[Scheduler] Found {len(tasks)} tasks needing pre-generation")
 
         for task in tasks:
             try:
@@ -745,22 +748,22 @@ async def check_and_pregenerate_reminders():
 
                 # 标记为正在预生成
                 mark_task_pregenerating(task_id)
-                print(f"[Scheduler] Pre-generating content for task {task_id}")
+                logger.info(f"[Scheduler] Pre-generating content for task {task_id}")
 
                 generated_content = await generate_reminder_content_async(user_id, content)
 
                 if generated_content:
                     mark_task_pregenerated(task_id, generated_content)
-                    print(f"[Scheduler] Pre-generated content for task {task_id}: {generated_content[:50]}...")
+                    logger.info(f"[Scheduler] Pre-generated content for task {task_id}: {generated_content[:50]}...")
                 else:
                     # 预生成失败，标记为 failed
                     mark_task_pregenerate_failed(task_id)
-                    print(f"[Scheduler] Pre-generation failed for task {task_id}, will use fallback")
+                    logger.warning(f"[Scheduler] Pre-generation failed for task {task_id}, will use fallback")
 
             except Exception as e:
-                print(f"[Scheduler] Error pre-generating task {task['id']}: {e}")
+                logger.error(f"[Scheduler] Error pre-generating task {task['id']}: {e}")
                 mark_task_pregenerate_failed(task['id'])
 
-        print(f"[Scheduler] Pre-generation check completed for {len(tasks)} tasks")
+        logger.info(f"[Scheduler] Pre-generation check completed for {len(tasks)} tasks")
     except Exception as e:
-        print(f"[Scheduler] Error in check_and_pregenerate_reminders: {e}")
+        logger.error(f"[Scheduler] Error in check_and_pregenerate_reminders: {e}")

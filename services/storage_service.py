@@ -2,10 +2,13 @@
 腾讯云对象存储服务
 """
 
+import logging
 from config import settings
 from qcloud_cos import CosConfig, CosS3Client
 from typing import Tuple, Optional, List, Dict
 import uuid
+
+logger = logging.getLogger(__name__)
 
 
 class StorageService:
@@ -133,7 +136,7 @@ class StorageService:
 
             return presigned_url
         except Exception as e:
-            print(f"[StorageService] 生成预签名GET URL失败: {e}")
+            logger.error(f"[StorageService] 生成预签名GET URL失败: {e}")
             return url  # 失败时返回原URL
 
     def upload_file(self, file_bytes: bytes, key: str, max_retries: int = 3) -> str:
@@ -165,23 +168,23 @@ class StorageService:
                 # 腾讯云COS SDK返回的响应是一个字典，通常包含ETag等
                 # 成功时不需要检查StatusCode，只要没有抛异常就是成功
                 url = f"https://{settings.TENCENT_COS_BUCKET}.cos.{settings.TENCENT_COS_REGION}.myqcloud.com/{key}"
-                print(f"[StorageService] 文件上传成功: {key}")
+                logger.info(f"[StorageService] 文件上传成功: {key}")
                 return url
 
             except CosServiceError as e:
                 last_error = e
-                print(f"[StorageService] COS服务错误 (尝试 {retry_count + 1}/{max_retries}): {e}")
+                logger.warning(f"[StorageService] COS服务错误 (尝试 {retry_count + 1}/{max_retries}): {e}")
             except CosClientError as e:
                 last_error = e
-                print(f"[StorageService] COS客户端错误 (尝试 {retry_count + 1}/{max_retries}): {e}")
+                logger.warning(f"[StorageService] COS客户端错误 (尝试 {retry_count + 1}/{max_retries}): {e}")
             except Exception as e:
                 last_error = e
-                print(f"[StorageService] 上传异常 (尝试 {retry_count + 1}/{max_retries}): {e}")
+                logger.warning(f"[StorageService] 上传异常 (尝试 {retry_count + 1}/{max_retries}): {e}")
 
             retry_count += 1
             if retry_count < max_retries:
                 wait_time = 0.1  # 固定等待100ms
-                print(f"[StorageService] {wait_time}秒后重试...")
+                logger.info(f"[StorageService] {wait_time}秒后重试...")
                 time.sleep(wait_time)
 
         raise Exception(f"COS上传失败，已重试{max_retries}次: {last_error}")
@@ -232,7 +235,7 @@ class StorageService:
                     break
             return all_objects
         except Exception as e:
-            print(f"[StorageService] 列出对象失败: {prefix}, 错误: {e}")
+            logger.error(f"[StorageService] 列出对象失败: {prefix}, 错误: {e}")
             return None
 
     def delete_file(self, url: str) -> bool:
@@ -255,10 +258,10 @@ class StorageService:
             )
 
             # 没有抛异常就是成功
-            print(f"[StorageService] 文件删除成功: {key}")
+            logger.info(f"[StorageService] 文件删除成功: {key}")
             return True
         except Exception as e:
-            print(f"[StorageService] 删除文件失败: {e}")
+            logger.error(f"[StorageService] 删除文件失败: {e}")
             return False
 
     def get_file_content(self, key: str) -> Optional[bytes]:
@@ -285,10 +288,10 @@ class StorageService:
                     break
                 chunks.append(chunk)
             content = b''.join(chunks)
-            print(f"[StorageService] 文件读取成功: {key}, 大小: {len(content)} bytes")
+            logger.info(f"[StorageService] 文件读取成功: {key}, 大小: {len(content)} bytes")
             return content
         except Exception as e:
-            print(f"[StorageService] 读取文件失败: {key}, 错误: {e}")
+            logger.error(f"[StorageService] 读取文件失败: {key}, 错误: {e}")
             return None
 
     def ensure_public_file(self, rel_path: str, content: str) -> bool:
@@ -313,19 +316,19 @@ class StorageService:
                 Bucket=settings.TENCENT_COS_BUCKET,
                 Key=public_key
             )
-            print(f"[StorageService] Public file already exists: {public_key}")
+            logger.info(f"[StorageService] Public file already exists: {public_key}")
             return True
         except CosServiceError as e:
             if e.get_status_code() == 404:
                 pass  # 文件不存在，需要创建
             else:
-                print(f"[StorageService] Head object error: {e}")
+                logger.error(f"[StorageService] Head object error: {e}")
                 return False
         except CosClientError as e:
-            print(f"[StorageService] Head object client error: {e}")
+            logger.error(f"[StorageService] Head object client error: {e}")
             return False
         except Exception as e:
-            print(f"[StorageService] Head object unexpected error: {e}")
+            logger.error(f"[StorageService] Head object unexpected error: {e}")
             return False
 
         # 文件不存在，创建它
@@ -336,10 +339,10 @@ class StorageService:
                 Key=public_key,
                 ContentType="text/markdown; charset=utf-8"
             )
-            print(f"[StorageService] Public file created: {public_key}")
+            logger.info(f"[StorageService] Public file created: {public_key}")
             return True
         except (CosServiceError, CosClientError) as e:
-            print(f"[StorageService] Create public file failed: {e}")
+            logger.error(f"[StorageService] Create public file failed: {e}")
             return False
 
     def generate_presigned_put_url(self, key: str, expired: int = 3600) -> str:
@@ -362,7 +365,7 @@ class StorageService:
             )
             return presigned_url
         except Exception as e:
-            print(f"[StorageService] 生成预签名 PUT URL 失败: {e}")
+            logger.error(f"[StorageService] 生成预签名 PUT URL 失败: {e}")
             return ""
 
     def generate_sts_credential(self, user_id: str, prefix: str = None, duration: int = 3600) -> dict:
@@ -454,13 +457,13 @@ class StorageService:
                     "base_url": f"https://{settings.TENCENT_COS_BUCKET}.cos.{settings.TENCENT_COS_REGION}.myqcloud.com"
                 }
             else:
-                print(f"[StorageService] STS 响应无效: {response}")
+                logger.error(f"[StorageService] STS 响应无效: {response}")
                 return None
 
         except Exception as e:
-            print(f"[StorageService] 生成 STS 凭证失败: {e}")
+            logger.error(f"[StorageService] 生成 STS 凭证失败: {e}")
             import traceback
-            traceback.print_exc()
+            logger.debug(traceback.format_exc())
             return None
 
 

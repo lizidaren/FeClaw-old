@@ -4,6 +4,7 @@ LLM服务封装
 """
 
 import json
+import logging
 import httpx
 from abc import ABC, abstractmethod
 from typing import AsyncGenerator, Optional, Dict, Any, List
@@ -11,6 +12,8 @@ from config import settings
 from models.database import LLMStat, SessionLocal
 
 import asyncio
+
+logger = logging.getLogger(__name__)
 
 
 
@@ -596,7 +599,7 @@ class LLMService:
             db.commit()
             db.close()
         except Exception as e:
-            print(f"Failed to record LLM stat: {e}")
+            logger.error(f"Failed to record LLM stat: {e}")
 
 
 # 全局LLM服务实例

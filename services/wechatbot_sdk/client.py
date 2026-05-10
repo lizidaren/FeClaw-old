@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import os
 import sys
 from datetime import datetime, timezone
@@ -12,6 +13,8 @@ from typing import Any, Awaitable, Callable, Dict, Union
 from urllib.parse import quote
 
 import aiohttp
+
+logger = logging.getLogger(__name__)
 
 from .auth import clear_credentials, load_credentials, login
 from .crypto import (
@@ -600,7 +603,7 @@ class WeChatBot:
             self._on_error(err)
 
     def _log(self, msg: str) -> None:
-        print(f"[wechatbot] {msg}", file=sys.stderr)
+        logger.info(f"[wechatbot] {msg}")
 
 
 def _detect_type(items: list[dict[str, Any]]) -> str:
