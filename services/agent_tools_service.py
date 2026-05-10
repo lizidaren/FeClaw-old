@@ -3,9 +3,6 @@ Agent 工具服务
 提供 Agent 可调用的工具集：文件操作、bash、搜索等
 """
 
-# 模块加载日志（仅 debug 级别）
-logger.debug("agent_tools_service.py loaded (2026-04-26)")
-
 import os
 import re
 import json
