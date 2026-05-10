@@ -25,7 +25,7 @@ from fastapi.staticfiles import StaticFiles
 from contextlib import asynccontextmanager
 import uvicorn
 from config import settings
-from models.database import init_db, SessionLocal, User
+from models.database import init_db, SessionLocal, User, engine
 from utils.auth import generate_salt, hash_password
 from routers import feclaw_domain, feclaw_chat, feclaw_chat_ui, static_site, static_site_public, workspace, wechat, oauth, console, agent_config_ui, user
 from routers.feclaw_domain import router as feclaw_domain_router
@@ -48,6 +48,17 @@ async def lifespan(app: FastAPI):
     # 初始化数据库
     init_db()
     print("Database initialized")
+
+    # 数据库迁移：检查并添加 email 列
+    from sqlalchemy import text
+    with engine.connect() as conn:
+        # 检查 users 表是否有 email 列
+        result = conn.execute(text("PRAGMA table_info(users)"))
+        columns = [row[1] for row in result.fetchall()]
+        if 'email' not in columns:
+            conn.execute(text("ALTER TABLE users ADD COLUMN email VARCHAR(128)"))
+            conn.commit()
+            print("Added email column to users table")
 
     # 创建默认管理员用户（如果不存在）
     db = SessionLocal()
