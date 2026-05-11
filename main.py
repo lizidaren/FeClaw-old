@@ -144,6 +144,12 @@ app.add_middleware(
     expose_headers=["Content-Type", "Content-Length", "Content-Encoding"],
 )
 
+# 健康检查端点（必须在所有路由之前）
+@app.get("/health")
+async def health_check():
+    """健康检查"""
+    return {"status": "healthy"}
+
 # 注册路由
 app.include_router(feclaw_domain_router)  # FeClaw 域名专用路由
 app.include_router(feclaw_chat_router)  # FeClaw 聊天 API
@@ -175,12 +181,6 @@ app.mount("/filemanager", StaticFiles(directory=os.path.join(os.path.dirname(__f
 #         "version": "1.0.0",
 #         "status": "running"
 #     }
-
-
-@app.get("/health")
-async def health():
-    """健康检查"""
-    return {"status": "healthy"}
 
 
 if __name__ == "__main__":
