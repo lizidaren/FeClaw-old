@@ -260,6 +260,110 @@ class VFSImageDeduplicationService:
             "total_size": total_size,
             "manifest_key": self._manifest_key()
         }
+    
+    def detailed_stats(self) -> Dict:
+        """
+        获取详细统计信息
+        
+        包括：
+        - 按文件类型的分布
+        - 平均文件大小
+        - 最近上传时间
+        - 去重效果估算
+        
+        Returns:
+            {
+                "total_images": int,
+                "total_size": int,
+                "avg_size": int,
+                "type_distribution": {"png": N, "jpg": M, ...},
+                "latest_upload": str (ISO datetime),
+                "size_range": {"min": int, "max": int},
+                "manifest_key": str
+            }
+        """
+        manifest = self._get_manifest()
+        images = manifest.get("images", {})
+        
+        if not images:
+            return {
+                "total_images": 0,
+                "total_size": 0,
+                "avg_size": 0,
+                "type_distribution": {},
+                "latest_upload": None,
+                "size_range": {"min": 0, "max": 0},
+                "manifest_key": self._manifest_key()
+            }
+        
+        total_size = 0
+        type_counts = {}
+        upload_times = []
+        sizes = []
+        
+        for img_info in images.values():
+            size = img_info.get("size", 0)
+            total_size += size
+            sizes.append(size)
+            
+            # 统计文件类型
+            vfs_path = img_info.get("vfs_path", "")
+            ext = self._extract_extension(vfs_path)
+            if ext:
+                type_counts[ext] = type_counts.get(ext, 0) + 1
+            
+            # 收集上传时间
+            uploaded_at = img_info.get("uploaded_at")
+            if uploaded_at:
+                upload_times.append(uploaded_at)
+        
+        # 计算平均大小
+        avg_size = total_size / len(images) if images else 0
+        
+        # 找出最近上传时间
+        latest_upload = max(upload_times) if upload_times else None
+        
+        # 计算大小范围
+        size_range = {
+            "min": min(sizes) if sizes else 0,
+            "max": max(sizes) if sizes else 0
+        }
+        
+        return {
+            "total_images": len(images),
+            "total_size": total_size,
+            "avg_size": int(avg_size),
+            "type_distribution": type_counts,
+            "latest_upload": latest_upload,
+            "size_range": size_range,
+            "manifest_key": self._manifest_key()
+        }
+    
+    def _extract_extension(self, vfs_path: str) -> str:
+        """
+        从 VFS 路径提取文件扩展名
+        
+        Args:
+            vfs_path: VFS 路径
+        
+        Returns:
+            文件扩展名（如 "png", "jpg"，不带点）
+        """
+        if not vfs_path:
+            return "unknown"
+        
+        # 去掉前导 / 和查询参数
+        path = vfs_path.split("?")[0].lstrip("/")
+        
+        # 提取扩展名
+        if "." in path:
+            ext = path.rsplit(".", 1)[-1].lower()
+            # 只保留常见的图片扩展名
+            valid_exts = {"png", "jpg", "jpeg", "gif", "bmp", "webp", "svg", "ico"}
+            if ext in valid_exts:
+                return ext
+        
+        return "unknown"
 
     def unregister_image(self, vfs_path: str) -> bool:
         """

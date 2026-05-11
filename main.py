@@ -27,7 +27,7 @@ import uvicorn
 from config import settings
 from models.database import init_db, SessionLocal, User, engine
 from utils.auth import generate_salt, hash_password
-from routers import feclaw_domain, feclaw_chat, feclaw_chat_ui, static_site, static_site_public, workspace, wechat, oauth, console, agent_config_ui, user
+from routers import feclaw_domain, feclaw_chat, feclaw_chat_ui, static_site, static_site_public, workspace, wechat, oauth, console, agent_config_ui, user, health, subagent_presets
 from routers.feclaw_domain import router as feclaw_domain_router
 from routers.feclaw_chat import router as feclaw_chat_router
 from routers.feclaw_chat_ui import router as feclaw_chat_ui_router
@@ -154,6 +154,8 @@ app.include_router(console.router)  # 控制台 API (必须在 static_site_publi
 app.include_router(user_router)  # 用户 API (注册、登录)
 app.include_router(agent_config_ui_router)  # Agent 配置界面
 app.include_router(static_site.router)  # 静态网站托管 API
+app.include_router(health.router)  # 健康检查 API (必须在 static_site_public 之前)
+app.include_router(subagent_presets.router)  # Subagent 预置角色 API
 app.include_router(static_site_public.router)  # 静态网站公开访问
 app.include_router(oauth.router)  # OAuth 认证
 

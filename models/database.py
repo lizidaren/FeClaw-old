@@ -269,7 +269,9 @@ class StaticSite(Base):
     subdomain = Column(String(63), nullable=False, unique=True)
     root_path = Column(String(256), nullable=False)
     status = Column(String(32), default="active")
-    custom_cname = Column(String(256), nullable=True)
+    custom_cname = Column(String(256), nullable=True)  # 用户自定义域名
+    cname_verified = Column(Boolean, default=False)  # CNAME 是否已验证
+    cname_verified_at = Column(DateTime, nullable=True)  # 验证时间
     created_at = Column(DateTime, nullable=True)
     updated_at = Column(DateTime, nullable=True)
 

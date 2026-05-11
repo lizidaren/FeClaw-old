@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard - FeClaw</title>
+    <!-- 液态玻璃风格 CSS -->
+    <link rel="stylesheet" href="/static/css/base.css">
+    <link rel="stylesheet" href="/static/css/glass.css">
+    <link rel="stylesheet" href="/static/css/components.css">
+    <link rel="stylesheet" href="/static/css/layouts.css">
+    <link rel="stylesheet" href="/static/css/animations.css">
+    <link rel="stylesheet" href="/static/css/responsive.css">
+    <link rel="stylesheet" href="/static/css/themes.css">
+</head>
+<body>
+    <div class="page page-enter">
+        <!-- 导航栏 -->
+        <nav class="glass-nav">
+            <div class="container flex justify-between items-center">
+                <a href="/" class="navbar-brand">
+                    <span class="brand-icon">
+                        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M12 2L2 7l10 5 10-5-10-5z"/>
+                            <path d="M2 17l10 5 10-5"/>
+                            <path d="M2 12l10 5 10-5"/>
+                        </svg>
+                    </span>
+                    FeClaw
+                </a>
+                <div class="navbar-nav">
+                    <a href="/chat" class="nav-link">聊天</a>
+                    <a href="/files" class="nav-link">文件</a>
+                    <a href="/dashboard" class="nav-link active">控制台</a>
+                    <a href="/settings" class="nav-link">设置</a>
+                </div>
+            </div>
+        </nav>
+
+        <!-- 主内容区 -->
+        <section class="section">
+            <div class="container">
+                <!-- 用户欢迎 -->
+                <div class="glass-card mb-lg animate-slide-up">
+                    <div class="flex justify-between items-center">
+                        <div class="flex items-center gap-lg">
+                            <div class="avatar avatar-lg">FE</div>
+                            <div>
+                                <h2 class="mb-sm">欢迎回来，FeClaw User</h2>
+                                <p class="text-muted">今天是个好日子，开始新的 AI 旅程吧</p>
+                            </div>
+                        </div>
+                        <a href="/initialize" class="glass-button glass-button-primary">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <line x1="12" y1="5" x2="12" y2="19"/>
+                                <line x1="5" y1="12" x2="19" y2="12"/>
+                            </svg>
+                            创建新 Agent
+                        </a>
+                    </div>
+                </div>
+
+                <!-- 统计卡片 -->
+                <div class="grid grid-cols-4 gap-lg mb-lg stagger-children">
+                    <div class="glass-card hover-lift">
+                        <div class="flex items-center gap-md mb-md">
+                            <div class="glass-badge glass-badge-blue">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+                                </svg>
+                            </div>
+                            <span class="text-muted">总对话</span>
+                        </div>
+                        <p class="text-primary text-3xl font-bold">1,234</p>
+                        <div class="progress mt-md">
+                            <div class="progress-bar" style="width: 75%;"></div>
+                        </div>
+                        <p class="text-hint mt-sm" style="font-size: var(--text-xs);">本月目标: 1,500</p>
+                    </div>
+
+                    <div class="glass-card hover-lift">
+                        <div class="flex items-center gap-md mb-md">
+                            <div class="glass-badge glass-badge-green">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <circle cx="12" cy="12" r="10"/>
+                                    <polyline points="12 6 12 12 16 14"/>
+                                </svg>
+                            </div>
+                            <span class="text-muted">Token 使用</span>
+                        </div>
+                        <p class="text-primary text-3xl font-bold">45.2M</p>
+                        <div class="progress mt-md">
+                            <div class="progress-bar" style="width: 45%; background: linear-gradient(90deg, var(--accent-green), var(--accent-blue));"></div>
+                        </div>
+                        <p class="text-hint mt-sm" style="font-size: var(--text-xs);">本月限额: 100M</p>
+                    </div>
+
+                    <div class="glass-card hover-lift">
+                        <div class="flex items-center gap-md mb-md">
+                            <div class="glass-badge glass-badge-red">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
+                                    <circle cx="9" cy="7" r="4"/>
+                                    <path d="M23 21v-2a4 4 0 0 0-3-3.87"/>
+                                    <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+                                </svg>
+                            </div>
+                            <span class="text-muted">活跃 Agent</span>
+                        </div>
+                        <p class="text-primary text-3xl font-bold">5</p>
+                        <p class="text-hint mt-md" style="font-size: var(--text-xs);">3 个空闲 · 2 个运行</p>
+                    </div>
+
+                    <div class="glass-card hover-lift">
+                        <div class="flex items-center gap-md mb-md">
+                            <div class="glass-badge glass-badge-blue">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                                    <path d="M14 2v6h6"/>
+                                </svg>
+                            </div>
+                            <span class="text-muted">文件存储</span>
+                        </div>
+                        <p class="text-primary text-3xl font-bold">12.5 MB</p>
+                        <p class="text-hint mt-md" style="font-size: var(--text-xs);">24 个文件 · 8 个目录</p>
+                    </div>
+                </div>
+
+                <!-- Agent 列表 -->
+                <div class="glass-panel mb-lg">
+                    <div class="flex justify-between items-center mb-lg">
+                        <h3>我的 Agent</h3>
+                        <div class="flex gap-md">
+                            <div class="input-icon-wrapper">
+                                <svg class="input-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <circle cx="11" cy="11" r="8"/>
+                                    <path d="m21 21-4.35-4.35"/>
+                                </svg>
+                                <input type="text" class="glass-input" placeholder="搜索..." style="width: 200px;">
+                            </div>
+                            <a href="/initialize" class="glass-button glass-button-sm glass-button-primary">新建</a>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-auto-fit gap-md">
+                        <!-- Agent 卡片 -->
+                        <div class="glass-card hover-lift">
+                            <div class="flex justify-between items-start mb-md">
+                                <div class="flex items-center gap-md">
+                                    <div class="avatar avatar-sm bg-gradient-blue-purple">CA</div>
+                                    <div>
+                                        <h4 class="text-primary mb-xs">代码助手</h4>
+                                        <p class="text-muted" style="font-size: var(--text-xs);">Claude Sonnet 4.6</p>
+                                    </div>
+                                </div>
+                                <div class="glass-badge glass-badge-green">运行中</div>
+                            </div>
+                            <p class="text-secondary mb-md" style="font-size: var(--text-sm);">专注于代码优化、重构和问题排查的智能助手</p>
+                            <div class="flex justify-between items-center">
+                                <div class="flex gap-sm">
+                                    <span class="tag">代码</span>
+                                    <span class="tag">Python</span>
+                                </div>
+                                <div class="flex gap-sm">
+                                    <a href="/chat?agent=1" class="glass-button glass-button-sm">
+                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+                                        </svg>
+                                        对话
+                                    </a>
+                                    <button class="glass-button btn-icon btn-icon-sm">
+                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                            <circle cx="12" cy="12" r="1"/>
+                                            <circle cx="19" cy="12" r="1"/>
+                                            <circle cx="5" cy="12" r="1"/>
+                                        </svg>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="glass-card hover-lift">
+                            <div class="flex justify-between items-start mb-md">
+                                <div class="flex items-center gap-md">
+                                    <div class="avatar avatar-sm bg-gradient-green-blue">RA</div>
+                                    <div>
+                                        <h4 class="text-primary mb-xs">研究助手</h4>
+                                        <p class="text-muted" style="font-size: var(--text-xs);">Claude Opus 4.6</p>
+                                    </div>
+                                </div>
+                                <div class="glass-badge">空闲</div>
+                            </div>
+                            <p class="text-secondary mb-md" style="font-size: var(--text-sm);">帮助进行文献调研、数据分析和报告撰写</p>
+                            <div class="flex justify-between items-center">
+                                <div class="flex gap-sm">
+                                    <span class="tag">研究</span>
+                                    <span class="tag">分析</span>
+                                </div>
+                                <div class="flex gap-sm">
+                                    <a href="/chat?agent=2" class="glass-button glass-button-sm">
+                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+                                        </svg>
+                                        对话
+                                    </a>
+                                    <button class="glass-button btn-icon btn-icon-sm">
+                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                            <circle cx="12" cy="12" r="1"/>
+                                            <circle cx="19" cy="12" r="1"/>
+                                            <circle cx="5" cy="12" r="1"/>
+                                        </svg>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="glass-card hover-lift">
+                            <div class="flex justify-between items-start mb-md">
+                                <div class="flex items-center gap-md">
+                                    <div class="avatar avatar-sm bg-gradient-purple-red">GA</div>
+                                    <div>
+                                        <h4 class="text-primary mb-xs">通用助手</h4>
+                                        <p class="text-muted" style="font-size: var(--text-xs);">Claude Sonnet 4.6</p>
+                                    </div>
+                                </div>
+                                <div class="glass-badge">空闲</div>
+                            </div>
+                            <p class="text-secondary mb-md" style="font-size: var(--text-sm);">处理日常任务、文档编写和一般性咨询</p>
+                            <div class="flex justify-between items-center">
+                                <div class="flex gap-sm">
+                                    <span class="tag">通用</span>
+                                    <span class="tag">文档</span>
+                                </div>
+                                <div class="flex gap-sm">
+                                    <a href="/chat?agent=3" class="glass-button glass-button-sm">
+                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+                                        </svg>
+                                        对话
+                                    </a>
+                                    <button class="glass-button btn-icon btn-icon-sm">
+                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                            <circle cx="12" cy="12" r="1"/>
+                                            <circle cx="19" cy="12" r="1"/>
+                                            <circle cx="5" cy="12" r="1"/>
+                                        </svg>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 创建新 Agent 卡片 -->
+                        <div class="glass-card glass-card-transparent hover-lift flex items-center justify-center min-h-150" style="min-height: 150px;">
+                            <a href="/initialize" class="flex flex-col items-center text-center">
+                                <div class="glass-badge mb-md" style="width: 48px; height: 48px; display: flex; align-items: center; justify-content: center;">
+                                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <line x1="12" y1="5" x2="12" y2="19"/>
+                                        <line x1="5" y1="12" x2="19" y2="12"/>
+                                    </svg>
+                                </div>
+                                <p class="text-secondary">创建新 Agent</p>
+                            </a>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 最近对话 -->
+                <div class="grid grid-cols-2 gap-lg">
+                    <div class="glass-panel">
+                        <h3 class="mb-lg">最近对话</h3>
+                        <div class="flex flex-col gap-md">
+                            <a href="/chat?session=1" class="glass-card glass-card-sm hover-lift flex justify-between items-center">
+                                <div class="flex items-center gap-md">
+                                    <div class="avatar avatar-sm">CA</div>
+                                    <div>
+                                        <p class="text-primary">代码优化讨论</p>
+                                        <p class="text-muted" style="font-size: var(--text-xs);">10:30 · 代码助手</p>
+                                    </div>
+                                </div>
+                                <span class="glass-badge glass-badge-blue">12 条</span>
+                            </a>
+
+                            <a href="/chat?session=2" class="glass-card glass-card-sm hover-lift flex justify-between items-center">
+                                <div class="flex items-center gap-md">
+                                    <div class="avatar avatar-sm">RA</div>
+                                    <div>
+                                        <p class="text-primary">API 设计方案</p>
+                                        <p class="text-muted" style="font-size: var(--text-xs);">昨天 · 研究助手</p>
+                                    </div>
+                                </div>
+                                <span class="glass-badge">8 条</span>
+                            </a>
+
+                            <a href="/chat?session=3" class="glass-card glass-card-sm hover-lift flex justify-between items-center">
+                                <div class="flex items-center gap-md">
+                                    <div class="avatar avatar-sm">GA</div>
+                                    <div>
+                                        <p class="text-primary">文档编写</p>
+                                        <p class="text-muted" style="font-size: var(--text-xs);">2天前 · 通用助手</p>
+                                    </div>
+                                </div>
+                                <span class="glass-badge">5 条</span>
+                            </a>
+                        </div>
+                    </div>
+
+                    <!-- 使用趋势 -->
+                    <div class="glass-panel">
+                        <h3 class="mb-lg">使用趋势</h3>
+                        <div class="flex flex-col gap-md">
+                            <!-- 简化的图表展示 -->
+                            <div class="flex justify-between items-end h-100" style="height: 100px;">
+                                <div class="flex flex-col items-center" style="width: 14%;">
+                                    <div class="glass-badge glass-badge-blue" style="height: 40px; width: 100%;"></div>
+                                    <span class="text-hint mt-sm" style="font-size: var(--text-xs);">周一</span>
+                                </div>
+                                <div class="flex flex-col items-center" style="width: 14%;">
+                                    <div class="glass-badge glass-badge-blue" style="height: 60px; width: 100%;"></div>
+                                    <span class="text-hint mt-sm" style="font-size: var(--text-xs);">周二</span>
+                                </div>
+                                <div class="flex flex-col items-center" style="width: 14%;">
+                                    <div class="glass-badge glass-badge-blue" style="height: 45px; width: 100%;"></div>
+                                    <span class="text-hint mt-sm" style="font-size: var(--text-xs);">周三</span>
+                                </div>
+                                <div class="flex flex-col items-center" style="width: 14%;">
+                                    <div class="glass-badge glass-badge-blue" style="height: 80px; width: 100%;"></div>
+                                    <span class="text-hint mt-sm" style="font-size: var(--text-xs);">周四</span>
+                                </div>
+                                <div class="flex flex-col items-center" style="width: 14%;">
+                                    <div class="glass-badge glass-badge-blue" style="height: 55px; width: 100%;"></div>
+                                    <span class="text-hint mt-sm" style="font-size: var(--text-xs);">周五</span>
+                                </div>
+                                <div class="flex flex-col items-center" style="width: 14%;">
+                                    <div class="glass-badge glass-badge-green" style="height: 70px; width: 100%;"></div>
+                                    <span class="text-hint mt-sm" style="font-size: var(--text-xs);">周六</span>
+                                </div>
+                                <div class="flex flex-col items-center" style="width: 14%;">
+                                    <div class="glass-badge glass-badge-green animate-pulse" style="height: 65px; width: 100%;"></div>
+                                    <span class="text-hint mt-sm" style="font-size: var(--text-xs);">今天</span>
+                                </div>
+                            </div>
+
+                            <div class="flex justify-between items-center p-md">
+                                <div class="flex items-center gap-sm">
+                                    <div class="glass-badge glass-badge-blue" style="width: 12px; height: 12px;"></div>
+                                    <span class="text-muted" style="font-size: var(--text-sm);">工作日</span>
+                                </div>
+                                <div class="flex items-center gap-sm">
+                                    <div class="glass-badge glass-badge-green" style="width: 12px; height: 12px;"></div>
+                                    <span class="text-muted" style="font-size: var(--text-sm);">周末</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Footer -->
+        <footer class="footer">
+            <div class="container text-center">
+                <p class="text-muted">
+                    FeClaw Dashboard · 数据更新时间: 2024-05-10 16:45
+                </p>
+            </div>
+        </footer>
+    </div>
+</body>
+</html>

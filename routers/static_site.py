@@ -431,3 +431,80 @@ async def get_all_sites_stats(
         )
         for site_id, stats in all_stats.items()
     }
+
+
+# ==================== CNAME 验证 API ====================
+
+class CnameVerifyResponse(BaseModel):
+    """CNAME 验证响应"""
+    verified: bool
+    expected_cname: Optional[str] = None
+    actual_cname: Optional[str] = None
+    error: Optional[str] = None
+
+
+class CnameStatusResponse(BaseModel):
+    """CNAME 状态响应"""
+    custom_cname: Optional[str] = None
+    verified: bool
+    verified_at: Optional[str] = None
+    expected_cname: Optional[str] = None
+
+
+@router.post("/{site_id}/cname/verify", response_model=CnameVerifyResponse, summary="验证 CNAME")
+async def verify_cname(
+    site_id: int,
+    user_id: int = Depends(get_current_user)
+):
+    """
+    验证自定义域名的 CNAME 是否正确指向站点
+
+    验证逻辑：
+    1. 检查站点是否设置了 custom_cname
+    2. 使用 DNS 查询获取 custom_cname 的 CNAME 记录
+    3. 检查 CNAME 是否指向 {subdomain}.site.firstentrance.net
+    4. 更新数据库中的验证状态
+
+    返回：
+    - verified: 是否验证成功
+    - expected_cname: 期望的 CNAME 目标
+    - actual_cname: 实际的 CNAME 记录
+    - error: 错误信息（如果验证失败）
+    """
+    service = get_static_site_service()
+
+    try:
+        result = service.verify_cname(site_id, user_id)
+        return CnameVerifyResponse(
+            verified=result["verified"],
+            expected_cname=result["expected_cname"],
+            actual_cname=result["actual_cname"],
+            error=result["error"]
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@router.get("/{site_id}/cname/status", response_model=CnameStatusResponse, summary="获取 CNAME 状态")
+async def get_cname_status(
+    site_id: int,
+    user_id: int = Depends(get_current_user)
+):
+    """
+    获取 CNAME 验证状态
+
+    返回：
+    - custom_cname: 用户设置的自定义域名
+    - verified: 是否已验证
+    - verified_at: 验证时间
+    - expected_cname: 期望的 CNAME 目标
+    """
+    service = get_static_site_service()
+    result = service.get_cname_status(site_id, user_id)
+
+    return CnameStatusResponse(
+        custom_cname=result["custom_cname"],
+        verified=result["verified"],
+        verified_at=result["verified_at"].strftime("%Y-%m-%d %H:%M:%S") if result["verified_at"] else None,
+        expected_cname=result["expected_cname"]
+    )

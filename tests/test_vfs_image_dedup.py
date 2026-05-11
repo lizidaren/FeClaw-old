@@ -203,6 +203,91 @@ class TestVFSImageDedupService(unittest.TestCase):
         self.assertEqual(stats["total_images"], 2)
         self.assertEqual(stats["total_size"], 300)
     
+    def test_detailed_stats_empty(self):
+        """测试详细统计：空清单"""
+        stats = self.dedup.detailed_stats()
+        
+        self.assertEqual(stats["total_images"], 0)
+        self.assertEqual(stats["total_size"], 0)
+        self.assertEqual(stats["avg_size"], 0)
+        self.assertEqual(stats["type_distribution"], {})
+        self.assertIsNone(stats["latest_upload"])
+        self.assertEqual(stats["size_range"]["min"], 0)
+        self.assertEqual(stats["size_range"]["max"], 0)
+    
+    def test_detailed_stats_with_images(self):
+        """测试详细统计：有图片"""
+        # 注册不同类型和大小的图片
+        data1 = b"x" * 100
+        data2 = b"y" * 200
+        data3 = b"z" * 150
+        
+        self.dedup.register_image("/images/photo.png", data1, "photo.png")
+        self.dedup.register_image("/images/pic.jpg", data2, "pic.jpg")
+        self.dedup.register_image("/images/test.jpeg", data3, "test.jpeg")
+        
+        stats = self.dedup.detailed_stats()
+        
+        # 验证基本统计
+        self.assertEqual(stats["total_images"], 3)
+        self.assertEqual(stats["total_size"], 450)
+        self.assertEqual(stats["avg_size"], 150)  # 450 / 3
+        
+        # 验证文件类型分布
+        self.assertEqual(stats["type_distribution"]["png"], 1)
+        self.assertEqual(stats["type_distribution"]["jpg"], 1)
+        self.assertEqual(stats["type_distribution"]["jpeg"], 1)
+        
+        # 验证大小范围
+        self.assertEqual(stats["size_range"]["min"], 100)
+        self.assertEqual(stats["size_range"]["max"], 200)
+        
+        # 验证最近上传时间存在
+        self.assertIsNotNone(stats["latest_upload"])
+    
+    def test_detailed_stats_type_distribution(self):
+        """测试详细统计：文件类型分布"""
+        # 注册不同类型的图片（使用不同数据避免重复检测）
+        data_png = b"png_data_123"
+        data_jpg = b"jpg_data_456"
+        data_gif = b"gif_data_789"
+        data_webp = b"webp_data_abc"
+        data_bmp = b"bmp_data_def"
+        data_unknown = b"unknown_data_xyz"
+        
+        self.dedup.register_image("/img.png", data_png)
+        self.dedup.register_image("/img.jpg", data_jpg)
+        self.dedup.register_image("/img.gif", data_gif)
+        self.dedup.register_image("/img.webp", data_webp)
+        self.dedup.register_image("/img.bmp", data_bmp)
+        self.dedup.register_image("/img.unknown", data_unknown)  # 不常见扩展名
+        
+        stats = self.dedup.detailed_stats()
+        
+        # 验证常见类型被统计
+        self.assertEqual(stats["type_distribution"]["png"], 1)
+        self.assertEqual(stats["type_distribution"]["jpg"], 1)
+        self.assertEqual(stats["type_distribution"]["gif"], 1)
+        self.assertEqual(stats["type_distribution"]["webp"], 1)
+        self.assertEqual(stats["type_distribution"]["bmp"], 1)
+        
+        # 验证不常见扩展名归类为 unknown
+        self.assertEqual(stats["type_distribution"]["unknown"], 1)
+    
+    def test_extract_extension(self):
+        """测试扩展名提取"""
+        # 测试常见扩展名
+        self.assertEqual(self.dedup._extract_extension("/path/to/image.png"), "png")
+        self.assertEqual(self.dedup._extract_extension("/path/to/photo.JPG"), "jpg")  # 大写转小写
+        self.assertEqual(self.dedup._extract_extension("image.jpeg"), "jpeg")
+        self.assertEqual(self.dedup._extract_extension("/img.gif?v=1"), "gif")  # 查询参数
+        
+        # 测试不常见扩展名
+        self.assertEqual(self.dedup._extract_extension("/file.unknown"), "unknown")
+        self.assertEqual(self.dedup._extract_extension("/noextension"), "unknown")
+        self.assertEqual(self.dedup._extract_extension(""), "unknown")
+        # 注意：_extract_extension 接收的是 vfs_path 参数，None 会被处理为 ""
+    
     def test_manifest_cache(self):
         """测试 manifest 缓存机制"""
         # 第一次加载

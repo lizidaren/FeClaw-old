@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>聊天 - FeClaw</title>
+    <!-- 液态玻璃风格 CSS -->
+    <link rel="stylesheet" href="/static/css/base.css">
+    <link rel="stylesheet" href="/static/css/glass.css">
+    <link rel="stylesheet" href="/static/css/components.css">
+    <link rel="stylesheet" href="/static/css/layouts.css">
+    <link rel="stylesheet" href="/static/css/animations.css">
+    <link rel="stylesheet" href="/static/css/responsive.css">
+    <link rel="stylesheet" href="/static/css/themes.css">
+</head>
+<body>
+    <div class="page page-enter">
+        <!-- 侧边栏布局 -->
+        <div class="sidebar-layout">
+            <!-- 左侧边栏 -->
+            <aside class="sidebar glass-panel" style="padding: 0;">
+                <div class="flex flex-col h-full">
+                    <!-- Logo -->
+                    <div class="p-lg flex items-center gap-md">
+                        <a href="/" class="navbar-brand">
+                            <span class="brand-icon">
+                                <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M12 2L2 7l10 5 10-5-10-5z"/>
+                                    <path d="M2 17l10 5 10-5"/>
+                                    <path d="M2 12l10 5 10-5"/>
+                                </svg>
+                            </span>
+                            FeClaw
+                        </a>
+                    </div>
+
+                    <!-- Agent 选择 -->
+                    <div class="px-lg py-md">
+                        <label class="text-muted" style="font-size: var(--text-xs);">当前 Agent</label>
+                        <select class="glass-input mt-sm">
+                            <option>代码助手</option>
+                            <option>研究助手</option>
+                            <option>通用助手</option>
+                        </select>
+                    </div>
+
+                    <!-- 对话列表 -->
+                    <div class="px-lg py-md flex-1 overflow-auto">
+                        <div class="flex justify-between items-center mb-md">
+                            <span class="text-muted" style="font-size: var(--text-xs);">历史对话</span>
+                            <button class="glass-button glass-button-sm">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <line x1="12" y1="5" x2="12" y2="19"/>
+                                    <line x1="5" y1="12" x2="19" y2="12"/>
+                                </svg>
+                            </button>
+                        </div>
+                        <div class="sidebar-nav">
+                            <a href="#" class="sidebar-link active">代码优化讨论</a>
+                            <a href="#" class="sidebar-link">API 设计方案</a>
+                            <a href="#" class="sidebar-link">数据库优化</a>
+                            <a href="#" class="sidebar-link">文档编写</a>
+                        </div>
+                    </div>
+
+                    <!-- 底部导航 -->
+                    <div class="px-lg py-lg border-top" style="border-top: 1px solid var(--border-subtle);">
+                        <div class="sidebar-nav">
+                            <a href="/dashboard" class="sidebar-link">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <rect x="3" y="3" width="7" height="7"/>
+                                    <rect x="14" y="3" width="7" height="7"/>
+                                    <rect x="14" y="14" width="7" height="7"/>
+                                    <rect x="3" y="14" width="7" height="7"/>
+                                </svg>
+                                控制台
+                            </a>
+                            <a href="/files" class="sidebar-link">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                                    <path d="M14 2v6h6"/>
+                                </svg>
+                                文件
+                            </a>
+                            <a href="/settings" class="sidebar-link">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <circle cx="12" cy="12" r="3"/>
+                                    <path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/>
+                                </svg>
+                                设置
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            </aside>
+
+            <!-- 主内容区 -->
+            <main class="main-content flex flex-col">
+                <!-- 对话区域 -->
+                <div class="flex-1 overflow-auto p-lg" id="chat-container">
+                    <!-- 消息列表 -->
+                    <div class="flex flex-col gap-lg stagger-children">
+                        <!-- 用户消息 -->
+                        <div class="flex justify-end">
+                            <div class="glass-card glass-card-sm max-w-70">
+                                <p class="text-primary">请帮我优化这段 Python 代码的性能</p>
+                                <span class="text-hint mt-sm" style="font-size: var(--text-xs);">10:30</span>
+                            </div>
+                        </div>
+
+                        <!-- AI 消息 -->
+                        <div class="flex justify-start">
+                            <div class="glass-card glass-card-sm max-w-70">
+                                <div class="flex items-center gap-md mb-md">
+                                    <div class="avatar avatar-sm">AI</div>
+                                    <span class="text-primary font-medium">代码助手</span>
+                                </div>
+                                <p class="text-secondary">好的，请提供您需要优化的代码片段，我会帮您分析并提供优化建议。</p>
+                                <span class="text-hint mt-sm" style="font-size: var(--text-xs);">10:31</span>
+                            </div>
+                        </div>
+
+                        <!-- 用户消息 -->
+                        <div class="flex justify-end">
+                            <div class="glass-card glass-card-sm max-w-70">
+                                <pre style="background: var(--bg-secondary); padding: var(--spacing-md); border-radius: var(--radius-sm); overflow-x: auto;"><code>def process_data(items):
+    result = []
+    for item in items:
+        if item['status'] == 'active':
+            result.append(transform(item))
+    return result</code></pre>
+                                <span class="text-hint mt-sm" style="font-size: var(--text-xs);">10:32</span>
+                            </div>
+                        </div>
+
+                        <!-- AI 消息 -->
+                        <div class="flex justify-start">
+                            <div class="glass-card glass-card-sm max-w-70">
+                                <div class="flex items-center gap-md mb-md">
+                                    <div class="avatar avatar-sm">AI</div>
+                                    <span class="text-primary font-medium">代码助手</span>
+                                </div>
+                                <p class="text-secondary mb-md">针对您的代码，我提供以下优化建议：</p>
+                                <pre style="background: var(--bg-secondary); padding: var(--spacing-md); border-radius: var(--radius-sm); overflow-x: auto;"><code># 优化版本 - 使用列表推导式
+def process_data(items):
+    return [transform(item) for item in items if item['status'] == 'active']
+
+# 或使用生成器（适用于大数据）
+def process_data(items):
+    return (transform(item) for item in items if item['status'] == 'active')</code></pre>
+                                <div class="glass-divider mt-md"></div>
+                                <div class="mt-md flex gap-md">
+                                    <button class="glass-button glass-button-sm">
+                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                            <path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"/>
+                                        </svg>
+                                        有用
+                                    </button>
+                                    <button class="glass-button glass-button-sm">
+                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                                            <path d="M14 2v6h6"/>
+                                        </svg>
+                                        复制
+                                    </button>
+                                </div>
+                                <span class="text-hint mt-md" style="font-size: var(--text-xs);">10:33</span>
+                            </div>
+                        </div>
+
+                        <!-- 加载状态 -->
+                        <div class="flex justify-start" id="loading-message" style="display: none;">
+                            <div class="glass-card glass-card-sm">
+                                <div class="loading-dots">
+                                    <span></span>
+                                    <span></span>
+                                    <span></span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 输入区域 -->
+                <div class="p-lg border-top" style="border-top: 1px solid var(--border-subtle);">
+                    <div class="glass-card">
+                        <div class="flex items-center gap-md">
+                            <!-- 工具栏 -->
+                            <div class="flex gap-sm">
+                                <button class="glass-button btn-icon btn-icon-sm" title="上传文件">
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>
+                                    </svg>
+                                </button>
+                                <button class="glass-button btn-icon btn-icon-sm" title="联网搜索">
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <circle cx="12" cy="12" r="10"/>
+                                        <line x1="2" y1="12" x2="22" y2="12"/>
+                                        <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
+                                    </svg>
+                                </button>
+                            </div>
+
+                            <!-- 输入框 -->
+                            <div class="flex-1">
+                                <textarea class="glass-input" placeholder="输入消息..." rows="1" style="resize: none; min-height: auto;" id="message-input"></textarea>
+                            </div>
+
+                            <!-- 发送按钮 -->
+                            <button class="glass-button glass-button-primary btn-icon" id="send-button">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <line x1="22" y1="2" x2="11" y2="13"/>
+                                    <polygon points="22 2 15 22 11 13 2 9 22 2"/>
+                                </svg>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </main>
+        </div>
+    </div>
+
+    <script>
+        // 自动调整输入框高度
+        const input = document.getElementById('message-input');
+        input.addEventListener('input', function() {
+            this.style.height = 'auto';
+            this.style.height = Math.min(this.scrollHeight, 120) + 'px';
+        });
+
+        // 发送消息
+        document.getElementById('send-button').addEventListener('click', function() {
+            const message = input.value.trim();
+            if (message) {
+                // 显示加载状态
+                document.getElementById('loading-message').style.display = 'flex';
+                // 这里应该发送消息到后端
+                console.log('发送消息:', message);
+                input.value = '';
+                input.style.height = 'auto';
+            }
+        });
+
+        // Enter 发送（Shift+Enter 换行）
+        input.addEventListener('keydown', function(e) {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                document.getElementById('send-button').click();
+            }
+        });
+    </script>
+</body>
+</html>

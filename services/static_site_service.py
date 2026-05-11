@@ -34,6 +34,8 @@ class StaticSite:
     root_path: str          # VFS 路径: /workspace/{user_id}/public_html/
     status: str             # active / suspended / deleted
     custom_cname: Optional[str] = None  # 用户自定义域名 CNAME
+    cname_verified: bool = False  # CNAME 是否已验证
+    cname_verified_at: Optional[datetime] = None  # 验证时间
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 
@@ -675,6 +677,131 @@ class StaticSiteService:
         finally:
             db.close()
 
+    # ==================== CNAME 验证 ====================
+
+    def verify_cname(self, site_id: int, user_id: int) -> Dict[str, Any]:
+        """
+        验证 CNAME 是否正确指向站点
+
+        Args:
+            site_id: 站点 ID
+            user_id: 用户 ID（权限验证）
+
+        Returns:
+            {
+                "verified": bool,
+                "expected_cname": str,
+                "actual_cname": str | None,
+                "error": str | None
+            }
+
+        Raises:
+            ValueError: 站点不存在或未设置 custom_cname
+        """
+        import dns.resolver
+
+        # 获取站点信息
+        site = self.get_site(site_id, user_id)
+        if not site:
+            raise ValueError(f"Site {site_id} not found or access denied")
+
+        if not site.custom_cname:
+            return {
+                "verified": False,
+                "expected_cname": None,
+                "actual_cname": None,
+                "error": "No custom CNAME configured"
+            }
+
+        # 期望的 CNAME 目标
+        expected_cname = f"{site.subdomain}.site.firstentrance.net"
+
+        try:
+            # 查询 CNAME 记录
+            answers = dns.resolver.resolve(site.custom_cname, 'CNAME')
+            actual_cname = str(answers[0]).rstrip('.') if answers else None
+
+            # 检查是否匹配
+            verified = actual_cname == expected_cname
+
+            # 更新数据库
+            db = SessionLocal()
+            try:
+                row = db.query(StaticSiteModel).filter(
+                    StaticSiteModel.id == site_id,
+                    StaticSiteModel.user_id == str(user_id)
+                ).first()
+                if row:
+                    row.cname_verified = verified
+                    row.cname_verified_at = datetime.now(UTC) if verified else None
+                    row.updated_at = datetime.now(UTC)
+                    db.commit()
+            finally:
+                db.close()
+
+            return {
+                "verified": verified,
+                "expected_cname": expected_cname,
+                "actual_cname": actual_cname,
+                "error": None if verified else f"CNAME mismatch: expected {expected_cname}, got {actual_cname}"
+            }
+        except dns.resolver.NoAnswer:
+            # 没有 CNAME 记录
+            return {
+                "verified": False,
+                "expected_cname": expected_cname,
+                "actual_cname": None,
+                "error": "No CNAME record found"
+            }
+        except dns.resolver.NXDOMAIN:
+            # 域名不存在
+            return {
+                "verified": False,
+                "expected_cname": expected_cname,
+                "actual_cname": None,
+                "error": f"Domain {site.custom_cname} does not exist"
+            }
+        except Exception as e:
+            # 其他 DNS 错误
+            return {
+                "verified": False,
+                "expected_cname": expected_cname,
+                "actual_cname": None,
+                "error": f"DNS lookup failed: {str(e)}"
+            }
+
+    def get_cname_status(self, site_id: int, user_id: int) -> Dict[str, Any]:
+        """
+        获取 CNAME 验证状态
+
+        Args:
+            site_id: 站点 ID
+            user_id: 用户 ID（权限验证）
+
+        Returns:
+            {
+                "custom_cname": str | None,
+                "verified": bool,
+                "verified_at": datetime | None,
+                "expected_cname": str | None
+            }
+        """
+        site = self.get_site(site_id, user_id)
+        if not site:
+            return {
+                "custom_cname": None,
+                "verified": False,
+                "verified_at": None,
+                "expected_cname": None
+            }
+
+        return {
+            "custom_cname": site.custom_cname,
+            "verified": site.cname_verified,
+            "verified_at": site.cname_verified_at,
+            "expected_cname": f"{site.subdomain}.site.firstentrance.net" if site.custom_cname else None
+        }
+
     @staticmethod
     def _parse_cos_date(date_str: str) -> Optional[datetime]:
         """解析 COS LastModified 时间字符串"""
@@ -697,6 +824,8 @@ class StaticSiteService:
             root_path=row.root_path,
             status=row.status,
             custom_cname=row.custom_cname,
+            cname_verified=row.cname_verified if hasattr(row, 'cname_verified') else False,
+            cname_verified_at=row.cname_verified_at if hasattr(row, 'cname_verified_at') else None,
             created_at=row.created_at,
             updated_at=row.updated_at,
         )
