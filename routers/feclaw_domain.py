@@ -5,8 +5,10 @@ FeClaw 域名专用路由
 - / → 主页
 - /login → 登录页面
 - /initialize → 重定向到 /login（向后兼容）
-- /files/ → 文件管理器
-- /chat/ → 聊天界面
+- /files → 文件管理器
+- /chat → 聊天界面
+- /dashboard → 控制台
+- /settings → 设置页面
 - /api/xxx → API 接口
 
 所有路由都是简化路径，不带 /api/v0.2/feclaw 前缀。
@@ -15,7 +17,9 @@ FeClaw 域名专用路由
 from typing import Optional
 from fastapi import APIRouter, Request, Query, Header
 from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
+import os
 
 from services.totp_service import TOTPService
 from models.database import SessionLocal
@@ -24,6 +28,10 @@ from models.database import WeChatBinding
 from services.storage_service import storage_service
 
 router = APIRouter(tags=["FeClaw 域名路由"])
+
+# 配置 Jinja2Templates
+templates_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "templates")
+templates = Jinja2Templates(directory=templates_dir)
 
 
 # ==================== 辅助函数 ====================
@@ -360,600 +368,64 @@ async def get_sts_credential(authorization: Optional[str] = Header(None)):
     return StsCredentialResponse(**result)
 
 
-# ==================== 页面路由 ====================
+# ==================== 页面路由（使用新 UI 模板）==================
 
-# FeClaw 介绍页（主域名 feclaw.chat）
-LANDING_HTML = """<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>FeClaw - 智能体网关平台</title>
-    <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-            background: linear-gradient(135deg, #0f0f23 0%, #1a1a2e 100%);
-            color: #e0e0e0;
-            min-height: 100vh;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            padding: 20px;
-        }
-        .container {
-            max-width: 800px;
-            text-align: center;
-        }
-        .logo {
-            width: 100px;
-            height: 100px;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            border-radius: 24px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 50px;
-            margin: 0 auto 30px;
-            box-shadow: 0 10px 40px rgba(102, 126, 234, 0.3);
-        }
-        h1 {
-            font-size: 48px;
-            margin-bottom: 15px;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
-            background-clip: text;
-        }
-        .subtitle {
-            font-size: 20px;
-            color: #888;
-            margin-bottom: 40px;
-        }
-        .description {
-            font-size: 16px;
-            color: #aaa;
-            line-height: 1.8;
-            margin-bottom: 50px;
-            max-width: 600px;
-            margin-left: auto;
-            margin-right: auto;
-        }
-        .btn {
-            display: inline-block;
-            padding: 16px 40px;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            color: white;
-            text-decoration: none;
-            border-radius: 12px;
-            font-size: 18px;
-            font-weight: 600;
-            transition: all 0.3s;
-            box-shadow: 0 4px 20px rgba(102, 126, 234, 0.3);
-        }
-        .btn:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 6px 30px rgba(102, 126, 234, 0.4);
-        }
-        .footer {
-            margin-top: 60px;
-            font-size: 14px;
-            color: #555;
-        }
-        .status {
-            margin-top: 30px;
-            padding: 10px 20px;
-            background: rgba(39, 174, 96, 0.1);
-            border: 1px solid rgba(39, 174, 96, 0.3);
-            border-radius: 8px;
-            display: inline-block;
-            color: #27ae60;
-            font-size: 14px;
-        }
-    </style>
-</head>
-<body>
-    <div class="container">
-        <div class="logo">🌊</div>
-        <h1>FeClaw</h1>
-        <p class="subtitle">智能体网关平台</p>
-        <p class="description">
-            FeClaw 是一个专注于为学习提供帮助的 Agent 平台。<br>
-            在这里，你可以创建自己的 AI 助手，管理对话历史和文件。<br><br>
-            🎓 学习辅导<br>
-            💬 智能对话<br>
-            📁 文件管理<br>
-            🔗 多渠道接入（Web、微信）
-        </p>
-        <a href="/api/oauth/login" class="btn">登录控制台</a>
-        <div class="status">✨ 当前内测中</div>
-        <div class="footer">
-            Powered by FirstEntrance · 开发者: lizidaren
-        </div>
-    </div>
-</body>
-</html>
-"""
-
-
-HOME_HTML = """<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-    <script src="/static/js/auth.js"></script>
-    <script>
-        // 阻塞式检查认证，未认证则不渲染页面
-        Auth.checkAuthBeforeRender().then(authenticated => {
-            if (!authenticated) {
-                // 阻止页面渲染
-                document.write('<div style="display:none">');
-            }
-        });
-    </script>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>FeClaw - Agent 控制台</title>
-    <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-            background: #0f0f23;
-            color: #e0e0e0;
-            min-height: 100vh;
-        }
-        .header {
-            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
-            padding: 20px 30px;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            border-bottom: 1px solid #2a2a4a;
-        }
-        .logo { display: flex; align-items: center; gap: 12px; }
-        .logo-icon {
-            width: 40px; height: 40px;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            border-radius: 10px;
-            display: flex; align-items: center; justify-content: center;
-            font-size: 20px;
-        }
-        .logo-text h1 { font-size: 20px; color: #fff; }
-        .logo-text span { font-size: 12px; color: #888; }
-        .container { max-width: 1200px; margin: 0 auto; padding: 30px; }
-        .status-card {
-            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
-            border-radius: 16px; padding: 25px; margin-bottom: 20px;
-            border: 1px solid #2a2a4a;
-        }
-        .status-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
-        .status-header h2 { font-size: 18px; display: flex; align-items: center; gap: 10px; }
-        .status-badge { padding: 4px 12px; border-radius: 20px; font-size: 12px; font-weight: 500; }
-        .status-badge.pending { background: #f39c12; color: #000; }
-        .status-badge.initialized { background: #27ae60; color: #fff; }
-        .info-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px; }
-        .info-item { background: #0f0f1a; padding: 15px; border-radius: 10px; }
-        .info-item label { font-size: 12px; color: #888; display: block; margin-bottom: 5px; }
-        .info-item .value { font-size: 16px; color: #fff; }
-        .section { margin-bottom: 30px; }
-        .section h3 { font-size: 16px; margin-bottom: 15px; color: #888; text-transform: uppercase; letter-spacing: 1px; }
-        .action-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px; }
-        .action-card {
-            background: #1a1a2e; border-radius: 12px; padding: 20px;
-            border: 1px solid #2a2a4a; text-decoration: none; color: #e0e0e0;
-            transition: all 0.2s; display: flex; align-items: center; gap: 15px;
-        }
-        .action-card:hover { background: #2a2a4a; transform: translateY(-2px); }
-        .action-icon { font-size: 24px; }
-        .action-text h4 { font-size: 16px; margin-bottom: 5px; }
-        .action-text p { font-size: 12px; color: #888; }
-        .empty { text-align: center; padding: 40px; color: #888; }
-    </style>
-</head>
-<body>
-    <div class="header">
-        <div class="logo">
-            <div class="logo-icon">🌊</div>
-            <div class="logo-text">
-                <h1>FeClaw</h1>
-                <span id="agentHash">加载中...</span>
-            </div>
-        </div>
-    </div>
-    <div class="container">
-        <div class="section">
-            <h3>📊 Agent 状态</h3>
-            <div class="status-card">
-                <div class="status-header">
-                    <h2><span id="agentName">加载中...</span></h2>
-                    <span class="status-badge" id="agentStatus">-</span>
-                </div>
-                <div class="info-grid">
-                    <div class="info-item">
-                        <label>Agent ID</label>
-                        <div class="value" id="agentId">-</div>
-                    </div>
-                    <div class="info-item">
-                        <label>创建时间</label>
-                        <div class="value" id="createdAt">-</div>
-                    </div>
-                    <div class="info-item">
-                        <label>消息渠道</label>
-                        <div class="value" id="channels">-</div>
-                    </div>
-                </div>
-            </div>
-        </div>
-        
-        <div class="section">
-            <h3>🚀 快捷入口</h3>
-            <div class="action-grid">
-                <a href="/chat/" class="action-card">
-                    <span class="action-icon">💬</span>
-                    <div class="action-text">
-                        <h4>开始对话</h4>
-                        <p>与 Agent 聊天</p>
-                    </div>
-                </a>
-                <a href="/files/" class="action-card">
-                    <span class="action-icon">📁</span>
-                    <div class="action-text">
-                        <h4>文件管理</h4>
-                        <p>管理你的文件</p>
-                    </div>
-                </a>
-                <a href="/settings" class="action-card">
-                    <span class="action-icon">⚙️</span>
-                    <div class="action-text">
-                        <h4>配置管理</h4>
-                        <p>调整 Agent 配置</p>
-                    </div>
-                </a>
-                <a href="/login" class="action-card">
-                    <span class="action-icon">🔐</span>
-                    <div class="action-text">
-                        <h4>登录验证</h4>
-                        <p>验证身份</p>
-                    </div>
-                </a>
-            </div>
-        </div>
-    </div>
-    <script>
-        const host = window.location.host;
-        const hashMatch = host.match(/^([a-f0-9]{4})\./);
-        const agentHash = hashMatch ? hashMatch[1] : null;
-        
-        if (agentHash) {
-            document.getElementById('agentHash').textContent = agentHash;
-            fetch('/api/agent/info?agent_hash=' + agentHash)
-                .then(r => r.json())
-                .then(data => {
-                    document.getElementById('agentName').textContent = data.name;
-                    document.getElementById('agentId').textContent = data.hash;
-                    document.getElementById('createdAt').textContent = data.created_at;
-                    document.getElementById('agentStatus').textContent = data.status;
-                    document.getElementById('agentStatus').className = 'status-badge ' + data.status;
-                    document.getElementById('channels').textContent = 
-                        data.channels.map(c => c.name).join(', ') || '无';
-                })
-                .catch(e => console.error(e));
-        }
-    </script>
-</body>
-</html>
-"""
-
-
+# 主页 - 介绍页（新液态玻璃风格）
 @router.get("/", response_class=HTMLResponse)
 async def home(request: Request):
     """主页 - 根据域名返回不同页面"""
     host = request.headers.get("host", "")
-    
+
     # 判断是否为 Agent 子域名（如 5178.feclaw.chat）
     agent_hash = extract_hash_from_host(host)
-    
+
     if agent_hash:
         # Agent 子域名：返回 Agent 控制台
-        return HOME_HTML
+        return templates.TemplateResponse("dashboard.html", {"request": request, "agent_hash": agent_hash})
     else:
         # 主域名：返回介绍页
-        return LANDING_HTML
-
-
-LOGIN_HTML = """<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-    <script src="/static/js/auth.js"></script>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>FeClaw 登录</title>
-    <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-            background: linear-gradient(135deg, #0f0f23 0%, #1a1a2e 100%);
-            color: #e0e0e0;
-            min-height: 100vh;
-            display: flex; align-items: center; justify-content: center;
-        }
-        .container { max-width: 500px; width: 100%; padding: 20px; }
-        .card {
-            background: #1a1a2e;
-            border-radius: 16px;
-            padding: 40px;
-            border: 1px solid #2a2a4a;
-        }
-        .logo {
-            text-align: center;
-            margin-bottom: 30px;
-        }
-        .logo-icon {
-            width: 60px; height: 60px;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            border-radius: 15px;
-            display: inline-flex; align-items: center; justify-content: center;
-            font-size: 30px;
-            margin-bottom: 15px;
-        }
-        h1 { font-size: 24px; margin-bottom: 10px; text-align: center; }
-        p { color: #888; margin-bottom: 25px; text-align: center; }
-        .input-group { margin-bottom: 15px; }
-        label { display: block; margin-bottom: 8px; color: #888; font-size: 14px; }
-        input {
-            width: 100%;
-            padding: 12px 16px;
-            background: #0f0f1a;
-            border: 1px solid #2a2a4a;
-            border-radius: 8px;
-            color: #fff;
-            font-size: 16px;
-            text-align: center;
-        }
-        input:focus { outline: none; border-color: #667eea; }
-        input::placeholder { color: #555; }
-        button {
-            width: 100%;
-            padding: 14px;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            border: none;
-            border-radius: 8px;
-            color: white;
-            font-size: 16px;
-            cursor: pointer;
-            transition: all 0.2s;
-            margin-top: 10px;
-        }
-        button:hover { opacity: 0.9; }
-        button:disabled { opacity: 0.5; cursor: not-allowed; }
-        .back { display: block; text-align: center; margin-top: 20px; color: #667eea; text-decoration: none; }
-        .error-msg { color: #ff6b6b; font-size: 14px; text-align: center; margin-top: 15px; }
-        .hint { color: #666; font-size: 12px; text-align: center; margin-bottom: 20px; }
-    </style>
-</head>
-<body>
-    <div class="container">
-        <div class="card">
-            <div class="logo">
-                <div class="logo-icon">🌊</div>
-            </div>
-            <h1>FeClaw 登录</h1>
-            <p>请输入 Agent 发送给您的登录码</p>
-            <div class="hint">Agent Hash 从域名自动识别，只需输入验证码</div>
-            <div class="input-group">
-                <label>Agent Hash (自动识别)</label>
-                <input type="text" id="agentHashInput" placeholder="abcd" maxlength="4" readonly>
-            </div>
-            <div class="input-group">
-                <label>6 位验证码</label>
-                <input type="text" id="totpInput" placeholder="000000" maxlength="6" autocomplete="off">
-            </div>
-            <button onclick="verify()" id="loginBtn">验证并登录</button>
-            <a href="/" class="back">← 返回主页</a>
-            <div class="error-msg" id="errorMsg"></div>
-        </div>
-    </div>
-    <script>
-        const host = window.location.host;
-        const hashMatch = host.match(/^([a-f0-9]{4})\./);
-        const agentHash = hashMatch ? hashMatch[1] : null;
-        const urlParams = new URLSearchParams(window.location.search);
-        const totpParam = urlParams.get('totp');
-        const redirectParam = urlParams.get('redirect') || '/chat/';
-
-        // 显示 Agent Hash
-        if (agentHash) {
-            document.getElementById('agentHashInput').value = agentHash;
-        }
-
-        // 如果 URL 中有 TOTP 参数，自动填入
-        if (totpParam) {
-            document.getElementById('totpInput').value = totpParam;
-            // 自动验证
-            setTimeout(() => verify(), 500);
-        }
-
-        async function verify() {
-            const code = document.getElementById('totpInput').value;
-            const errorMsg = document.getElementById('errorMsg');
-            const loginBtn = document.getElementById('loginBtn');
-
-            if (code.length !== 6) {
-                errorMsg.textContent = '请输入 6 位验证码';
-                return;
-            }
-
-            if (!agentHash) {
-                errorMsg.textContent = '无法识别 Agent Hash，请使用正确的域名访问';
-                return;
-            }
-
-            errorMsg.textContent = '';
-            loginBtn.disabled = true;
-            loginBtn.textContent = '验证中...';
-
-            try {
-                const res = await fetch('/api/totp/verify', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ agent_hash: agentHash, code: code })
-                });
-
-                if (res.ok) {
-                    const data = await res.json();
-                    // 使用 Auth.setAuth 存储认证信息
-                    Auth.setAuth(data.token, data.expires_at, { agent_hash: data.agent_hash });
-                    window.location.href = redirectParam;
-                } else {
-                    const err = await res.json();
-                    errorMsg.textContent = '验证失败: ' + (err.detail || '未知错误');
-                    loginBtn.disabled = false;
-                    loginBtn.textContent = '验证并登录';
-                }
-            } catch (e) {
-                errorMsg.textContent = '请求失败: ' + e.message;
-                loginBtn.disabled = false;
-                loginBtn.textContent = '验证并登录';
-            }
-        }
-
-        document.getElementById('totpInput').addEventListener('keypress', e => {
-            if (e.key === 'Enter') verify();
-        });
-
-        // 自动聚焦验证码输入框
-        document.getElementById('totpInput').focus();
-    </script>
-</body>
-</html>
-"""
-
-
-INITIALIZE_HTML = """<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-    <script src="/static/js/auth.js"></script>
-    <script>
-        // 阻塞式检查认证，未认证则不渲染页面
-        Auth.checkAuthBeforeRender().then(authenticated => {
-            if (!authenticated) {
-                // 阻止页面渲染
-                document.write('<div style="display:none">');
-            }
-        });
-    </script>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>FeClaw - 初始化</title>
-    <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-            background: linear-gradient(135deg, #0f0f23 0%, #1a1a2e 100%);
-            color: #e0e0e0;
-            min-height: 100vh;
-            display: flex; align-items: center; justify-content: center;
-        }
-        .container { max-width: 500px; width: 100%; padding: 20px; }
-        .card {
-            background: #1a1a2e;
-            border-radius: 16px;
-            padding: 40px;
-            border: 1px solid #2a2a4a;
-        }
-        h1 { font-size: 24px; margin-bottom: 10px; text-align: center; }
-        p { color: #888; margin-bottom: 30px; text-align: center; }
-        .input-group { margin-bottom: 20px; }
-        label { display: block; margin-bottom: 8px; color: #888; font-size: 14px; }
-        input {
-            width: 100%;
-            padding: 12px 16px;
-            background: #0f0f1a;
-            border: 1px solid #2a2a4a;
-            border-radius: 8px;
-            color: #fff;
-            font-size: 16px;
-        }
-        input:focus { outline: none; border-color: #667eea; }
-        button {
-            width: 100%;
-            padding: 14px;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            border: none;
-            border-radius: 8px;
-            color: white;
-            font-size: 16px;
-            cursor: pointer;
-            transition: all 0.2s;
-        }
-        button:hover { opacity: 0.9; }
-        .back { display: block; text-align: center; margin-top: 20px; color: #667eea; text-decoration: none; }
-    </style>
-</head>
-<body>
-    <div class="container">
-        <div class="card">
-            <h1>🔐 验证身份</h1>
-            <p>请输入 Agent 发送给您的登录码</p>
-            <div class="input-group">
-                <label>6 位验证码</label>
-                <input type="text" id="totpInput" placeholder="000000" maxlength="6" autocomplete="off">
-            </div>
-            <button onclick="verify()">验证并登录</button>
-            <a href="/" class="back">← 返回主页</a>
-        </div>
-    </div>
-    <script>
-        const host = window.location.host;
-        const hashMatch = host.match(/^([a-f0-9]{4})\./);
-        const agentHash = hashMatch ? hashMatch[1] : null;
-        const urlParams = new URLSearchParams(window.location.search);
-        const totpParam = urlParams.get('totp');
-        
-        if (totpParam) {
-            document.getElementById('totpInput').value = totpParam;
-        }
-        
-        async function verify() {
-            const code = document.getElementById('totpInput').value;
-            if (code.length !== 6) {
-                alert('请输入 6 位验证码');
-                return;
-            }
-            
-            try {
-                const res = await fetch('/api/totp/verify', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ agent_hash: agentHash, code: code })
-                });
-                
-                if (res.ok) {
-                    const data = await res.json();
-                    // 使用 Auth.setAuth 存储认证信息
-                    Auth.setAuth(data.token, data.expires_at, { agent_hash: data.agent_hash });
-                    window.location.href = '/';
-                } else {
-                    const err = await res.json();
-                    alert('验证失败: ' + (err.detail || '未知错误'));
-                }
-            } catch (e) {
-                alert('请求失败: ' + e.message);
-            }
-        }
-        
-        document.getElementById('totpInput').addEventListener('keypress', e => {
-            if (e.key === 'Enter') verify();
-        });
-    </script>
-</body>
-</html>
-"""
+        return templates.TemplateResponse("index.html", {"request": request})
 
 
 @router.get("/login", response_class=HTMLResponse)
-async def login_page():
-    """登录页面"""
-    return LOGIN_HTML
+async def login_page(request: Request):
+    """登录页面（新 UI）"""
+    return templates.TemplateResponse("login.html", {"request": request})
+
+
+@router.get("/initialize", response_class=HTMLResponse)
+async def initialize_page(request: Request):
+    """初始化页面（新 UI）"""
+    return templates.TemplateResponse("initialize.html", {"request": request})
+
+
+@router.get("/dashboard", response_class=HTMLResponse)
+async def dashboard_page(request: Request):
+    """控制台页面（新 UI）"""
+    host = request.headers.get("host", "")
+    agent_hash = extract_hash_from_host(host)
+    return templates.TemplateResponse("dashboard.html", {"request": request, "agent_hash": agent_hash})
+
+
+@router.get("/files", response_class=HTMLResponse)
+@router.get("/files/", response_class=HTMLResponse)
+async def files_page(request: Request, path: str = ""):
+    """文件管理页面（新 UI）"""
+    return templates.TemplateResponse("files.html", {"request": request})
+
+
+@router.get("/chat", response_class=HTMLResponse)
+async def chat_page(request: Request):
+    """聊天页面（新 UI）"""
+    return templates.TemplateResponse("chat.html", {"request": request})
+
+
+@router.get("/settings", response_class=HTMLResponse)
+async def settings_page(request: Request):
+    """设置页面（新 UI）"""
+    return templates.TemplateResponse("settings.html", {"request": request})
+
+
 
 
 # ==================== Agent 初始化 API ====================
@@ -1301,12 +773,6 @@ INITIALIZE_HTML = """<!DOCTYPE html>
 </body>
 </html>
 """
-
-
-@router.get("/initialize", response_class=HTMLResponse)
-async def initialize_page(request: Request):
-    """初始化页面"""
-    return INITIALIZE_HTML
 
 
 FILES_HTML = """<!DOCTYPE html>
@@ -1929,13 +1395,6 @@ FILES_HTML = """<!DOCTYPE html>
 """
 
 
-@router.get("/files/", response_class=HTMLResponse)
-@router.get("/files/{path:path}", response_class=HTMLResponse)
-async def files(path: str = ""):
-    """文件管理器"""
-    return FILES_HTML
-
-
 # ==================== 配置管理 API ====================
 
 @router.get("/api/settings")
@@ -2395,9 +1854,3 @@ SETTINGS_HTML = """<!DOCTYPE html>
 </body>
 </html>
 """
-
-
-@router.get("/settings", response_class=HTMLResponse)
-async def settings_page():
-    """配置管理页面"""
-    return SETTINGS_HTML
