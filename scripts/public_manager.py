@@ -294,7 +294,7 @@ FeClaw 是一个智能体网关平台，为 AI Agent 提供统一的接口和服
 - `bash`: 执行 VFS 命令
 - `web_search`: 联网搜索
 - `spawn_subagent`: 启动子 Agent
-- `memory_save`: 保存记忆
+- `edit`: 文件内容编辑（精准替换）
 - `end_conversation`: 结束会话
 
 ## 注意事项

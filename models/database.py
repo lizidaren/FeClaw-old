@@ -5,7 +5,7 @@ FeClaw 数据库模型定义
 
 from sqlalchemy import create_engine, Column, Integer, String, Text, Boolean, DateTime, Date, Float, ForeignKey, text, inspect, JSON, Index, Numeric
 from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import sessionmaker, relationship
+from sqlalchemy.orm import sessionmaker, relationship, Session
 from datetime import datetime
 import os
 
@@ -220,7 +220,7 @@ class UserPoints(Base):
     __tablename__ = "user_points"
 
     user_id = Column(String(32), primary_key=True, index=True)
-    daily_points = Column(Integer, default=0)
+    daily_points = Column(Integer, default=100)
     used_today = Column(Integer, default=0)
     last_reset = Column(Date, nullable=True)
     updated_at = Column(DateTime, nullable=True)
@@ -254,6 +254,19 @@ class ShareMapping(Base):
     password = Column(String(128), nullable=True)
     created_at = Column(DateTime, nullable=True)
     expires_at = Column(DateTime, nullable=True)
+
+
+def cleanup_expired_share_mappings(db: Session) -> int:
+    """清理过期的 ShareMapping 记录"""
+    from datetime import datetime
+    now = datetime.utcnow()
+    deleted = db.query(ShareMapping).filter(
+        ShareMapping.expires_at.isnot(None),
+        ShareMapping.expires_at < now
+    ).delete()
+    if deleted:
+        db.commit()
+    return deleted
 
 
 class StaticSite(Base):

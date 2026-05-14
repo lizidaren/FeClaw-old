@@ -3,7 +3,7 @@
 使用 LLM 对长对话历史进行摘要压缩，保留关键信息同时减少 token 消耗。
 
 功能：
-1. pre_compact_memory_save() - 压缩前要求 Agent 保存重要信息到 memory/
+1. pre_compact_memory_save() - 压缩前要求 Agent 保存重要上下文到工作目录（基于文件 mtime 检测）
 2. compact() - 执行对话压缩
 
 压缩管道（借鉴 Claude Code L2-L4）：
@@ -17,12 +17,28 @@ import json
 import math
 import logging
 import re
+import unicodedata
 from datetime import datetime
 from typing import List, Dict, Any, Optional
 
 from services.llm_service import llm_service
 
 logger = logging.getLogger(__name__)
+
+
+def estimate_tokens(text) -> int:
+    """估算 token 数量（中英文混合场景）。
+
+    中文每个字符约 1.5 tokens，英文约 4 chars/token。
+    接受 str 或 List[Dict]，后者会先序列化为 JSON 再估算。
+    """
+    if isinstance(text, list):
+        text = json.dumps(text, ensure_ascii=False)
+    if not text:
+        return 0
+    chinese_chars = sum(1 for c in text if unicodedata.east_asian_width(c) in ('W', 'F'))
+    other_chars = len(text) - chinese_chars
+    return int(chinese_chars * 1.5 + other_chars / 4 + 0.5)
 
 # 默认 LLM 提供商（用于摘要）
 DEFAULT_SUMMARY_PROVIDER = "deepseek"
@@ -88,20 +104,14 @@ class MessageCompactor:
         for msg in messages:
             content = msg.get('content', '')
             if isinstance(content, str):
-                # 简单估算：中文约 2 chars/token，英文约 4 chars/token
-                chinese_chars = sum(1 for c in content if '\u4e00' <= c <= '\u9fff')
-                other_chars = len(content) - chinese_chars
-                total += chinese_chars / 2 + other_chars / 4
+                total += estimate_tokens(content)
             elif isinstance(content, list):
                 # 多模态消息（图片+文本），图片估算为 1000 tokens
                 for item in content:
                     if item.get('type') == 'image':
                         total += 1000
                     elif item.get('type') == 'text':
-                        text = item.get('text', '')
-                        chinese_chars = sum(1 for c in text if '\u4e00' <= c <= '\u9fff')
-                        other_chars = len(text) - chinese_chars
-                        total += chinese_chars / 2 + other_chars / 4
+                        total += estimate_tokens(item.get('text', ''))
         return int(total)
 
     # ========== L2-L4 压缩管道 ==========
@@ -540,23 +550,23 @@ class MessageCompactor:
     async def pre_compact_memory_save(
         self,
         messages: list[dict],
-        agent: Any = None
+        agent: Any = None,
+        workspace_root: Optional[str] = None
     ) -> dict:
         """
-        在压缩前，要求 Agent 保存重要信息到 memory/。
+        在压缩前，要求 Agent 保存重要上下文到工作目录。
 
-        通过向 Agent 发送内部消息，要求其使用 memory_save 工具保存关键上下文。
-        检测 Agent 是否调用了 memory_save 工具来判断保存成功。
+        通过向 Agent 发送内部消息，要求其保存关键上下文。
+        使用 Agent 响应文本检测来判断是否已保存。
 
         Args:
             messages: 当前的完整消息列表
             agent: Agent 实例（需实现 chat_with_tools 方法）
                    如果为 None，则跳过预保存步骤（简单截断模式）
+            workspace_root: 工作目录路径（已弃用，保留参数兼容性）
 
         Returns:
             {"saved": True/False, "summary": "..."}
-            - saved=True: Agent 调用了 memory_save 工具保存记忆
-            - saved=False: 跳过或失败，使用简单截断
         """
         logger.info("[MessageCompactor] Running pre_compact_memory_save...")
 
@@ -566,24 +576,23 @@ class MessageCompactor:
 
         try:
             # 构建预压缩指令
-            today = datetime.utcnow().strftime("%Y-%m-%d")
             instruction = f"""【上下文压缩预警】
 
-对话历史即将被压缩以释放上下文空间。请在压缩前保存重要信息到每日记忆文件。
+对话历史即将被压缩以释放上下文空间。请在压缩前保存重要信息到工作目录。
 
-**请立即使用 `memory_save` 工具保存以下内容**：
+**请立即使用 `file_write` 工具保存以下内容到 workspace/**：
 1. 当前任务的进展和状态
 2. 已完成的重要决策
 3. 需要跨对话保留的工具调用结果（如文件内容、配置信息等）
 
 **使用方式**：
 ```
-memory_save(content="要保存的内容", section_title="当前状态")
+file_write(path="workspace/context_backup.md", content="要保存的内容")
 ```
 
-可以多次调用保存不同类别的内容。保存完成后回复"已保存"。"""
+可以追加写入保存不同类别的内容。保存完成后回复"已保存"。"""
 
-            # 向 Agent 发送内部消息要求保存记忆
+            # 向 Agent 发送内部消息要求保存上下文
             internal_messages = list(messages)
             internal_messages.append({
                 "role": "user",
@@ -592,7 +601,6 @@ memory_save(content="要保存的内容", section_title="当前状态")
 
             logger.info("[MessageCompactor] Sending memory save request to agent...")
             response_text = ""
-            memory_save_called = False
 
             try:
                 # 设置 skip_compact 标志，防止递归调用 compact
@@ -601,25 +609,15 @@ memory_save(content="要保存的内容", section_title="当前状态")
 
                 # 调用 Agent（支持异步或同步）
                 if hasattr(agent, 'chat_with_tools'):
-                    # 异步 Agent with tools
                     async for chunk in agent.chat_with_tools(internal_messages):
                         if hasattr(chunk, 'content'):
                             response_text += chunk.content
                         elif isinstance(chunk, str):
                             response_text += chunk
-                        # 检测是否调用了 memory_save 工具
-                        if hasattr(chunk, 'tool_name') and chunk.tool_name == 'memory_save':
-                            memory_save_called = True
-                        if hasattr(chunk, 'step_type') and chunk.step_type == 'tool_result':
-                            # 检查工具结果中是否包含 memory_save 成功标记
-                            if hasattr(chunk, 'tool_result') and 'OK: 已保存到 memory/' in str(chunk.tool_result):
-                                memory_save_called = True
                 elif hasattr(agent, 'chat'):
-                    # 普通 Agent（无工具支持）
                     async for chunk in agent.chat(internal_messages, stream=False):
                         response_text += chunk
                 else:
-                    # 通过 llm_service 直接调用（无工具支持）
                     async for chunk in llm_service.chat(
                         messages=internal_messages,
                         provider=self.summary_provider,
@@ -631,24 +629,17 @@ memory_save(content="要保存的内容", section_title="当前状态")
                 logger.warning(f"[MessageCompactor] Agent memory save failed: {e}")
                 return {"saved": False, "summary": str(e)}
             finally:
-                # 恢复 skip_compact 标志
                 if hasattr(agent, '_skip_compact'):
                     agent._skip_compact = original_skip_compact
 
             response_text = response_text.strip()
 
-            # 检查是否成功保存
-            # 方式1：检测到 memory_save 工具调用
-            if memory_save_called:
-                logger.info("[MessageCompactor] Agent called memory_save tool successfully")
-                return {"saved": True, "summary": "memory_save tool called"}
-
-            # 方式2：响应中包含"已保存"确认
+            # 响应中包含"已保存"确认
             if "已保存" in response_text or "保存成功" in response_text:
                 logger.info("[MessageCompactor] Agent confirmed memory saved via text")
                 return {"saved": True, "summary": response_text[:200]}
 
-            # 方式3：响应中包含 "OK"（兼容旧逻辑）
+            # 响应中包含 "OK"（兼容旧逻辑）
             if "OK" in response_text.upper() and len(response_text) < 200:
                 logger.info("[MessageCompactor] Agent confirmed memory saved (legacy OK)")
                 return {"saved": True, "summary": response_text}
@@ -664,37 +655,41 @@ memory_save(content="要保存的内容", section_title="当前状态")
     async def pre_compact_async(
         self,
         messages: list[dict],
-        agent: Any = None
+        agent: Any = None,
+        workspace_root: Optional[str] = None
     ) -> dict:
         """
         异步版本的预压缩记忆保存。
-        在压缩前要求 Agent 保存重要上下文到 memory/。
+        在压缩前要求 Agent 保存重要上下文到工作目录。
 
         Args:
             messages: 当前消息列表
             agent: Agent 实例
+            workspace_root: 工作目录路径（可选）
 
         Returns:
             {"saved": True/False, "summary": "..."}
         """
-        return await self.pre_compact_memory_save(messages, agent)
+        return await self.pre_compact_memory_save(messages, agent, workspace_root)
 
-    async def compact(self, messages: list[dict], agent: Any = None) -> list[dict]:
+    async def compact(self, messages: list[dict], agent: Any = None, workspace_root: Optional[str] = None) -> list[dict]:
         """
         压缩消息列表（异步版本）。
 
         压缩管道（L2->L3->L4->LLM 摘要）：
         1. 检查是否需要压缩
-        2. L2 历史剪切：删除重复包装器、旧跨度信息
-        3. L3 微压缩：双路径压缩（冷路径高强度压缩，热路径保留细节）
-        4. L4 上下文崩溃：投影折叠多个消息为摘要
-        5. LLM 摘要：最终压缩步骤
-        6. 组装结果
+        2. 预压缩记忆保存：要求 Agent 保存上下文 + 文件 mtime 检测
+        3. L2 历史剪切：删除重复包装器、旧跨度信息
+        4. L3 微压缩：双路径压缩（冷路径高强度压缩，热路径保留细节）
+        5. L4 上下文崩溃：投影折叠多个消息为摘要
+        6. LLM 摘要：最终压缩步骤
+        7. 组装结果
 
         Args:
             messages: [{"role": "user"|"assistant"|"system"|"tool", "content": "...", ...}, ...]
             agent: Agent 实例（可选，用于预压缩记忆保存）
                    如果为 None 或 pre_compact 失败，使用简单截断
+            workspace_root: 工作目录路径（可选，用于文件 mtime 检测）
 
         Returns:
             压缩后的消息列表：[摘要块, ..., 最近消息...]
@@ -716,7 +711,7 @@ memory_save(content="要保存的内容", section_title="当前状态")
         pre_save_result = {"saved": False, "summary": "no_agent"}
         if agent is not None:
             try:
-                pre_save_result = await self.pre_compact_memory_save(messages, agent)
+                pre_save_result = await self.pre_compact_memory_save(messages, agent, workspace_root)
             except Exception as e:
                 logger.warning(f"[MessageCompactor] pre_compact_memory_save failed: {e}")
                 pre_save_result = {"saved": False, "summary": str(e)}

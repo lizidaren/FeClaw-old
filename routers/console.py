@@ -9,13 +9,11 @@ from sqlalchemy.orm import Session
 from typing import Optional, List
 from datetime import datetime
 import logging
-import secrets
 
 from models.database import get_db, User, AgentProfile
 from models.agent_profile import AgentProfile
 from services.agent_jwt_service import agent_jwt_service
 from services.agent_init_service import agent_init_service
-from services.totp_service import TOTPService
 from utils.auth import get_current_user
 from config import settings
 
@@ -67,42 +65,10 @@ async def create_agent(
     """
     创建新的 Agent
     """
-    # 获取请求体
     body = await request.json()
     name = body.get("name", "")
 
-    # 生成唯一的 4 位 hash
-    def generate_hash():
-        return secrets.token_hex(2)  # 4 位十六进制
-
-    # 确保 hash 唯一
-    hash_value = generate_hash()
-    max_attempts = 100
-    attempts = 0
-
-    while db.query(AgentProfile).filter(AgentProfile.hash == hash_value).first():
-        hash_value = generate_hash()
-        attempts += 1
-        if attempts >= max_attempts:
-            raise HTTPException(status_code=500, detail="Failed to generate unique hash")
-
-    # 生成 TOTP secret
-    totp_secret = TOTPService.generate_secret()
-
-    # 创建 Agent
-    agent = AgentProfile(
-        user_id=user.id,
-        hash=hash_value,
-        totp_secret=totp_secret,
-        name=name,
-        status="pending",
-        created_at=datetime.utcnow()
-    )
-    db.add(agent)
-    db.commit()
-    db.refresh(agent)
-
-    logger.info(f"Created new agent: hash={agent.hash}, user_id={user.id}")
+    agent = agent_init_service.create_agent(db, user.id, name=name)
 
     return JSONResponse(content={
         "status": "success",
@@ -894,7 +860,7 @@ async def get_available_tools():
                 {"id": "list_reminders", "name": "列出提醒", "description": "列出所有提醒"},
                 {"id": "cancel_reminder", "name": "取消提醒", "description": "取消定时提醒"},
                 {"id": "end_conversation", "name": "结束对话", "description": "结束当前对话"},
-                {"id": "memory_save", "name": "保存记忆", "description": "保存重要信息到 memory"},
+                {"id": "edit", "name": "编辑文件", "description": "精确替换文件中的字符串"},
                 {"id": "list_conversations", "name": "列出对话", "description": "列出历史对话"},
                 {"id": "load_conversation", "name": "加载对话", "description": "加载历史对话"},
                 {"id": "generate_summary", "name": "生成摘要", "description": "生成对话摘要"},
@@ -924,4 +890,38 @@ async def get_available_tools():
         "status": "success",
         "tool_groups": tool_groups,
         "available_styles": agent_init_service.VALID_STYLES
+    })
+
+
+# ==========================================
+# 公共配置 API
+# ==========================================
+
+_SENSITIVE_KEYWORDS = ("SECRET", "KEY", "PASSWORD")
+
+@router.get("/public-config")
+async def get_public_config():
+    """
+    返回非敏感配置，方便前端读取
+
+    敏感字段（包含 SECRET、KEY、PASSWORD 的字段）不会暴露。
+    """
+    config_data = {}
+    for field_name in dir(settings):
+        if field_name.startswith("_"):
+            continue
+        if any(kw in field_name.upper() for kw in _SENSITIVE_KEYWORDS):
+            continue
+        value = getattr(settings, field_name, None)
+        if callable(value):
+            continue
+        try:
+            # 确保值是 JSON 可序列化的
+            config_data[field_name] = value
+        except (TypeError, ValueError):
+            continue
+
+    return JSONResponse(content={
+        "status": "success",
+        "config": config_data
     })

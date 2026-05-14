@@ -4,6 +4,7 @@ OAuth Client 服务
 """
 
 import httpx
+import certifi
 from typing import Optional, Dict, Any
 from urllib.parse import urlencode, urljoin
 from jose import JWTError, jwt
@@ -18,6 +19,11 @@ logger = logging.getLogger(__name__)
 class OAuthService:
     """OAuth Client 服务类"""
 
+    # JWKS 缓存
+    _jwks_cache: Optional[Dict[str, Any]] = None
+    _jwks_cache_time: Optional[datetime] = None
+    _jwks_cache_ttl: int = 300  # 秒
+
     def __init__(self):
         self.provider_url = settings.OAUTH_PROVIDER_URL
         self.client_id = settings.OAUTH_CLIENT_ID
@@ -28,6 +34,7 @@ class OAuthService:
         self.authorize_url = urljoin(self.provider_url, "/oauth/authorize")
         self.token_url = urljoin(self.provider_url, "/oauth/token")
         self.userinfo_url = urljoin(self.provider_url, "/oauth/userinfo")
+        self.jwks_url = settings.PLATFORM_JWKS_URL
 
     def get_authorize_url(self, state: str) -> str:
         """生成授权 URL，重定向到 Platform 登录"""
@@ -43,7 +50,7 @@ class OAuthService:
     async def exchange_code_for_token(self, code: str) -> Optional[Dict[str, Any]]:
         """用授权码换取 token"""
         try:
-            async with httpx.AsyncClient() as client:
+            async with httpx.AsyncClient(timeout=30.0) as client:
                 response = await client.post(
                     self.token_url,
                     data={
@@ -64,7 +71,7 @@ class OAuthService:
     async def refresh_token(self, refresh_token: str) -> Optional[Dict[str, Any]]:
         """刷新 token"""
         try:
-            async with httpx.AsyncClient() as client:
+            async with httpx.AsyncClient(timeout=30.0) as client:
                 response = await client.post(
                     self.token_url,
                     data={
@@ -84,7 +91,7 @@ class OAuthService:
     async def get_userinfo(self, access_token: str) -> Optional[Dict[str, Any]]:
         """获取用户信息"""
         try:
-            async with httpx.AsyncClient() as client:
+            async with httpx.AsyncClient(timeout=30.0) as client:
                 response = await client.get(
                     self.userinfo_url,
                     headers={
@@ -98,23 +105,80 @@ class OAuthService:
             logger.error(f"Failed to get userinfo: {e}")
             return None
 
-    def verify_platform_jwt(self, token: str, platform_secret: str = None) -> Optional[Dict[str, Any]]:
-        """
-        验证 Platform 签发的 JWT
-        注意：如果 Platform 使用自己的 JWT_SECRET，需要配置
-        """
-        # 如果没有提供 platform_secret，使用默认配置
-        secret = platform_secret or "platform_secret_key"
+    @staticmethod
+    def _b64_decode_as_int(s: str) -> int:
+        """urlsafe base64 解码为整数，自动补齐 padding"""
+        from base64 import urlsafe_b64decode
+        padding = 4 - len(s) % 4
+        if padding == 4:
+            padding = 0
+        return int.from_bytes(urlsafe_b64decode(s + "=" * padding), "big")
+
+    def _fetch_jwks(self) -> Optional[Dict[str, Any]]:
+        """获取 JWKS（带缓存，TTL 300 秒）"""
+        now = datetime.utcnow()
+        if (OAuthService._jwks_cache is not None
+                and OAuthService._jwks_cache_time is not None
+                and (now - OAuthService._jwks_cache_time).total_seconds() < OAuthService._jwks_cache_ttl):
+            return OAuthService._jwks_cache
 
         try:
+            response = httpx.get(self.jwks_url, timeout=5, verify=certifi.where())
+            response.raise_for_status()
+            OAuthService._jwks_cache = response.json()
+            OAuthService._jwks_cache_time = now
+            return OAuthService._jwks_cache
+        except Exception as e:
+            logger.error(f"Failed to fetch JWKS: {e}")
+            return None
+
+    def verify_platform_jwt(self, token: str) -> Optional[Dict[str, Any]]:
+        """
+        验证 Platform 签发的 JWT（ID Token）
+        使用 RS256 + JWKS 公钥验证，无需共享密钥
+        """
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        from cryptography.hazmat.primitives import serialization
+
+        try:
+            # 从 JWT header 提取 kid
+            unverified_header = jwt.get_unverified_header(token)
+            kid = unverified_header.get("kid")
+
+            # 获取 JWKS
+            jwks = self._fetch_jwks()
+            if not jwks:
+                return None
+
+            # 按 kid 匹配密钥（若无 kid 或无匹配则 fallback 到 keys[0]）
+            key_data = None
+            if kid:
+                for k in jwks["keys"]:
+                    if k.get("kid") == kid:
+                        key_data = k
+                        break
+            if key_data is None:
+                key_data = jwks["keys"][0]
+
+            # 解析 RSA 公钥
+            n = self._b64_decode_as_int(key_data["n"])
+            e = self._b64_decode_as_int(key_data["e"])
+            public_key = rsa.RSAPublicNumbers(e, n).public_key()
+            public_pem = public_key.public_bytes(
+                encoding=serialization.Encoding.PEM,
+                format=serialization.PublicFormat.SubjectPublicKeyInfo
+            )
+
+            # 验证 JWT
             payload = jwt.decode(
                 token,
-                secret,
-                algorithms=["HS256"],
-                audience=self.client_id
+                public_pem,
+                algorithms=["RS256"],
+                audience=self.client_id,
+                options={"verify_exp": True}
             )
             return payload
-        except JWTError as e:
+        except Exception as e:
             logger.error(f"Failed to verify platform JWT: {e}")
             return None
 

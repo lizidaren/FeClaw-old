@@ -81,7 +81,8 @@ class LLMProvider(ABC):
         response_format: Optional[Dict[str, str]] = None,
         model: Optional[str] = None,
         reasoning_effort: Optional[str] = None,
-        max_tokens: Optional[int] = None
+        max_tokens: Optional[int] = None,
+        disable_thinking: bool = False
     ) -> AsyncGenerator[str, None]:
         pass
 
@@ -313,9 +314,121 @@ class ZhipuAIProvider(LLMProvider):
                 yield content
 
 
+class KimiProvider(LLMProvider):
+    """Kimi (Moonshot) AI 大模型提供商"""
+
+    def __init__(self, api_key: str):
+        self.api_key = api_key
+        self.base_url = settings.KIMI_BASE_URL
+
+    async def chat(
+        self,
+        messages: List[Dict[str, str]],
+        stream: bool = True,
+        response_format: Optional[Dict[str, str]] = None,
+        model: Optional[str] = None,
+        reasoning_effort: Optional[str] = None,
+        max_tokens: Optional[int] = None,
+        disable_thinking: bool = False
+    ) -> AsyncGenerator[str, None]:
+        """调用 Kimi API (OpenAI 兼容接口)"""
+
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json"
+        }
+
+        payload = {
+            "model": model or settings.KIMI_MODEL,
+            "messages": messages,
+            "stream": stream,
+        }
+
+        if max_tokens:
+            payload["max_tokens"] = max_tokens
+
+        if response_format:
+            payload["response_format"] = response_format
+
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            if stream:
+                async with client.stream(
+                    "POST",
+                    f"{self.base_url}/chat/completions",
+                    headers=headers,
+                    json=payload
+                ) as response:
+                    response.raise_for_status()
+                    async for line in response.aiter_lines():
+                        if line.startswith("data: "):
+                            data = line[6:]
+                            if data == "[DONE]":
+                                break
+                            try:
+                                parsed = json.loads(data)
+                                content = parsed.get("choices", [{}])[0].get("delta", {}).get("content", "")
+                                if content:
+                                    yield content
+                            except json.JSONDecodeError:
+                                continue
+            else:
+                response = await client.post(
+                    f"{self.base_url}/chat/completions",
+                    headers=headers,
+                    json=payload
+                )
+                response.raise_for_status()
+                result = response.json()
+                content = result.get("choices", [{}])[0].get("message", {}).get("content", "")
+                yield content
+
+
+# Provider 配置映射（共享常量，避免在多处重复）
+PROVIDER_CONFIG = {
+    "deepseek": {
+        "api_key_attr": "DEEPSEEK_API_KEY",
+        "base_url": "https://api.deepseek.com"
+    },
+    "zhipuai": {
+        "api_key_attr": "ZHIPU_API_KEY",
+        "base_url": "https://open.bigmodel.cn/api/paas/v4"
+    },
+    "doubao": {
+        "api_key_attr": "DOUBAO_API_KEY",
+        "base_url": "https://ark.cn-beijing.volces.com/api/v3"
+    },
+    "kimi": {
+        "api_key_attr": "KIMI_API_KEY",
+        "base_url": None  # 使用 settings.KIMI_BASE_URL
+    },
+}
+
+
+def _resolve_provider(provider_name: str) -> tuple:
+    """
+    共享的 provider 解析函数，用于 chat_with_tools 和 chat_with_tools_stream。
+
+    Returns:
+        (api_key, base_url) 或 raises ValueError
+    """
+    config = PROVIDER_CONFIG.get(provider_name)
+    if not config:
+        raise ValueError(f"Unknown provider for tools: {provider_name}")
+
+    api_key = getattr(settings, config["api_key_attr"], None)
+    base_url = config["base_url"]
+    if base_url is None:
+        base_url = settings.KIMI_BASE_URL
+
+    if not api_key:
+        raise ValueError(f"API key not configured for provider: {provider_name}")
+
+    return api_key, base_url
+
+
 class LLMService:
     """LLM服务管理器"""
-    
+
     def __init__(self):
         self.providers: Dict[str, LLMProvider] = {}
 
@@ -326,7 +439,9 @@ class LLMService:
             self.providers["deepseek"] = DeepSeekProvider(settings.DEEPSEEK_API_KEY)
         if settings.DOUBAO_API_KEY:
             self.providers["doubao"] = DoubaoProvider(settings.DOUBAO_API_KEY)
-    
+        if settings.KIMI_API_KEY:
+            self.providers["kimi"] = KimiProvider(settings.KIMI_API_KEY)
+
     def get_provider(self, provider_name: str) -> LLMProvider:
         """获取提供商"""
         provider = self.providers.get(provider_name)
@@ -379,7 +494,7 @@ class LLMService:
             messages=messages,
             provider=provider,
             model=model,
-            stream=False,
+            stream=True,
             response_format={"type": "json_object"},
             request_type=request_type
         ):
@@ -399,7 +514,10 @@ class LLMService:
                 return json.loads(json_candidate)
             # 最后尝试：直接strip后解析
             cleaned = full_response.strip()
-            return json.loads(cleaned)
+            try:
+                return json.loads(cleaned)
+            except json.JSONDecodeError:
+                raise ValueError(f"LLM 返回了无效的 JSON 响应: {cleaned[:200]}")
     
     async def chat_with_tools(
         self,
@@ -412,39 +530,22 @@ class LLMService:
         """调用LLM支持工具调用（function calling），返回包含tool_calls的响应（非流式）"""
         
         provider_name = provider or "deepseek"
-        api_key = None
-        base_url = None
-        
-        # 获取 provider 的 API key 和 base URL
-        if provider_name == "deepseek":
-            api_key = settings.DEEPSEEK_API_KEY
-            base_url = "https://api.deepseek.com"
-        elif provider_name == "zhipuai":
-            api_key = settings.ZHIPU_API_KEY
-            base_url = "https://open.bigmodel.cn/api/paas/v4"
-        elif provider_name == "doubao":
-            api_key = settings.DOUBAO_API_KEY
-            base_url = "https://ark.cn-beijing.volces.com/api/v3"
-        else:
-            raise ValueError(f"Unknown provider for tools: {provider_name}")
-        
-        if not api_key:
-            raise ValueError(f"API key not configured for provider: {provider_name}")
-        
+        api_key, base_url = _resolve_provider(provider_name)
+
         headers = {
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json"
         }
-        
+
         payload = {
             "model": model or "deepseek-chat",
             "messages": messages,
             "stream": False,
         }
-        
+
         if tools:
             payload["tools"] = tools
-        
+
         # 记录统计
         asyncio.create_task(self._record_stat(provider_name, model or "deepseek-chat", request_type))
         
@@ -483,30 +584,13 @@ class LLMService:
         """
         
         provider_name = provider or "deepseek"
-        api_key = None
-        base_url = None
-        
-        # 获取 provider 的 API key 和 base URL
-        if provider_name == "deepseek":
-            api_key = settings.DEEPSEEK_API_KEY
-            base_url = "https://api.deepseek.com"
-        elif provider_name == "zhipuai":
-            api_key = settings.ZHIPU_API_KEY
-            base_url = "https://open.bigmodel.cn/api/paas/v4"
-        elif provider_name == "doubao":
-            api_key = settings.DOUBAO_API_KEY
-            base_url = "https://ark.cn-beijing.volces.com/api/v3"
-        else:
-            raise ValueError(f"Unknown provider for tools: {provider_name}")
-        
-        if not api_key:
-            raise ValueError(f"API key not configured for provider: {provider_name}")
-        
+        api_key, base_url = _resolve_provider(provider_name)
+
         headers = {
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json"
         }
-        
+
         payload = {
             "model": model or "deepseek-chat",
             "messages": messages,
@@ -586,10 +670,20 @@ class LLMService:
             "tool_calls": tool_calls_data
         }
     
+    @staticmethod
+    def estimate_tokens(text) -> int:
+        """预估 token 数量（中英文混合场景）。
+
+        中文每个字符约 1.5 tokens，英文约 4 chars/token。
+        接受 str 或 List[Dict]，后者会先序列化为 JSON 再估算。
+        """
+        from services.message_compactor import estimate_tokens as _est
+        return _est(text)
+    
     async def _record_stat(self, provider: str, model: str, request_type: str):
         """记录LLM调用统计"""
+        db = SessionLocal()
         try:
-            db = SessionLocal()
             stat = LLMStat(
                 provider=provider,
                 model=model,
@@ -597,9 +691,10 @@ class LLMService:
             )
             db.add(stat)
             db.commit()
-            db.close()
         except Exception as e:
             logger.error(f"Failed to record LLM stat: {e}")
+        finally:
+            db.close()
 
 
 # 全局LLM服务实例

@@ -27,7 +27,7 @@ import uvicorn
 from config import settings
 from models.database import init_db, SessionLocal, User, engine
 from utils.auth import generate_salt, hash_password
-from routers import feclaw_domain, feclaw_chat, feclaw_chat_ui, static_site, static_site_public, workspace, wechat, oauth, console, agent_config_ui, user, health, subagent_presets
+from routers import feclaw_domain, feclaw_chat, feclaw_chat_ui, static_site, static_site_public, workspace, wechat, oauth, console, agent_config_ui, user, health, subagent_presets, vfs_image_dedup
 from routers.feclaw_domain import router as feclaw_domain_router
 from routers.feclaw_chat import router as feclaw_chat_router
 from routers.feclaw_chat_ui import router as feclaw_chat_ui_router
@@ -137,7 +137,7 @@ app = FastAPI(
 # 配置 CORS
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=["http://localhost:8082", "http://127.0.0.1:8082", "http://localhost:3000", "http://127.0.0.1:3000", "http://localhost:8081", "http://127.0.0.1:8081", "https://feclaw.chat", "https://app.firstentrance.net"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -149,6 +149,9 @@ app.add_middleware(
 async def health_check():
     """健康检查"""
     return {"status": "healthy"}
+
+# 静态文件服务（必须在 static_site_public.router 之前）
+app.mount("/static", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static")), name="static")
 
 # 注册路由
 app.include_router(feclaw_domain_router)  # FeClaw 域名专用路由
@@ -162,11 +165,9 @@ app.include_router(agent_config_ui_router)  # Agent 配置界面
 app.include_router(static_site.router)  # 静态网站托管 API
 app.include_router(health.router)  # 健康检查 API (必须在 static_site_public 之前)
 app.include_router(subagent_presets.router)  # Subagent 预置角色 API
+app.include_router(vfs_image_dedup.router)  # VFS 图片去重管理 API
+app.include_router(oauth.router)  # OAuth 认证 (必须在 static_site_public 之前)
 app.include_router(static_site_public.router)  # 静态网站公开访问
-app.include_router(oauth.router)  # OAuth 认证
-
-# 静态文件服务
-app.mount("/static", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static")), name="static")
 
 # 文件管理器静态页面
 app.mount("/filemanager", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "app", "public", "filemanager"), html=True), name="filemanager")

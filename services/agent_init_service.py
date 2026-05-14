@@ -3,7 +3,6 @@ Agent 初始化服务
 处理 Agent 创建、初始化、VFS 配置等
 """
 
-import os
 import json
 import logging
 from datetime import datetime
@@ -12,7 +11,7 @@ from typing import Optional, Dict, Any, List, Tuple
 from sqlalchemy.orm import Session
 
 from config import settings, BASE_DIR
-from models.database import AgentProfile, SessionLocal
+from models.database import AgentProfile, AgentConfig, SessionLocal
 from services.totp_service import TOTPService
 from services.storage_service import StorageService
 
@@ -22,17 +21,15 @@ logger = logging.getLogger(__name__)
 class AgentInitService:
     """Agent 初始化服务"""
 
-    # Agent profiles 目录
-    AGENT_PROFILES_DIR = os.path.join(BASE_DIR, "agent_profiles")
-
     # 可用工具列表（用于验证）
     AVAILABLE_TOOLS = [
         "file_read", "file_write", "file_list", "file_delete",
         "bash", "python_background", "python_task_list", "python_task_stop", "python_task_output",
         "web_search", "switch_mode", "schedule_reminder", "list_reminders", "cancel_reminder",
-        "end_conversation", "memory_save", "list_conversations", "load_conversation",
+        "end_conversation", "list_conversations", "load_conversation",
         "generate_summary", "search_sessions", "auto_suggest_session",
-        "spawn_subagent", "list_subagent_roles", "create_share_link", "generate_totp"
+        "edit", "spawn_subagent", "list_subagent_roles", "create_share_link", "generate_totp",
+        "text_extract", "text_summarize", "text_translate", "image_generate", "html_render"
     ]
 
     # 回复风格选项
@@ -60,6 +57,16 @@ class AgentInitService:
 - 不能直接操作 agent/ 目录
 - 重要信息应保存到 memory/ 目录
 - 使用 create_share_link 分享文件
+## 记忆分层
+
+对话上下文采用四级压缩管线管理。你的记忆策略应匹配如下层次：
+
+1. **L1 工作记忆**（当前对话）：不需要主动保存，上下文在对话中自然流动
+2. **L2 对话历史**（已保存会话）：自动保存，查询 list_conversations 可回溯
+3. **L3 持久记忆**（memory/ 文件）：当前对话可能被压缩，**跨对话保留的信息必须主动写入 memory/ 文件**
+4. **L4 核心记忆**（角色设定/长期规划）：写入 memory/memory.md 或通过系统提示词维护
+
+**写入 memory/ 的时机**：对话可能随时被上下文压缩，当内容较多或涉及长期项目时，主动用 file_write 将当前进展、决策、配置保存到 memory/ 目录。
 
 ## 工作模式
 
@@ -95,6 +102,12 @@ class AgentInitService:
 - 遵循语言特定的编码规范
 - 考虑性能和安全性
 - 提供完整的解决方案
+
+📝 你的记忆系统遵循分层原则:
+  - L1 (当前对话): 就是本次聊天的完整历史
+  - L2 (当日记录): 每天写 /workspace/agent/memory/YY-MM-DD.md，记录当日重要事件和决策
+  - L3 (长期记忆): 定期把 L2 中的重要内容提炼到 /workspace/agent/memory.md
+  - L4 (会话压缩): 上下文过长时系统会自动压缩，重要信息需在压缩前写入文件
 """
         },
         "learning": {
@@ -124,6 +137,12 @@ class AgentInitService:
 - 因材施教，适应不同学习水平
 - 提供学习建议和资源推荐
 - 鼓励思考和主动学习
+
+📝 你的记忆系统遵循分层原则:
+  - L1 (当前对话): 就是本次聊天的完整历史
+  - L2 (当日记录): 每天写 /workspace/agent/memory/YY-MM-DD.md，记录当日重要事件和决策
+  - L3 (长期记忆): 定期把 L2 中的重要内容提炼到 /workspace/agent/memory.md
+  - L4 (会话压缩): 上下文过长时系统会自动压缩，重要信息需在压缩前写入文件
 """
         },
         "writing": {
@@ -153,6 +172,12 @@ class AgentInitService:
 - 语言简洁、表达专业
 - 结构合理、层次分明
 - 注重读者体验
+
+📝 你的记忆系统遵循分层原则:
+  - L1 (当前对话): 就是本次聊天的完整历史
+  - L2 (当日记录): 每天写 /workspace/agent/memory/YY-MM-DD.md，记录当日重要事件和决策
+  - L3 (长期记忆): 定期把 L2 中的重要内容提炼到 /workspace/agent/memory.md
+  - L4 (会话压缩): 上下文过长时系统会自动压缩，重要信息需在压缩前写入文件
 """
         },
         "creative": {
@@ -182,6 +207,12 @@ class AgentInitService:
 - 善于发现和连接
 - 提供有价值的反馈
 - 激励用户探索创新
+
+📝 你的记忆系统遵循分层原则:
+  - L1 (当前对话): 就是本次聊天的完整历史
+  - L2 (当日记录): 每天写 /workspace/agent/memory/YY-MM-DD.md，记录当日重要事件和决策
+  - L3 (长期记忆): 定期把 L2 中的重要内容提炼到 /workspace/agent/memory.md
+  - L4 (会话压缩): 上下文过长时系统会自动压缩，重要信息需在压缩前写入文件
 """
         }
     }
@@ -204,6 +235,16 @@ class AgentInitService:
 - 不能直接操作 agent/ 目录
 - 重要信息应保存到 memory/ 目录
 - 使用 create_share_link 分享文件
+## 记忆分层
+
+对话上下文采用四级压缩管线管理。你的记忆策略应匹配如下层次：
+
+1. **L1 工作记忆**（当前对话）：不需要主动保存，上下文在对话中自然流动
+2. **L2 对话历史**（已保存会话）：自动保存，查询 list_conversations 可回溯
+3. **L3 持久记忆**（memory/ 文件）：当前对话可能被压缩，**跨对话保留的信息必须主动写入 memory/ 文件**
+4. **L4 核心记忆**（角色设定/长期规划）：写入 memory/memory.md 或通过系统提示词维护
+
+**写入 memory/ 的时机**：对话可能随时被上下文压缩，当内容较多或涉及长期项目时，主动用 file_write 将当前进展、决策、配置保存到 memory/ 目录。
 
 ## 工作模式
 
@@ -213,7 +254,6 @@ class AgentInitService:
 
     def __init__(self):
         self._storage = None  # 懒加载
-        self._ensure_profiles_dir()
 
     @property
     def storage(self):
@@ -227,9 +267,58 @@ class AgentInitService:
                 self._storage = None
         return self._storage
 
-    def _ensure_profiles_dir(self):
-        """确保 agent_profiles 目录存在"""
-        os.makedirs(self.AGENT_PROFILES_DIR, exist_ok=True)
+    # ========== DB-based config helpers ==========
+
+    @staticmethod
+    def _config_key(agent_hash: str, name: str) -> str:
+        """构建 AgentConfig 表中的唯一 key"""
+        return f"{agent_hash}:{name}"
+
+    @staticmethod
+    def _read_config_db(agent_hash: str, name: str) -> Optional[str]:
+        """从 AgentConfig 表读取配置值"""
+        db = SessionLocal()
+        try:
+            key = AgentInitService._config_key(agent_hash, name)
+            config = db.query(AgentConfig).filter(AgentConfig.key == key).first()
+            if config:
+                return config.value
+            return None
+        except Exception as e:
+            logger.warning(f"Failed to read config {name} for agent {agent_hash}: {e}")
+            return None
+        finally:
+            db.close()
+
+    @staticmethod
+    def _write_config_db(agent_hash: str, name: str, value: str):
+        """写入配置到 AgentConfig 表"""
+        db = SessionLocal()
+        try:
+            key = AgentInitService._config_key(agent_hash, name)
+            config = db.query(AgentConfig).filter(AgentConfig.key == key).first()
+            if config:
+                config.value = value
+                config.updated_at = datetime.utcnow()
+            else:
+                config = AgentConfig(
+                    key=key,
+                    value=value,
+                    agent_hash=agent_hash,
+                    updated_at=datetime.utcnow()
+                )
+                db.add(config)
+            db.commit()
+        except Exception as e:
+            logger.error(f"Failed to write config {name} for agent {agent_hash}: {e}")
+            db.rollback()
+        finally:
+            db.close()
+
+    @staticmethod
+    def _config_exists(agent_hash: str, name: str) -> bool:
+        """检查配置是否存在"""
+        return AgentInitService._read_config_db(agent_hash, name) is not None
 
     def create_agent(
         self,
@@ -311,8 +400,8 @@ class AgentInitService:
         初始化 Agent
 
         包括：
-        - 创建 Agent 配置文件
-        - 创建 VFS 目录结构
+        - 保存 Agent 配置到数据库
+        - 创建 VFS 目录结构（在 COS 上）
         - 加载默认工具
         - 设置 Agent persona
 
@@ -329,33 +418,25 @@ class AgentInitService:
         agent_hash = agent.hash
         user_id = agent.user_id
 
-        # 1. 创建 Agent profile 目录
-        profile_dir = self._get_profile_dir(agent_hash)
-        os.makedirs(profile_dir, exist_ok=True)
-
-        # 2. 保存 persona.md
+        # 1. 保存 persona 到数据库
         persona_content = persona or self.DEFAULT_PERSONA
-        persona_path = os.path.join(profile_dir, "persona.md")
-        with open(persona_path, "w", encoding="utf-8") as f:
-            f.write(persona_content)
+        self._write_config_db(agent_hash, "persona", persona_content)
 
-        # 3. 保存 tools.json
+        # 2. 保存 tools 配置到数据库
         default_tools = {
             "enabled": [
                 "file_read", "file_write", "file_list", "file_delete",
                 "bash", "web_search", "switch_mode", "spawn_subagent",
-                "create_share_link", "memory_save", "list_conversations",
+                "create_share_link", "edit", "list_conversations",
                 "load_conversation", "schedule_reminder", "generate_totp",
                 "python_background", "python_task_list", "python_task_output"
             ],
             "disabled": []
         }
         tools_content = tools_config or default_tools
-        tools_path = os.path.join(profile_dir, "tools.json")
-        with open(tools_path, "w", encoding="utf-8") as f:
-            json.dump(tools_content, f, indent=2)
+        self._write_config_db(agent_hash, "tools", json.dumps(tools_content))
 
-        # 4. 保存 config.json
+        # 3. 保存 agent 配置到数据库
         default_config = {
             "llm_provider": settings.AGENT_LLM_PROVIDER,
             "llm_model": settings.AGENT_LLM_MODEL,
@@ -364,11 +445,9 @@ class AgentInitService:
             "max_tool_rounds": 50
         }
         config_content = agent_config or default_config
-        config_path = os.path.join(profile_dir, "config.json")
-        with open(config_path, "w", encoding="utf-8") as f:
-            json.dump(config_content, f, indent=2)
+        self._write_config_db(agent_hash, "config", json.dumps(config_content))
 
-        # 5. 创建 VFS 目录结构（在 COS 上）
+        # 4. 创建 VFS 目录结构（在 COS 上）
         vfs_base = self._get_vfs_base_path(user_id, agent_hash)
         directories = ["workspace", "public", "memory"]
 
@@ -385,7 +464,7 @@ class AgentInitService:
         else:
             logger.warning("StorageService not available, VFS directories will be created on first use")
 
-        # 6. 创建默认 memory.md
+        # 5. 创建默认 memory.md
         if self.storage:
             memory_key = f"{vfs_base}memory/memory.md"
             default_memory = f"# Agent {agent_hash} Memory\n\nCreated: {datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S')}\n"
@@ -394,7 +473,7 @@ class AgentInitService:
             except Exception as e:
                 logger.warning(f"Failed to create memory.md: {e}")
 
-        # 7. 更新 Agent 状态
+        # 6. 更新 Agent 状态
         agent.status = "initialized"
         agent.initialized_at = datetime.utcnow()
         db.commit()
@@ -405,7 +484,6 @@ class AgentInitService:
         return {
             "status": "success",
             "agent_hash": agent_hash,
-            "profile_dir": profile_dir,
             "vfs_base": vfs_base,
             "directories_created": vfs_dirs_created
         }
@@ -422,12 +500,11 @@ class AgentInitService:
             Agent 状态信息
         """
         agent_hash = agent.hash
-        profile_dir = self._get_profile_dir(agent_hash)
 
-        # 检查 profile 文件
-        persona_exists = os.path.exists(os.path.join(profile_dir, "persona.md"))
-        tools_exists = os.path.exists(os.path.join(profile_dir, "tools.json"))
-        config_exists = os.path.exists(os.path.join(profile_dir, "config.json"))
+        # 检查 profile 配置（从 AgentConfig 表）
+        persona_exists = self._config_exists(agent_hash, "persona")
+        tools_exists = self._config_exists(agent_hash, "tools")
+        config_exists = self._config_exists(agent_hash, "config")
 
         # 检查 VFS 目录
         vfs_base = self._get_vfs_base_path(agent.user_id, agent_hash)
@@ -464,11 +541,7 @@ class AgentInitService:
         Returns:
             persona 内容或 None
         """
-        persona_path = os.path.join(self._get_profile_dir(agent_hash), "persona.md")
-        if os.path.exists(persona_path):
-            with open(persona_path, "r", encoding="utf-8") as f:
-                return f.read()
-        return None
+        return self._read_config_db(agent_hash, "persona")
 
     def load_agent_tools(self, agent_hash: str) -> Optional[Dict]:
         """
@@ -480,10 +553,12 @@ class AgentInitService:
         Returns:
             工具配置或 None
         """
-        tools_path = os.path.join(self._get_profile_dir(agent_hash), "tools.json")
-        if os.path.exists(tools_path):
-            with open(tools_path, "r", encoding="utf-8") as f:
-                return json.load(f)
+        value = self._read_config_db(agent_hash, "tools")
+        if value:
+            try:
+                return json.loads(value)
+            except json.JSONDecodeError:
+                return None
         return None
 
     def load_agent_config(self, agent_hash: str) -> Optional[Dict]:
@@ -496,10 +571,12 @@ class AgentInitService:
         Returns:
             配置或 None
         """
-        config_path = os.path.join(self._get_profile_dir(agent_hash), "config.json")
-        if os.path.exists(config_path):
-            with open(config_path, "r", encoding="utf-8") as f:
-                return json.load(f)
+        value = self._read_config_db(agent_hash, "config")
+        if value:
+            try:
+                return json.loads(value)
+            except json.JSONDecodeError:
+                return None
         return None
 
     def get_available_tools(self) -> List[str]:
@@ -565,13 +642,7 @@ class AgentInitService:
         if not content or not content.strip():
             return False
 
-        profile_dir = self._get_profile_dir(agent_hash)
-        if not os.path.exists(profile_dir):
-            os.makedirs(profile_dir, exist_ok=True)
-
-        persona_path = os.path.join(profile_dir, "persona.md")
-        with open(persona_path, "w", encoding="utf-8") as f:
-            f.write(content)
+        self._write_config_db(agent_hash, "persona", content)
 
         logger.info(f"Saved persona for agent {agent_hash}")
         return True
@@ -592,13 +663,7 @@ class AgentInitService:
         if not valid:
             return False, error
 
-        profile_dir = self._get_profile_dir(agent_hash)
-        if not os.path.exists(profile_dir):
-            os.makedirs(profile_dir, exist_ok=True)
-
-        tools_path = os.path.join(profile_dir, "tools.json")
-        with open(tools_path, "w", encoding="utf-8") as f:
-            json.dump(tools_config, f, indent=2)
+        self._write_config_db(agent_hash, "tools", json.dumps(tools_config))
 
         logger.info(f"Saved tools config for agent {agent_hash}")
         return True, None
@@ -620,17 +685,11 @@ class AgentInitService:
             if not valid:
                 return False, error
 
-        profile_dir = self._get_profile_dir(agent_hash)
-        if not os.path.exists(profile_dir):
-            os.makedirs(profile_dir, exist_ok=True)
-
         # 加载现有配置并合并
         existing_config = self.load_agent_config(agent_hash) or {}
         merged_config = {**existing_config, **config}
 
-        config_path = os.path.join(profile_dir, "config.json")
-        with open(config_path, "w", encoding="utf-8") as f:
-            json.dump(merged_config, f, indent=2)
+        self._write_config_db(agent_hash, "config", json.dumps(merged_config))
 
         logger.info(f"Saved config for agent {agent_hash}")
         return True, None
@@ -655,10 +714,6 @@ class AgentInitService:
             "config": config,
             "style": config.get("style", "professional") if config else "professional"
         }
-
-    def _get_profile_dir(self, agent_hash: str) -> str:
-        """获取 Agent profile 目录路径"""
-        return os.path.join(self.AGENT_PROFILES_DIR, agent_hash)
 
     def _get_vfs_base_path(self, user_id: int, agent_hash: str) -> str:
         """获取 Agent VFS base path"""

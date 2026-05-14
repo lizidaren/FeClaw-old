@@ -20,6 +20,7 @@ from typing import List, Dict, Any, Optional
 nest_asyncio.apply()
 
 from config import settings
+from services.tool_registry import tool  # noqa: E402
 from models.database import SessionLocal, AgentProfile
 from services.virtual_filesystem import VirtualFileSystem
 from services.permission_service import PermissionService, Permission
@@ -160,6 +161,7 @@ class AgentToolsService:
 
     # ========== 文件工具 ==========
 
+    @tool(description="读取 workspace 目录下的文件", category="file")
     def file_read(self, path: str) -> str:
         """从 COS 读取文件"""
         # 检查读权限
@@ -179,6 +181,7 @@ class AgentToolsService:
         except Exception as e:
             return f"Error: 读取失败: {e}"
 
+    @tool(description="写入内容到 workspace 目录下的文件", category="file")
     def file_write(self, path: str, content: str) -> str:
         """写入文件到 COS"""
         # 检查写权限
@@ -196,6 +199,7 @@ class AgentToolsService:
         except Exception as e:
             return f"Error: 写入失败: {e}"
 
+    @tool(description="列出 workspace 目录下的文件", category="file")
     def file_list(self, dir: str = "") -> str:
         """列出 COS 目录"""
         if ".." in dir or (dir and dir.startswith("/")):
@@ -215,6 +219,7 @@ class AgentToolsService:
         except Exception as e:
             return f"Error: 列出失败: {e}"
 
+    @tool(description="删除 workspace 目录下的文件（禁止删除 agent/ 目录）", category="file")
     def file_delete(self, path: str) -> str:
         """从 COS 删除文件，禁止删除 agent/ 目录"""
         # 检查写权限
@@ -236,60 +241,251 @@ class AgentToolsService:
         except Exception as e:
             return f"Error: 删除失败: {e}"
 
-    def memory_save(self, content: str, date: Optional[str] = None, section_title: Optional[str] = None) -> str:
+    @tool(description="对文件进行精确的字符串替换修改。用 new_string 替换文件中第一个出现的 old_string。适用于修改参数、常量、函数调用等。对于简单修改比 file_write 更安全。", category="file")
+    def edit(self, path: str, old_string: str, new_string: str) -> str:
         """
-        保存内容到每日记忆文件（memory/YYYY-MM-DD.md）。
-        用于在上下文压缩前保存重要信息，确保跨会话连续性。
+        对文件进行精确的字符串替换修改。
+        找到第一个匹配的 old_string 并替换为 new_string。
 
         Args:
-            content: 要保存的记忆内容
-            date: 日期字符串（YYYY-MM-DD），默认今天
-            section_title: 小节标题（可选），如 "当前状态"、"已完成工作"
+            path: 文件路径（相对或绝对路径，相对于 workspace）
+            old_string: 要查找的旧字符串（必须完全匹配）
+            new_string: 要替换的新字符串
 
         Returns:
             操作结果信息
         """
-        from services.workspace_service import get_user_workspace_root
+        try:
+            # 通过 VFS 读取文件（支持 /workspace/ 和相对路径）
+            content = self._vfs._read_file(path)
+            if content.startswith("Error:"):
+                return content
 
-        # 确定日期
-        if date is None:
-            date = datetime.utcnow().strftime("%Y-%m-%d")
+            if old_string not in content:
+                return f"Error: 在文件中未找到匹配的字符串"
 
-        # 验证日期格式
-        if not re.match(r"^\d{4}-\d{2}-\d{2}$", date):
-            return f"Error: 日期格式应为 YYYY-MM-DD，如 2026-04-26"
+            if content.count(old_string) > 1:
+                new_content = content.replace(old_string, new_string, 1)
+            else:
+                new_content = content.replace(old_string, new_string)
 
-        # 构建文件路径
-        workspace_root = get_user_workspace_root(self.user_id)
-        memory_dir = os.path.join(workspace_root, "agent", "memory")
-        memory_file = os.path.join(memory_dir, f"{date}.md")
+            # 通过 VFS 写回文件（使用 echo 覆盖写入）
+            cos_key, err = self._vfs._resolve_path(path)
+            if err:
+                return err
+
+            self._vfs.storage.put_object(cos_key, new_content.encode("utf-8"))
+
+            return f"OK: 已替换 1 处，{len(new_content)} 字符"
+        except Exception as e:
+            return f"Error: 修改失败: {e}"
+
+    # ========== 文本工具（P2）==========
+
+    @tool(description="从图片中提取文字（OCR）。传入 VFS 中的图片路径，返回图片中的文字内容。", category="code")
+    def text_extract(self, image_path: str) -> str:
+        """
+        从图片中提取文字（OCR），使用 Doubao Vision API。
+
+        Args:
+            image_path: VFS 中的图片路径
+
+        Returns:
+            提取的文字内容
+        """
+        import base64
+
+        if not settings.DOUBAO_API_KEY:
+            return "Error: DOUBAO_API_KEY 未配置"
+
+        # 读取图片文件（原始字节）
+        cos_key = f"feclaw/user_workspaces/{self.user_id}{image_path}"
+        try:
+            from services.storage_service import StorageService
+            storage = StorageService()
+            content = storage.get_file_content(key=cos_key)
+            if not content:
+                return f"Error: 文件不存在或读取失败 {image_path}"
+            image_base64 = base64.b64encode(content).decode("utf-8")
+        except Exception as e:
+            return f"Error: 读取图片失败 {image_path}: {e}"
+
+        # 判断图片 MIME 类型
+        ext = os.path.splitext(image_path)[1].lower()
+        mime_map = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".bmp": "image/bmp"}
+        mime_type = mime_map.get(ext, "image/png")
+        data_url = f"data:{mime_type};base64,{image_base64}"
 
         try:
-            # 确保目录存在
-            os.makedirs(memory_dir, exist_ok=True)
-
-            # 构建要写入的内容
-            timestamp = datetime.utcnow().strftime("%H:%M")
-            if section_title:
-                entry = f"\n### [{timestamp}] {section_title}\n\n{content}\n"
-            else:
-                entry = f"\n### [{timestamp}] 记忆保存\n\n{content}\n"
-
-            # 追加到文件
-            existing = ""
-            if os.path.exists(memory_file):
-                with open(memory_file, "r", encoding="utf-8") as f:
-                    existing = f.read()
-
-            with open(memory_file, "w", encoding="utf-8") as f:
-                f.write(existing + entry)
-
-            logger.info(f"[AgentToolsService] memory_save: 保存到 {date}.md 成功")
-            return f"OK: 已保存到 memory/{date}.md"
+            with httpx.Client(timeout=60.0) as client:
+                response = client.post(
+                    f"{settings.DOUBAO_BASE_URL}/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {settings.DOUBAO_API_KEY}",
+                        "Content-Type": "application/json"
+                    },
+                    json={
+                        "model": "doubao-seed-2-0-lite-260215",
+                        "messages": [
+                            {"role": "user", "content": [
+                                {"type": "image_url", "image_url": {"url": data_url}},
+                                {"type": "text", "text": "请提取这张图片中的所有文字。只需要返回提取的文字内容，不要添加任何解释或说明。"}
+                            ]}
+                        ]
+                    }
+                )
+                response.raise_for_status()
+                result = response.json()
+                text = result.get("choices", [{}])[0].get("message", {}).get("content", "")
+                return text.strip() or "(未识别到文字)"
         except Exception as e:
-            logger.error(f"[AgentToolsService] memory_save 失败: {e}")
-            return f"Error: 保存失败: {e}"
+            logger.error(f"[text_extract] OCR 失败: {e}")
+            return f"Error: OCR 失败: {e}"
 
+    @tool(description="对长文本生成简洁摘要。传入需要总结的文本，返回精简后的摘要。", category="code")
+    def text_summarize(self, content: str) -> str:
+        """
+        对长文本生成简洁摘要，使用 DeepSeek。
+
+        Args:
+            content: 要总结的文本
+
+        Returns:
+            摘要文本
+        """
+        if not settings.DEEPSEEK_API_KEY:
+            return "Error: DEEPSEEK_API_KEY 未配置"
+
+        # 限制输入长度
+        if len(content) > 5000:
+            content = content[:5000] + "..."
+
+        try:
+            with httpx.Client(timeout=60.0) as client:
+                response = client.post(
+                    "https://api.deepseek.com/v1/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {settings.DEEPSEEK_API_KEY}",
+                        "Content-Type": "application/json"
+                    },
+                    json={
+                        "model": "deepseek-chat",
+                        "messages": [
+                            {"role": "system", "content": "你是一个文本摘要助手。请对用户提供的文本生成简洁、准确的摘要。保留关键信息和要点，去除冗余内容。摘要应简明扼要。"},
+                            {"role": "user", "content": f"请总结以下文本：\n\n{content}"}
+                        ]
+                    }
+                )
+                response.raise_for_status()
+                result = response.json()
+                summary = result.get("choices", [{}])[0].get("message", {}).get("content", "")
+                return summary.strip() or "(生成摘要失败)"
+        except Exception as e:
+            logger.error(f"[text_summarize] 摘要失败: {e}")
+            return f"Error: 摘要失败: {e}"
+
+    @tool(description="翻译文本到目标语言。默认翻译为中文。", category="code")
+    def text_translate(self, content: str, target_language: Optional[str] = "中文") -> str:
+        """
+        翻译文本到目标语言，使用 DeepSeek。
+
+        Args:
+            content: 要翻译的文本
+            target_language: 目标语言，默认"中文"
+
+        Returns:
+            翻译后的文本
+        """
+        if not settings.DEEPSEEK_API_KEY:
+            return "Error: DEEPSEEK_API_KEY 未配置"
+
+        try:
+            with httpx.Client(timeout=60.0) as client:
+                response = client.post(
+                    "https://api.deepseek.com/v1/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {settings.DEEPSEEK_API_KEY}",
+                        "Content-Type": "application/json"
+                    },
+                    json={
+                        "model": "deepseek-chat",
+                        "messages": [
+                            {"role": "system", "content": f"你是一个翻译助手。请将用户提供的文本翻译为{target_language}。只返回翻译结果，不要添加任何解释。"},
+                            {"role": "user", "content": content}
+                        ]
+                    }
+                )
+                response.raise_for_status()
+                result = response.json()
+                translated = result.get("choices", [{}])[0].get("message", {}).get("content", "")
+                return translated.strip() or "(翻译失败)"
+        except Exception as e:
+            logger.error(f"[text_translate] 翻译失败: {e}")
+            return f"Error: 翻译失败: {e}"
+
+    @tool(description="根据提示词生成图片（文生图）。使用火山引擎 Doubao Seedream 5.0 模型。", category="code")
+    def image_generate(self, prompt: str, size: Optional[str] = "2K") -> str:
+        """
+        根据提示词生成图片，使用火山引擎 Doubao Seedream 5.0。
+
+        Args:
+            prompt: 图片生成提示词
+            size: 图片尺寸，默认"2K"
+
+        Returns:
+            生成的图片 URL
+        """
+        if not settings.DOUBAO_API_KEY:
+            return "Error: DOUBAO_API_KEY 未配置"
+
+        try:
+            with httpx.Client(timeout=120.0) as client:
+                response = client.post(
+                    "https://ark.cn-beijing.volces.com/api/v3/images/generations",
+                    headers={
+                        "Authorization": f"Bearer {settings.DOUBAO_API_KEY}",
+                        "Content-Type": "application/json"
+                    },
+                    json={
+                        "model": settings.DOUBAO_SEEDREAM_MODEL,
+                        "prompt": prompt,
+                        "size": size,
+                        "response_format": "url",
+                        "watermark": False
+                    }
+                )
+                response.raise_for_status()
+                result = response.json()
+                # Seedream 返回格式: {"data": [{"url": "https://..."}]}
+                images = result.get("data", [])
+                if images and images[0].get("url"):
+                    return images[0]["url"]
+                return f"Error: 未获取到图片 URL，响应: {json.dumps(result)}"
+        except Exception as e:
+            logger.error(f"[image_generate] 生成失败: {e}")
+            return f"Error: 图片生成失败: {e}"
+
+    @tool(description="将 HTML 内容写入 VFS 文件，返回文件路径。用于生成可预览的 HTML 页面。", category="code")
+    def html_render(self, content: str, filename: Optional[str] = None) -> str:
+        """
+        将 HTML 内容写入 VFS 文件，返回可访问的 URL。
+
+        Args:
+            content: HTML 内容
+            filename: 文件名（可选），默认自动生成
+
+        Returns:
+            文件路径
+        """
+        if not filename:
+            filename = f"render_{int(time.time())}.html"
+
+        path = f"html/{filename}"
+        return self.file_write(path, content)
+
+    # ========== Bash 工具 ==========
+
+    @tool(description='执行 bash 命令。支持：mkdir, ls, cat, grep, find, head, tail, wc, echo, pwd, cd, cp, mv, rm, python3（在沙箱中执行Python代码，支持 python3 -c "code" 单行执行和 python3 script.py 脚本执行，可访问 /workspace/ 目录下的文件）', category="code")
     def bash(self, command: str) -> str:
         """执行 bash 命令（委托给 VirtualFileSystem 或 Python 沙箱）"""
         stripped = command.strip()
@@ -424,6 +620,7 @@ class AgentToolsService:
 
         return output if output else "(无输出)"
 
+    @tool(description="在后台持续运行 Python 代码，返回 task_id", category="code")
     def python_background(self, code: str, name: str = None, port: int = None) -> str:
         """在后台持续运行 Python 代码"""
         if not hasattr(self, "_sandbox"):
@@ -440,6 +637,7 @@ class AgentToolsService:
 
         return f"OK: 后台任务已启动，task_id={task_id}"
 
+    @tool(description="列出所有后台 Python 任务", category="code")
     def python_task_list(self) -> str:
         """列出所有后台 Python 任务"""
         if not hasattr(self, "_sandbox"):
@@ -457,6 +655,7 @@ class AgentToolsService:
 
         return "\n".join(lines)
 
+    @tool(description="停止后台 Python 任务", category="code")
     def python_task_stop(self, task_id: str) -> str:
         """停止后台任务"""
         if not hasattr(self, "_sandbox"):
@@ -467,6 +666,7 @@ class AgentToolsService:
             return f"OK: 已停止任务 {task_id}"
         return f"Error: 停止任务失败或任务不存在"
 
+    @tool(description="获取后台 Python 任务的输出", category="code")
     def python_task_output(self, task_id: str, lines: int = 50) -> str:
         """获取后台任务输出"""
         if not hasattr(self, "_sandbox"):
@@ -477,6 +677,7 @@ class AgentToolsService:
 
     # ========== 搜索工具（三级架构） ==========
 
+    @tool(description="网页搜索，支持三级搜索服务: minimal(极简~1s原始结果) / advanced(高级~15s LLM总结) / research(研究~40s深度分析) / auto(自动选择)", category="web")
     async def web_search(
         self,
         query: str,
@@ -760,6 +961,7 @@ class AgentToolsService:
         """清空搜索缓存"""
         cls._search_cache.clear()
 
+    @tool(description="多引擎并行网页搜索，同时查询 Kimi + Bing CN + DuckDuckGo，聚合去重后返回，覆盖率更高", category="web")
     def multi_web_search(
         self,
         query: str,
@@ -1302,6 +1504,7 @@ class AgentToolsService:
 
     # ========== 模式切换 ==========
 
+    @tool(description="切换 Agent 工作模式", category="agent")
     def switch_mode(self, mode: str, reason: str = "") -> str:
         """切换 Agent 工作模式"""
         valid_modes = ["learning", "code"]
@@ -1381,6 +1584,7 @@ class AgentToolsService:
 
     # ========== 提醒工具 ==========
 
+    @tool(description="创建定时提醒，支持时间格式：HH:MM（如 07:30）、YYYY-MM-DD HH:MM（如 2024-04-08 09:00）、in N minutes", category="agent")
     def schedule_reminder(self, content: str, time_str: str) -> str:
         """
         创建定时提醒
@@ -1406,6 +1610,7 @@ class AgentToolsService:
         except Exception as e:
             return f"Error: 创建提醒失败: {e}"
 
+    @tool(description="列出用户所有待执行的定时提醒", category="agent")
     def list_reminders(self) -> str:
         """
         列出当前用户所有待执行的提醒
@@ -1425,6 +1630,7 @@ class AgentToolsService:
         except Exception as e:
             return f"Error: 查询提醒失败: {e}"
 
+    @tool(description="取消一个定时提醒", category="agent")
     def cancel_reminder(self, task_id: str) -> str:
         """
         取消提醒
@@ -1447,6 +1653,7 @@ class AgentToolsService:
         except Exception as e:
             return f"Error: 取消提醒失败: {e}"
 
+    @tool(description="列出所有可用的预置子Agent角色（代码审查、数据分析、内容创作等）", category="agent")
     def list_subagent_roles(self) -> str:
         """
         列出所有可用的预置子Agent角色
@@ -1734,6 +1941,7 @@ class AgentToolsService:
 
     # ========== 对话会话工具 ==========
 
+    @tool(description="为一段对话生成简洁的摘要", category="agent")
     def generate_summary(self, messages_json: str) -> str:
         """
         生成会话摘要
@@ -1790,6 +1998,7 @@ class AgentToolsService:
         except Exception as e:
             return f"Error generating summary: {e}"
 
+    @tool(description="结束当前对话并保存会话上下文到数据库。无需任何参数", category="agent")
     def end_conversation(self, messages_json: str = None, summary: str = None) -> str:
         """
         结束当前会话，自动存档（无参数版本）
@@ -2015,6 +2224,7 @@ class AgentToolsService:
         """
         return len(messages_json) // 2
 
+    @tool(description="列出用户的历史会话，包含话题和摘要信息", category="agent")
     def list_conversations(self) -> str:
         """
         列出当前用户的所有保存的对话会话
@@ -2051,6 +2261,7 @@ class AgentToolsService:
         except Exception as e:
             return f"Error: 查询会话失败: {e}"
 
+    @tool(description="加载指定会话ID的历史对话上下文", category="agent")
     def load_conversation(self, session_id: str) -> str:
         """
         根据会话ID加载对话
@@ -2131,6 +2342,7 @@ class AgentToolsService:
         except Exception as e:
             return f"Error: 恢复会话失败: {e}"
 
+    @tool(description="搜索历史会话，根据关键词查找相关的会话记录", category="agent")
     def search_sessions(self, query: str) -> str:
         """
         搜索历史会话
@@ -2338,6 +2550,7 @@ class AgentToolsService:
 
     # ========== Vision Sub-agent 工具 ==========
 
+    @tool(description="启动子Agent处理任务。通用问题解决工具，支持文本和图片输入。model支持\"auto\"智能推荐。详见 /public/feclaw/tools/spawn_subagent.md", category="agent")
     def spawn_subagent(
         self,
         model: str,
@@ -2707,6 +2920,7 @@ class AgentToolsService:
         except Exception as e:
             return f"Error: 读取日志失败: {e}"
 
+    @tool(description="创建文件分享链接", category="file")
     def create_share_link(
         self,
         path: str,
@@ -2744,6 +2958,7 @@ class AgentToolsService:
 
         return result["url"]
 
+    @tool(description="生成一次性登录码（用于登录静态网站文件管理器）。当用户想要访问工作区文件管理界面时调用此工具。", category="agent")
     def generate_totp(self, description: str = "登录文件管理器") -> str:
         """
         生成一次性登录码（用于登录静态网站文件管理器）
@@ -2812,6 +3027,7 @@ class AgentToolsService:
         finally:
             db.close()
 
+    @tool(description="自动分析用户输入并在需要时建议加载相关会话（内部使用）", category="agent")
     def auto_suggest_session(self, user_input: str) -> str:
         """
         自动分析用户意图并建议加载相关会话

@@ -2,7 +2,7 @@
 AgentProfile 数据模型
 """
 from datetime import datetime
-from sqlalchemy import Column, Integer, String, DateTime, Boolean
+from sqlalchemy import Column, Integer, String, Text, DateTime, Boolean
 from models.database import Base
 
 
@@ -23,6 +23,7 @@ class AgentProfile(Base):
     status = Column(String(20), default="pending")  # pending | initialized | suspended
     is_default = Column(Boolean, default=False)  # 是否为用户的默认 Agent
     permissions = Column(String(255), default="chat,upload,session")  # 权限列表（逗号分隔）
+    system_prompt = Column(Text, nullable=True)  # 自定义系统提示词模板
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, nullable=True, onupdate=datetime.utcnow)
     initialized_at = Column(DateTime, nullable=True)

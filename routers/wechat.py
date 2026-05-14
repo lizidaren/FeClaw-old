@@ -738,13 +738,14 @@ async def setup_message_handler():
 
             # 如果是图片但没有 image_url，检查是否有 media 信息可以下载
             if is_image:
-                # ALWAYS save msg dict to pickle for offline debugging, FIRST THING
-                try:
-                    with open('/tmp/wechat_image_msg.pkl', 'wb') as f:
-                        pickle.dump(msg, f)
-                    print(f"[WeChat] Pickled msg to /tmp/wechat_image_msg.pkl, content_type={msg.get('content_type')}", flush=True)
-                except Exception as e:
-                    print(f"[WeChat] Pickle failed: {e}", flush=True)
+                # Debug: save msg dict to pickle for offline debugging (gated by env var)
+                if os.environ.get("FECLAW_DEBUG_PICKLE"):
+                    try:
+                        with open('/tmp/wechat_image_msg.pkl', 'wb') as f:
+                            pickle.dump(msg, f)
+                        print(f"[WeChat] Pickled msg to /tmp/wechat_image_msg.pkl, content_type={msg.get('content_type')}", flush=True)
+                    except Exception as e:
+                        print(f"[WeChat] Pickle failed: {e}", flush=True)
 
                 if not image_url:
                     media_info = msg.get("_media_info")
@@ -1292,18 +1293,14 @@ async def setup_message_handler():
         为已初始化的用户生成打招呼消息
         """
         try:
-            # 读取用户信息（优先从 VFS/COS，fallback 到本地）
-            workspace_root = get_user_workspace_root(user_id)
+            # 读取用户信息（从 VFS/COS）
             from services.virtual_filesystem import VirtualFileSystem
             vfs = VirtualFileSystem(user_id=str(user_id))
             user_content = vfs.cat('/workspace/agent/user.md')
-            if not user_content:
-                user_path = os.path.join(workspace_root, "agent", "user.md")
-                if os.path.exists(user_path):
-                    with open(user_path, "r", encoding="utf-8") as f:
-                        user_content = f.read().strip()
-            else:
+            if user_content and not user_content.startswith("Error"):
                 user_content = user_content.strip()
+            else:
+                user_content = ""
 
             # 构建打招呼 prompt（动态使用 soul/identity 配置）
             has_personality = soul_content or identity_content

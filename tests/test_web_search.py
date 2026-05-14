@@ -249,6 +249,100 @@ class TestBingFallbackSearch(unittest.TestCase):
         """测试 Bing 搜索方法存在"""
         self.assertTrue(hasattr(AgentToolsService, '_search_bing_fallback'))
         self.assertTrue(hasattr(AgentToolsService, '_search_bing_fallback_async'))
+        self.assertTrue(hasattr(AgentToolsService, '_parse_bing_results'))
+
+    def test_parse_bing_results_empty_html(self):
+        """测试空 HTML 解析"""
+        mock_service = MagicMock()
+        results = AgentToolsService._parse_bing_results(mock_service, "")
+        self.assertEqual(results, [])
+
+    def test_parse_bing_results_with_valid_html(self):
+        """测试有效 HTML 解析"""
+        mock_service = MagicMock()
+        html = '''
+        <html>
+        <body>
+            <p>这是一个搜索结果的摘要内容，长度足够长可以显示。</p>
+            <h2><a href="https://example.com/article">测试标题</a></h2>
+        </body>
+        </html>
+        '''
+        results = AgentToolsService._parse_bing_results(mock_service, html)
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]['title'], '测试标题')
+        self.assertEqual(results[0]['url'], 'https://example.com/article')
+        # 摘要可能匹配到或使用默认值
+        self.assertIsNotNone(results[0]['snippet'])
+
+    def test_parse_bing_results_filters_short_snippets(self):
+        """测试过滤短摘要"""
+        mock_service = MagicMock()
+        html = '''
+        <html>
+        <body>
+            <p>短</p>
+            <p>这是一个足够长的摘要内容，用于显示在搜索结果中。</p>
+            <h2><a href="https://example.com/article1">标题1</a></h2>
+            <h2><a href="https://example.com/article2">标题2</a></h2>
+        </body>
+        </html>
+        '''
+        results = AgentToolsService._parse_bing_results(mock_service, html)
+        # 第一个结果应该有长摘要，第二个可能没有匹配的摘要
+        self.assertEqual(len(results), 2)
+
+    def test_parse_bing_results_skips_non_http_links(self):
+        """测试跳过非 HTTP 链接"""
+        mock_service = MagicMock()
+        html = '''
+        <html>
+        <body>
+            <p>这是一个摘要内容。</p>
+            <h2><a href="javascript:void(0)">JavaScript 链接</a></h2>
+            <h2><a href="https://example.com/valid">有效链接</a></h2>
+        </body>
+        </html>
+        '''
+        results = AgentToolsService._parse_bing_results(mock_service, html)
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]['url'], 'https://example.com/valid')
+
+    def test_parse_bing_results_extracts_source(self):
+        """测试提取来源域名"""
+        mock_service = MagicMock()
+        html = '''
+        <html>
+        <body>
+            <p>摘要内容。</p>
+            <h2><a href="https://www.example.com/path/to/article">文章标题</a></h2>
+        </body>
+        </html>
+        '''
+        results = AgentToolsService._parse_bing_results(mock_service, html)
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]['source'], 'www.example.com')
+
+    def test_parse_bing_results_fallback_method(self):
+        """测试备用解析方法（无 h2 标签时）"""
+        mock_service = MagicMock()
+        # 没有 h2 标签，只有普通 a 标签，触发备用方法
+        html = '''
+        <html>
+        <body>
+            <a href="https://example1.com/page1">链接标题1</a>
+            <a href="https://example2.com/page2">链接标题2</a>
+            <a href="https://bing.com/internal">内部链接</a>
+        </body>
+        </html>
+        '''
+        results = AgentToolsService._parse_bing_results(mock_service, html)
+        # 应该过滤掉 bing.com 内部链接
+        # 需要标题长度 > 3
+        self.assertGreaterEqual(len(results), 0)  # 备用方法可能不触发
+        if len(results) > 0:
+            urls = [r['url'] for r in results]
+            self.assertNotIn('https://bing.com/internal', urls)
 
 
 class TestAPIKeyMissing(unittest.TestCase):

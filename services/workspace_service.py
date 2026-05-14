@@ -15,12 +15,6 @@ from services.storage_service import get_storage_service
 from services.virtual_filesystem import VirtualFileSystem
 
 
-# 工作区根目录
-WORKSPACE_ROOT = os.path.expanduser("~/feclaw_workspaces")
-
-# 确保根目录存在
-os.makedirs(WORKSPACE_ROOT, exist_ok=True)
-
 # 默认模板文件内容
 DEFAULT_SOUL = """# Agent人格
 
@@ -53,9 +47,31 @@ DEFAULT_MEMORY_HEADER = """# 长期记忆
 """
 
 
+def _get_vfs_for_user(user_id: str) -> VirtualFileSystem:
+    """获取用户的 VFS 实例"""
+    return VirtualFileSystem(user_id=str(user_id))
+
+
+def _get_agent_hash_for_user(user_id: str) -> Optional[str]:
+    """获取用户的默认 Agent hash"""
+    db = SessionLocal()
+    try:
+        agent = db.query(AgentProfile).filter(
+            AgentProfile.user_id == int(user_id),
+            AgentProfile.is_default == True
+        ).first()
+        if not agent:
+            agent = db.query(AgentProfile).filter(
+                AgentProfile.user_id == int(user_id)
+            ).first()
+        return agent.hash if agent else None
+    finally:
+        db.close()
+
+
 def get_agent_workspace_root(agent_hash: str) -> str:
-    """获取 Agent 工作区根目录"""
-    return os.path.join(WORKSPACE_ROOT, "agents", agent_hash)
+    """获取 Agent 工作区根目录（向后兼容，返回 COS 前缀信息）"""
+    return get_agent_workspace_cos_prefix(agent_hash)
 
 
 def get_agent_workspace_cos_prefix(agent_hash: str) -> str:
@@ -64,25 +80,8 @@ def get_agent_workspace_cos_prefix(agent_hash: str) -> str:
 
 
 def get_user_workspace_root(user_id: str) -> str:
-    """获取用户工作区根目录（向后兼容，使用默认 Agent）"""
-    db = SessionLocal()
-    try:
-        # 查找用户的默认 Agent
-        agent = db.query(AgentProfile).filter(
-            AgentProfile.user_id == int(user_id),
-            AgentProfile.is_default == True
-        ).first()
-        if not agent:
-            # 如果没有默认 Agent，查找任意一个
-            agent = db.query(AgentProfile).filter(
-                AgentProfile.user_id == int(user_id)
-            ).first()
-        if agent:
-            return get_agent_workspace_root(agent.hash)
-        # 最后回退到旧的 user_id 路径
-        return os.path.join(WORKSPACE_ROOT, str(user_id))
-    finally:
-        db.close()
+    """获取用户工作区根目录（返回 COS 前缀，向后兼容）"""
+    return get_user_workspace_cos_prefix(user_id)
 
 
 def get_user_workspace_cos_prefix(user_id: str) -> str:
@@ -112,22 +111,22 @@ def get_user_workspace_db(user_id: str, db: Session) -> Optional[UserWorkspace]:
 def init_user_workspace(user_id: str, db: Session) -> UserWorkspace:
     """
     初始化用户工作区
-    创建目录结构和必要的文件
+    通过 VFS 在 COS 上创建目录结构和必要的文件
     """
     user_id = str(user_id)
-    workspace_root = get_user_workspace_root(user_id)
+    vfs = _get_vfs_for_user(user_id)
 
-    # 创建目录结构
+    # 通过 VFS 创建目录结构
     directories = [
-        os.path.join(workspace_root, "agent"),
-        os.path.join(workspace_root, "agent", "memory"),
-        os.path.join(workspace_root, "workspace", "tmp"),
-        os.path.join(workspace_root, "workspace", "code"),
-        os.path.join(workspace_root, "public"),
+        "agent",
+        "agent/memory",
+        "workspace/tmp",
+        "workspace/code",
+        "public",
     ]
 
     for directory in directories:
-        os.makedirs(directory, exist_ok=True)
+        vfs.mkdir(f"/workspace/{directory}", parents=True)
 
     # 创建默认文件
     _ensure_agent_files(user_id, db)
@@ -187,54 +186,65 @@ def _ensure_agent_files(user_id: str, db: Session) -> dict:
 def get_user_workspace(user_id: str) -> dict:
     """
     获取用户工作区信息
-    返回工作区根目录和子目录结构
+    通过 VFS 返回工作区目录结构
     """
     user_id = str(user_id)
-    workspace_root = get_user_workspace_root(user_id)
+    cos_prefix = get_user_workspace_cos_prefix(user_id)
 
-    if not os.path.exists(workspace_root):
-        return {
-            "user_id": user_id,
-            "workspace_root": workspace_root,
-            "exists": False,
-            "directories": [],
-        }
-
-    # 列出目录结构
+    # 通过 VFS 列出 /workspace/ 下的目录结构
+    vfs = _get_vfs_for_user(user_id)
     directories = []
-    for root, dirs, files in os.walk(workspace_root):
-        for d in dirs:
-            rel_path = os.path.relpath(os.path.join(root, d), workspace_root)
-            directories.append(rel_path)
+
+    try:
+        # 使用 VFS 列出顶层目录
+        vfs._dir_cache = {}  # 清除缓存以确保最新结果
+        ls_output = vfs.ls("/workspace/", show_all=False, long_format=False)
+        if ls_output:
+            for name in ls_output.split("  "):
+                name = name.rstrip("/")
+                if name and name != "agent":
+                    # 只返回 workspace 和 public 等顶层目录
+                    pass
+        # 使用 find 获取所有目录
+        dirs_output = vfs.find("/workspace/", find_type="d")
+        if dirs_output:
+            directories = [d for d in dirs_output.split("\n") if d]
+    except Exception as e:
+        pass
+
+    exists = len(directories) > 0
 
     return {
         "user_id": user_id,
-        "workspace_root": workspace_root,
-        "exists": True,
+        "workspace_root": cos_prefix,
+        "exists": exists,
         "directories": sorted(directories),
     }
 
 
 def sync_daily_memory_to_memory(user_id: str, db: Session) -> dict:
     """
-    合并 memory/*.md → memory.md
+    合并 memory/*.md → memory.md（通过 VFS/COS）
     将每日记忆文件合并到长期记忆文件
     """
     user_id = str(user_id)
-    workspace_root = get_user_workspace_root(user_id)
-    memory_dir = os.path.join(workspace_root, "agent", "memory")
-    memory_file = os.path.join(workspace_root, "agent", "memory.md")
+    vfs = _get_vfs_for_user(user_id)
 
-    if not os.path.exists(memory_dir):
-        return {
-            "user_id": user_id,
-            "status": "error",
-            "message": "memory directory not found",
-        }
+    memory_dir_path = "/workspace/agent/memory"
+    memory_file_path = "/workspace/agent/memory.md"
 
-    # 获取所有每日记忆文件
-    daily_files = glob.glob(os.path.join(memory_dir, "*.md"))
-    daily_files = [f for f in daily_files if os.path.basename(f) != "memory.md"]
+    # 列出记忆目录下的文件
+    try:
+        dir_listing = vfs.ls(memory_dir_path, show_all=False)
+        daily_files = []
+        if dir_listing:
+            for entry in dir_listing.split("  "):
+                name = entry.strip().rstrip("/")
+                if name and name.endswith(".md") and name != "memory.md":
+                    daily_files.append(name)
+    except:
+        daily_files = []
+
     daily_files.sort()
 
     if not daily_files:
@@ -247,24 +257,24 @@ def sync_daily_memory_to_memory(user_id: str, db: Session) -> dict:
 
     # 读取现有长期记忆内容
     existing_content = ""
-    if os.path.exists(memory_file):
-        with open(memory_file, "r", encoding="utf-8") as f:
-            existing_content = f.read()
+    existing = vfs.cat(memory_file_path)
+    if existing and not existing.startswith("Error"):
+        existing_content = existing
 
     # 构建合并后的内容
     merged_content = existing_content.rstrip() + "\n\n" if existing_content else DEFAULT_MEMORY_HEADER
 
     # 添加新的每日记忆
     merged_content += "\n## 合并的记忆\n"
-    for daily_file in daily_files:
-        date_str = os.path.basename(daily_file).replace(".md", "")
-        with open(daily_file, "r", encoding="utf-8") as f:
-            daily_content = f.read()
-        merged_content += f"\n### {date_str}\n{daily_content}\n"
+    for daily_name in daily_files:
+        date_str = daily_name.replace(".md", "")
+        daily_path = f"{memory_dir_path}/{daily_name}"
+        daily_content = vfs.cat(daily_path)
+        if daily_content and not daily_content.startswith("Error"):
+            merged_content += f"\n### {date_str}\n{daily_content}\n"
 
     # 写入合并后的记忆
-    with open(memory_file, "w", encoding="utf-8") as f:
-        f.write(merged_content)
+    vfs.echo(merged_content, memory_file_path, append=False)
 
     # 更新数据库同步时间
     workspace = get_user_workspace_db(user_id, db)
@@ -276,68 +286,70 @@ def sync_daily_memory_to_memory(user_id: str, db: Session) -> dict:
         "user_id": user_id,
         "status": "success",
         "merged_count": len(daily_files),
-        "merged_files": [os.path.basename(f) for f in daily_files],
+        "merged_files": daily_files,
     }
 
 
 def list_memory_files(user_id: str) -> List[dict]:
     """
-    列出用户的所有记忆文件
+    列出用户的所有记忆文件（通过 VFS/COS）
     """
     user_id = str(user_id)
-    workspace_root = get_user_workspace_root(user_id)
-    memory_dir = os.path.join(workspace_root, "agent", "memory")
+    vfs = _get_vfs_for_user(user_id)
 
-    if not os.path.exists(memory_dir):
-        return []
-
+    memory_dir = "/workspace/agent/memory"
     files = []
-    for f in glob.glob(os.path.join(memory_dir, "*.md")):
-        stat = os.stat(f)
-        files.append({
-            "name": os.path.basename(f),
-            "path": f,
-            "size": stat.st_size,
-            "modified_at": datetime.fromtimestamp(stat.st_mtime).isoformat(),
-        })
+
+    try:
+        dir_listing = vfs.ls(memory_dir, show_all=False)
+        if dir_listing:
+            for entry in dir_listing.split("  "):
+                name = entry.strip().rstrip("/")
+                if name and name.endswith(".md"):
+                    files.append({
+                        "name": name,
+                        "path": f"{memory_dir}/{name}",
+                        "size": 0,
+                        "modified_at": datetime.utcnow().isoformat(),
+                    })
+    except Exception:
+        pass
 
     return sorted(files, key=lambda x: x["name"])
 
 
 def get_memory_content(user_id: str, filename: Optional[str] = None) -> str:
     """
-    获取记忆文件内容
+    获取记忆文件内容（通过 VFS/COS）
     如果 filename 为 None，返回 memory.md 内容
     """
     user_id = str(user_id)
-    workspace_root = get_user_workspace_root(user_id)
+    vfs = _get_vfs_for_user(user_id)
 
     if filename:
-        memory_file = os.path.join(workspace_root, "agent", "memory", filename)
+        memory_path = f"/workspace/agent/memory/{filename}"
     else:
-        memory_file = os.path.join(workspace_root, "agent", "memory.md")
+        memory_path = "/workspace/agent/memory.md"
 
-    if not os.path.exists(memory_file):
-        return ""
-
-    with open(memory_file, "r", encoding="utf-8") as f:
-        return f.read()
+    content = vfs.cat(memory_path)
+    if content and not content.startswith("Error"):
+        return content
+    return ""
 
 
 def is_workspace_initialized(user_id: str) -> bool:
     """
-    检查用户工作区是否已初始化
+    检查用户工作区是否已初始化（通过 VFS/COS）
     通过检查 memory.md 是否只包含默认内容来判断
     """
     user_id = str(user_id)
-    workspace_root = get_user_workspace_root(user_id)
-    memory_file = os.path.join(workspace_root, "agent", "memory.md")
+    vfs = _get_vfs_for_user(user_id)
 
-    if not os.path.exists(memory_file):
+    content = vfs.cat("/workspace/agent/memory.md")
+    if not content or content.startswith("Error"):
         return False
 
-    with open(memory_file, "r", encoding="utf-8") as f:
-        content = f.read().strip()
+    content = content.strip()
 
     # 如果只包含默认 header 内容，则认为未初始化
     default_stripped = DEFAULT_MEMORY_HEADER.strip()
@@ -348,8 +360,8 @@ def is_workspace_initialized(user_id: str) -> bool:
 
 
 def get_workspace_dir(user_id: str) -> str:
-    """获取用户 workspace 目录路径"""
-    return os.path.join(get_user_workspace_root(str(user_id)), "workspace")
+    """获取用户 workspace COS 路径"""
+    return get_user_workspace_cos_prefix(str(user_id))
 
 
 def list_workspace_files(user_id: str) -> List[dict]:

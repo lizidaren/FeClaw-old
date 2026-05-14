@@ -6,6 +6,8 @@ Agent 核心服务
 import os
 import json
 import logging
+import asyncio
+import threading
 from datetime import datetime
 from typing import List, Dict, Any, Optional, Tuple, AsyncGenerator
 
@@ -23,10 +25,12 @@ CONTEXT_LIMIT = 110000
 
 
 class AgentService:
+    _memory_lock = threading.Lock()
+
     def __init__(self, agent_hash: str):
         """
         初始化 Agent 服务
-        
+
         Args:
             agent_hash: Agent 的 4 位 hash
         """
@@ -35,7 +39,7 @@ class AgentService:
         self._agent_profile = None
         self.tools = AgentToolsService(agent_hash)
         self.workspace_root = get_agent_workspace_root(agent_hash)
-        self._skip_compact = False  # 防止 pre_compact_memory_save 递归调用 compact
+        self._skip_compact = False  # 防止 pre_compact 递归调用 compact
     
     @property
     def user_id(self) -> str:
@@ -96,6 +100,14 @@ class AgentService:
     async def chat_with_tools(self, messages: List[Dict]) -> AsyncGenerator[Step, None]:
         """带工具调用的对话（流式），使用 DeepSeek function calling，逐token yield"""
         MAX_TOOL_ROUNDS = 50
+
+        # 0. 检查 Agent 状态
+        if self.agent_profile.status == "pending":
+            yield Step(step_type="error", content=f"Agent #{self.agent_hash} 尚未初始化，请先通过控制台初始化")
+            return
+        if self.agent_profile.status == "suspended":
+            yield Step(step_type="error", content=f"Agent #{self.agent_hash} 已被暂停")
+            return
 
         # 1. 检查是否需要压缩（跳过内部调用，防止递归）
         total_tokens = self._estimate_tokens(messages)
@@ -162,8 +174,14 @@ class AgentService:
                 except json.JSONDecodeError:
                     args = {}
 
-                # 执行工具
-                tool_result = self.execute_tool(func_name, args)
+                # 执行工具（带超时控制）
+                try:
+                    tool_result = await asyncio.wait_for(
+                        self.execute_tool(func_name, args),
+                        timeout=120
+                    )
+                except asyncio.TimeoutError:
+                    tool_result = f"Error: 工具 {func_name} 执行超时"
 
                 # 发送工具结果步骤（简洁提示）
                 result_preview = tool_result[:200] + "..." if len(tool_result) > 200 else tool_result
@@ -186,17 +204,14 @@ class AgentService:
         yield Step(step_type="final", content="抱歉，工具调用次数过多，请简化请求。")
 
     def _estimate_tokens(self, messages: List[Dict]) -> int:
-        """简单估算 token 数量（按字符数/4 估算）"""
-        total = 0
-        for msg in messages:
-            total += len(json.dumps(msg)) // 4
-        return total
+        from services.llm_service import llm_service
+        return llm_service.estimate_tokens(messages)
 
     async def _compact_context(self, messages: List[Dict]) -> List[Dict]:
         """压缩上下文：使用 MessageCompactor 保留最近 N 轮 + 历史摘要
 
         流程：
-        1. 调用 pre_compact_memory_save() 要求 Agent 保存重要信息到 memory/
+        1. 调用 pre_compact 要求 Agent 保存重要信息到工作目录
         2. 对历史消息分组并生成 LLM 摘要
         3. 组装结果
         """
@@ -218,18 +233,13 @@ class AgentService:
         return compressed
 
     def _append_to_memory(self, content: str):
-        """追加内容到 memory.md"""
-        memory_file = os.path.join(self.workspace_root, "agent", "memory.md")
-        try:
-            os.makedirs(os.path.dirname(memory_file), exist_ok=True)
-            existing = ""
-            if os.path.exists(memory_file):
-                with open(memory_file, "r", encoding="utf-8") as f:
-                    existing = f.read()
-            with open(memory_file, "w", encoding="utf-8") as f:
-                f.write(existing + content)
-        except Exception as e:
-            logger.error(f"[AgentService] 追加记忆失败: {e}")
+        """追加内容到 memory.md（通过 VFS，线程安全）"""
+        with self._memory_lock:
+            # 通过 VFS 写入，确保 ChatService 的 system prompt 能读到记忆
+            try:
+                self.tools._vfs.echo(content, '/workspace/agent/memory.md', append=True)
+            except Exception as e:
+                logger.error(f"[AgentService] VFS 记忆追加失败: {e}")
 
     def _build_tools_prompt(self) -> str:
         """构建工具使用提示"""
@@ -245,326 +255,59 @@ class AgentService:
 7. 切换模式: `switch_mode(mode="learning|code")`
 8. 启动子Agent: `spawn_subagent(model="模型名", reasoning_effort="思考强度", task="任务描述", image_path="可选图片路径")`
 9. 创建分享链接: `create_share_link(path="文件路径", mode="share")`
-10. 保存记忆: `memory_save(content="记忆内容", section_title="标题")`
+10. 编辑文件: `edit(path="文件路径", old_string="旧内容", new_string="新内容")`
 
 注意：
 - 文件操作限制在 workspace 目录内
 - 不能操作 agent/ 目录
 - bash 命令有白名单限制
-- memory_save 用于保存重要信息到每日记忆，确保跨会话连续性
+- edit 用于精确替换文件中的字符串内容
 """
 
     def _get_tool_definitions(self) -> List[Dict]:
-        """返回工具定义列表（用于 OpenAI 格式的 function calling）"""
-        return [
-            {
-                "type": "function",
-                "function": {
-                    "name": "file_read",
-                    "description": "读取 workspace 目录下的文件",
-                    "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}
-                }
-            },
-            {
-                "type": "function",
-                "function": {
-                    "name": "file_write",
-                    "description": "写入内容到 workspace 目录下的文件",
-                    "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}}, "required": ["path", "content"]}
-                }
-            },
-            {
-                "type": "function",
-                "function": {
-                    "name": "file_list",
-                    "description": "列出 workspace 目录下的文件",
-                    "parameters": {"type": "object", "properties": {"dir": {"type": "string"}}}
-                }
-            },
-            {
-                "type": "function",
-                "function": {
-                    "name": "file_delete",
-                    "description": "删除 workspace 目录下的文件（禁止删除 agent/ 目录）",
-                    "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}
-                }
-            },
-            {
-                "type": "function",
-                "function": {
-                    "name": "bash",
-                    "description": "执行 bash 命令。支持：mkdir, ls, cat, grep, find, head, tail, wc, echo, pwd, cd, cp, mv, rm, python3（在沙箱中执行Python代码，支持 python3 -c \"code\" 单行执行和 python3 script.py 脚本执行，可访问 /workspace/ 目录下的文件）",
-                    "parameters": {"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]}
-                }
-            },
-            {
-                "type": "function",
-                "function": {
-                    "name": "python_background",
-                    "description": "在后台持续运行 Python 代码，返回 task_id",
-                    "parameters": {"type": "object", "properties": {"code": {"type": "string", "description": "Python 代码"}, "name": {"type": "string", "description": "任务名称（可选）"}, "port": {"type": "number", "description": "监听端口（可选）"}}, "required": ["code"]}
-                }
-            },
-            {
-                "type": "function",
-                "function": {
-                    "name": "python_task_list",
-                    "description": "列出所有后台 Python 任务",
-                    "parameters": {"type": "object", "properties": {}}
-                }
-            },
-            {
-                "type": "function",
-                "function": {
-                    "name": "python_task_stop",
-                    "description": "停止后台 Python 任务",
-                    "parameters": {"type": "object", "properties": {"task_id": {"type": "string", "description": "任务ID"}}, "required": ["task_id"]}
-                }
-            },
-            {
-                "type": "function",
-                "function": {
-                    "name": "python_task_output",
-                    "description": "获取后台 Python 任务的输出",
-                    "parameters": {"type": "object", "properties": {"task_id": {"type": "string", "description": "任务ID"}, "lines": {"type": "number", "description": "输出行数，默认50"}}, "required": ["task_id"]}
-                }
-            },
-            {
-                "type": "function",
-                "function": {
-                    "name": "web_search",
-                    "description": "网页搜索，支持三级搜索服务: minimal(极简~1s原始结果) / advanced(高级~15s LLM总结) / research(研究~40s深度分析) / auto(自动选择)",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "query": {"type": "string", "description": "搜索关键词"},
-                            "level": {"type": "string", "enum": ["minimal", "advanced", "research", "auto"], "description": "搜索级别，默认 auto"}
-                        },
-                        "required": ["query"]
-                    }
-                }
-            },
-            # 暂时注释掉 multi_web_search，保留三级搜索 web_search
-            # {
-            #     "type": "function",
-            #     "function": {
-            #         "name": "multi_web_search",
-            #         "description": "多引擎并行网页搜索，同时查询 Kimi + Bing CN + DuckDuckGo，聚合去重后返回，覆盖率更高",
-            #         "parameters": {"type": "object", "properties": {"query": {"type": "string", "description": "搜索关键词"}, "count": {"type": "number", "description": "返回结果数量上限，默认8"}}, "required": ["query"]}
-            #     }
-            # },
-            {
-                "type": "function",
-                "function": {
-                    "name": "switch_mode",
-                    "description": "切换 Agent 工作模式",
-                    "parameters": {"type": "object", "properties": {"mode": {"type": "string", "enum": ["learning", "code"]}, "reason": {"type": "string"}}, "required": ["mode"]}
-                }
-            },
-            {
-                "type": "function",
-                "function": {
-                    "name": "schedule_reminder",
-                    "description": "创建定时提醒，支持时间格式：HH:MM（如 07:30）、YYYY-MM-DD HH:MM（如 2024-04-08 09:00）、in N minutes",
-                    "parameters": {"type": "object", "properties": {"content": {"type": "string", "description": "提醒内容"}, "time_str": {"type": "string", "description": "时间字符串，如 07:30、2024-04-08 09:00、in 30 minutes"}}, "required": ["content", "time_str"]}
-                }
-            },
-            {
-                "type": "function",
-                "function": {
-                    "name": "list_reminders",
-                    "description": "列出用户所有待执行的定时提醒",
-                    "parameters": {"type": "object", "properties": {}}
-                }
-            },
-            {
-                "type": "function",
-                "function": {
-                    "name": "cancel_reminder",
-                    "description": "取消一个定时提醒",
-                    "parameters": {"type": "object", "properties": {"task_id": {"type": "string", "description": "提醒任务的ID"}}, "required": ["task_id"]}
-                }
-            },
-            {
-                "type": "function",
-                "function": {
-                    "name": "end_conversation",
-                    "description": "结束当前对话并保存会话上下文到数据库。无需任何参数",
-                    "parameters": {"type": "object", "properties": {}}
-                }
-            },
-            {
-                "type": "function",
-                "function": {
-                    "name": "memory_save",
-                    "description": "保存重要信息到每日记忆文件（memory/YYYY-MM-DD.md）。用于在上下文压缩前保存关键内容，确保跨会话连续性。建议保存：当前任务进展、已完成决策、重要工具调用结果。",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "content": {"type": "string", "description": "要保存的记忆内容"},
-                            "section_title": {"type": "string", "description": "小节标题（可选），如 '当前状态'、'已完成工作'"}
-                        },
-                        "required": ["content"]
-                    }
-                }
-            },
-            {
-                "type": "function",
-                "function": {
-                    "name": "list_conversations",
-                    "description": "列出用户的历史会话，包含话题和摘要信息",
-                    "parameters": {"type": "object", "properties": {}}
-                }
-            },
-            {
-                "type": "function",
-                "function": {
-                    "name": "load_conversation",
-                    "description": "加载指定会话ID的历史对话上下文",
-                    "parameters": {"type": "object", "properties": {"session_id": {"type": "string", "description": "会话ID"}}, "required": ["session_id"]}
-                }
-            },
-            {
-                "type": "function",
-                "function": {
-                    "name": "generate_summary",
-                    "description": "为一段对话生成简洁的摘要",
-                    "parameters": {"type": "object", "properties": {"messages_json": {"type": "string", "description": "JSON序列化的消息列表"}}, "required": ["messages_json"]}
-                }
-            },
-            # 暂时注释掉 analyze_intent，容易误用
-            # {
-            #     "type": "function",
-            #     "function": {
-            #         "name": "analyze_intent",
-            #         "description": "分析用户输入意图，判断是否想继续某个之前的会话",
-            #         "parameters": {"type": "object", "properties": {"user_input": {"type": "string", "description": "用户当前输入"}}, "required": ["user_input"]}
-            #     }
-            # },
-            {
-                "type": "function",
-                "function": {
-                    "name": "search_sessions",
-                    "description": "搜索历史会话，根据关键词查找相关的会话记录",
-                    "parameters": {"type": "object", "properties": {"query": {"type": "string", "description": "搜索关键词"}}, "required": ["query"]}
-                }
-            },
-            {
-                "type": "function",
-                "function": {
-                    "name": "auto_suggest_session",
-                    "description": "自动分析用户输入并在需要时建议加载相关会话（内部使用）",
-                    "parameters": {"type": "object", "properties": {"user_input": {"type": "string", "description": "用户当前输入"}}, "required": ["user_input"]}
-                }
-            },
-            {
-                "type": "function",
-                "function": {
-                    "name": "spawn_subagent",
-                    "description": "启动子Agent处理任务。通用问题解决工具，支持文本和图片输入。model支持\"auto\"智能推荐。详见 /public/feclaw/tools/spawn_subagent.md",
-                    "parameters": {"type": "object", "properties": {"model": {"type": "string", "description": "模型: \"auto\"(智能推荐) 或 doubao-lite(快速) 或 doubao-pro(复杂任务)。传入\"auto\"会根据任务关键词自动选择最优模型"}, "reasoning_effort": {"type": "string", "description": "思考强度: high/medium/low 或 null（model=\"auto\"时会自动设置）"}, "task": {"type": "string", "description": "任务描述"}, "image_path": {"type": "string", "description": "VFS图片路径（可选）"}, "custom_system_prompt": {"type": "string", "description": "自定义系统提示词（可选）"}, "preset_role": {"type": "string", "description": "预置角色: code_review/data_analysis等（可选）"}, "timeout_seconds": {"type": "integer", "description": "超时时间（秒），默认600秒。简单任务可设60-120秒"}, "max_retries": {"type": "integer", "description": "最大重试次数，默认0。网络不稳定时可设1-2"}, "include_stats": {"type": "boolean", "description": "是否在结果中包含执行统计（耗时、模型等），默认false"}, "summarize_output": {"type": "boolean", "description": "是否对超长输出自动生成摘要，默认false。输出超过2000字符时自动生成精简摘要，节省上下文空间"}}, "required": ["model", "reasoning_effort", "task"]}
-                }
-            },
-            {
-                "type": "function",
-                "function": {
-                    "name": "list_subagent_roles",
-                    "description": "列出所有可用的预置子Agent角色（代码审查、数据分析、内容创作等）",
-                    "parameters": {"type": "object", "properties": {}}
-                }
-            },
-            {
-                "type": "function",
-                "function": {
-                    "name": "create_share_link",
-                    "description": "创建文件分享链接",
-                    "parameters": {"type": "object", "properties": {"path": {"type": "string", "description": "VFS文件路径，如 workspace/output/test.2dggb"}, "mode": {"type": "string", "description": "分享模式：share（生成hash链接）或 path（路径映射）", "default": "share"}}, "required": ["path"]}
-                }
-            },
-            {
-                "type": "function",
-                "function": {
-                    "name": "generate_totp",
-                    "description": "生成一次性登录码（用于登录静态网站文件管理器）。当用户想要访问工作区文件管理界面时调用此工具。",
-                    "parameters": {"type": "object", "properties": {"description": {"type": "string", "description": "登录用途描述", "default": "登录工作区"}}, "required": []}
-                }
-            }
-        ]
+        """返回工具定义列表（从 TOOL_REGISTRY 自动生成）"""
+        from services.tool_registry import get_tool_schemas
+        return get_tool_schemas()
 
-    def execute_tool(self, tool_name: str, arguments: Dict) -> str:
-        """执行工具调用"""
-        # 调试：写入文件确认 execute_tool 被调用
-        import datetime
-        with open("/tmp/execute_tool_debug.txt", "a") as f:
-            f.write(f"\n=== {datetime.datetime.now()} ===\n")
-            f.write(f"execute_tool CALLED: tool_name={tool_name}\n")
-            f.write(f"arguments={arguments}\n")
-        
-        # 参数映射：OpenAI 格式到本地格式
-        arg_mapping = {
-            "file_read": ["path"],
-            "file_write": ["path", "content"],
-            "file_list": ["dir"],
-            "file_delete": ["path"],
-            "bash": ["command"],
-            "web_search": ["query", "level"],
-            "multi_web_search": ["query", "count"],
-            "switch_mode": ["mode", "reason"],
-            "schedule_reminder": ["content", "time_str"],
-            "list_reminders": [],
-            "cancel_reminder": ["task_id"],
-            "end_conversation": [],
-            "memory_save": ["content", "section_title"],
-            "list_conversations": [],
-            "load_conversation": ["session_id"],
-            "generate_summary": ["messages_json"],
-            "analyze_intent": ["user_input"],
-            "search_sessions": ["query"],
-            "auto_suggest_session": ["user_input"],
-            "spawn_subagent": ["model", "reasoning_effort", "task", "image_path", "custom_system_prompt", "preset_role", "timeout_seconds", "max_retries", "include_stats", "summarize_output"],
-            "create_share_link": ["path", "mode"],
-            "generate_totp": ["description"],
-            "python_background": ["code", "name", "port"],
-            "python_task_list": [],
-            "python_task_stop": ["task_id"],
-            "python_task_output": ["task_id", "lines"]
-        }
+    async def execute_tool(self, tool_name: str, arguments: Dict) -> str:
+        """执行工具调用（异步）"""
+        from services.tool_registry import get_tool
 
-        # list_subagent_roles 不需要参数映射（无参数工具）
+        # list_subagent_roles 特殊处理（无参数工具，直接调用）
         if tool_name == "list_subagent_roles":
             result = self.tools.list_subagent_roles()
             result_str = result if isinstance(result, str) else json.dumps(result)
-            # P0-Tool-Result-Budget: 截断超大工具结果
             return self.tools._truncate_tool_result(
                 result=result_str,
                 tool_name=tool_name,
                 tool_args={}
             )
 
-        if not hasattr(self.tools, tool_name):
+        tool_entry = get_tool(tool_name)
+        if not tool_entry:
             return f"Error: 未知工具 {tool_name}"
 
-        method = getattr(self.tools, tool_name)
+        method = getattr(self.tools, tool_name, None)
+        if not method:
+            return f"Error: 工具 {tool_name} 在 AgentToolsService 上不可用"
+
         try:
-            # 过滤参数
+            # 过滤参数：只传 tool_entry 中声明的参数
             valid_args = {}
-            for key in arg_mapping.get(tool_name, []):
+            for key in tool_entry["param_names"]:
                 if key in arguments:
                     valid_args[key] = arguments[key]
 
             result = method(**valid_args)
 
-            # 处理 async 方法返回的 coroutine
-            import asyncio
+            # 处理 async 方法返回的 coroutine，直接 await
             import inspect
             if inspect.iscoroutine(result):
-                # 在新的事件循环中运行
-                result = asyncio.run(result)
+                result = await result
 
             result_str = result if isinstance(result, str) else json.dumps(result)
 
             # P0-Tool-Result-Budget: 截断超大工具结果
-            # 超过 50KB 的结果保存到 VFS，仅保留 2KB 预览
             result_str = self.tools._truncate_tool_result(
                 result=result_str,
                 tool_name=tool_name,
@@ -575,18 +318,20 @@ class AgentService:
         except Exception as e:
             return f"Error: {e}"
 
-    def _parse_and_execute_tools(self, response: str) -> Optional[str]:
+    async def _parse_and_execute_tools(self, response: str) -> Optional[str]:
         """解析响应中的工具调用并执行"""
         import re
+        from services.tool_registry import get_all_tool_names
 
         # 简化的工具调用解析：匹配 `tool_name(arg1="value1", arg2="value2")` 格式
         pattern = r'(\w+)\(([^)]*)\)'
         matches = re.findall(pattern, response)
 
+        allowed_tools = get_all_tool_names()
+
         results = []
         for tool_name, args_str in matches:
-            # 包含所有需要的工具
-            if tool_name not in ["file_read", "file_write", "file_list", "file_delete", "bash", "web_search", "multi_web_search", "switch_mode", "spawn_subagent", "create_share_link", "end_conversation", "memory_save", "list_conversations", "load_conversation", "search_sessions", "python_background", "python_task_list", "python_task_stop", "python_task_output", "list_subagent_roles", "generate_totp"]:
+            if tool_name not in allowed_tools:
                 continue
 
             # 解析参数
@@ -596,7 +341,7 @@ class AgentService:
                 args[match.group(1)] = match.group(3)
 
             if args:
-                result = self.execute_tool(tool_name, args)
+                result = await self.execute_tool(tool_name, args)
                 results.append(f"[{tool_name}] {result}")
 
         return "\n".join(results) if results else None

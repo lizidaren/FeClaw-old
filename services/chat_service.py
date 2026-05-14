@@ -25,6 +25,8 @@ from models.chat import ChatEvent, ChatEventType, ChatContext
 from services.virtual_filesystem import VirtualFileSystem
 from services.agent_service import AgentService
 from services.llm_service import llm_service
+from services.point_service import PointService
+from services.message_compactor import estimate_tokens
 from models.database import get_db, ConversationSession, SessionLocal, AgentProfile, ChatHistory
 
 logger = logging.getLogger(__name__)
@@ -156,10 +158,18 @@ class ChatService:
                 )
                 return
 
-            # 2. 构建系统提示词
+            # 2. 检查每日配额（原子操作：检查 + 扣减）
+            if not PointService.try_deduct(self.user_id):
+                yield ChatEvent(
+                    type=ChatEventType.ERROR,
+                    error_message="今日对话次数已达上限"
+                )
+                return
+
+            # 3. 构建系统提示词
             system_prompt = self.build_system_prompt()
 
-            # 3. 加载历史消息
+            # 4. 加载历史消息
             if not skip_history:
                 await self._load_history()
                 yield ChatEvent(
@@ -167,10 +177,10 @@ class ChatService:
                     metadata={"count": len(self.context.history)}
                 )
 
-            # 4. 构建消息列表
+            # 5. 构建消息列表
             messages = self._build_messages(system_prompt, user_input, image_url)
 
-            # 5. 调用 AI 进行对话
+            # 6. 调用 AI 进行对话
             full_response = ""
             current_tool_call = None
 
@@ -179,10 +189,10 @@ class ChatService:
                     full_response += event.content
                 yield event
 
-            # 6. 保存对话历史
+            # 7. 保存对话历史
             self._save_conversation(user_input, full_response)
 
-            # 7. 发送完成事件
+            # 9. 发送完成事件
             yield ChatEvent(
                 type=ChatEventType.DONE,
                 content=full_response,
@@ -197,45 +207,54 @@ class ChatService:
             )
     
     def build_system_prompt(self) -> str:
-        """从 VFS 读取配置，构建系统提示词"""
+        """构建系统提示词，优先使用 AgentProfile.system_prompt，否则从 VFS 读取"""
+
+        # 1. 优先检查 AgentProfile 中的自定义 system_prompt
+        with get_session() as db:
+            profile = db.query(AgentProfile).filter(
+                AgentProfile.hash == self.agent_hash
+            ).first()
+            if profile and profile.system_prompt:
+                return profile.system_prompt
+
+        # 2. 回退到 VFS 读取
         parts = []
-        
-        # 1. 读取人格设定
+
+        # 读取人格设定
         soul_content = self._read_vfs_file('/workspace/agent/soul.md')
         if soul_content:
             parts.append(f"【人格设定】\n{soul_content}")
-        
-        # 2. 读取身份配置
+
+        # 读取身份配置
         identity_content = self._read_vfs_file('/workspace/agent/identity.md')
         if identity_content:
             parts.append(f"【身份配置】\n{identity_content}")
-        
-        # 3. 读取用户信息
+
+        # 读取用户信息
         user_content = self._read_vfs_file('/workspace/agent/user.md')
         if user_content:
             parts.append(f"【用户信息】\n{user_content}")
-        
-        # 4. 读取长期记忆
+
+        # 读取长期记忆
         memory_content = self._read_vfs_file('/workspace/agent/memory.md')
         if memory_content:
             parts.append(f"【长期记忆】\n{memory_content}")
-        
-        # 5. 平台信息
+
+        # 平台信息
         platform_info = self._read_vfs_file('/public/feclaw/index.md')
         if platform_info:
             parts.append(f"【平台信息】\n{platform_info}")
-        
-        # 6. 工具调用原则（从公共空间读取）
+
+        # 工具调用原则（从公共空间读取）
         principles_content = self._read_vfs_file('/public/feclaw/principles.md')
         if principles_content:
             parts.append(f"【重要：工具调用原则】\n{principles_content}")
         else:
-            # 回退：如果公共空间文件不存在，使用内置默认原则
             parts.append("""【重要：工具调用原则】
 - 当需要获取信息或执行操作时，必须真正调用工具，不要编造或复用历史结果。
 - 历史消息中带有 [⚠️ 历史工具调用结果/历史错误信息] 标记的内容可能已过时，请重新调用工具确认当前状态。
 - 即使历史中某个工具曾报错，也请再次尝试调用，因为问题可能已修复。""")
-        
+
         return "\n\n".join(parts)
     
     def _read_vfs_file(self, path: str) -> Optional[str]:
@@ -347,6 +366,24 @@ class ChatService:
         # 限制历史长度
         if len(self.context.history) > MAX_HISTORY_MESSAGES * 2:
             self.context.history = self.context.history[-MAX_HISTORY_MESSAGES * 2:]
+
+        # 自动触发消息压缩（token估算超过阈值时）
+        total_est = sum(
+            estimate_tokens(msg.get("content", ""))
+            for msg in self.context.history
+        )
+
+        if total_est > 80000:
+            from services.message_compactor import MessageCompactor
+            compactor = MessageCompactor(max_tokens=80000)
+            self.context.history = compactor._l2_shear(self.context.history)
+            self.context.history = compactor._l3_micro_compact(self.context.history)
+            total_est = sum(
+                len(msg.get("content", "")) / 2
+                for msg in self.context.history
+            )
+            if total_est > 80000:
+                self.context.history = compactor._l4_context_crash(self.context.history)
 
         # 保存到数据库（ChatHistory 表）
         try:

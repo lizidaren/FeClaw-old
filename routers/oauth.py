@@ -4,14 +4,17 @@ OAuth 路由
 """
 
 import secrets
+from datetime import datetime
+from urllib.parse import urlparse
 from fastapi import APIRouter, Request, HTTPException, Depends, Query
 from fastapi.responses import RedirectResponse, JSONResponse
 from typing import Optional, Dict, Any
 import logging
 
+from config import settings
+
 from services.oauth_service import oauth_service
 from models.database import get_db, SessionLocal, User
-from config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -19,6 +22,33 @@ router = APIRouter(prefix="/api/oauth", tags=["OAuth"])
 
 # 存储 state -> session 的临时映射（生产环境应使用 Redis）
 oauth_states: Dict[str, Dict[str, Any]] = {}
+
+STATE_MAX_AGE_SECONDS = 600
+
+
+def _cleanup_expired_states(max_age_seconds: int = STATE_MAX_AGE_SECONDS):
+    """清理过期的 OAuth state，防止内存泄漏"""
+    now = datetime.utcnow()
+    expired_keys = [
+        key for key, data in oauth_states.items()
+        if data.get("created_at") and (now - data["created_at"]).total_seconds() > max_age_seconds
+    ]
+    for key in expired_keys:
+        oauth_states.pop(key, None)
+    if expired_keys:
+        logger.info(f"Cleaned up {len(expired_keys)} expired OAuth states")
+
+
+def _is_safe_redirect(url: str) -> str:
+    if not url or url.startswith('/'):
+        return url
+    parsed = urlparse(url)
+    if not parsed.netloc:
+        return url
+    allowed_hosts = {'localhost', '127.0.0.1', '::1', 'feclaw.chat', 'firstentrance.net', 'app.firstentrance.net'}
+    if parsed.netloc.split(':')[0] in allowed_hosts:
+        return url
+    return '/'
 
 
 @router.get("/login")
@@ -30,8 +60,8 @@ async def oauth_login(request: Request):
     # 生成随机 state，防止 CSRF 攻击
     state = secrets.token_urlsafe(32)
     oauth_states[state] = {
-        "created_at": __import__('datetime').datetime.utcnow(),
-        "redirect_to": request.query_params.get("redirect_to", "/")
+        "created_at": datetime.utcnow(),
+        "redirect_to": _is_safe_redirect(request.query_params.get("redirect_to", "/"))
     }
 
     # 生成授权 URL
@@ -51,6 +81,9 @@ async def oauth_callback(
     OAuth 回调处理
     接收 Platform 的授权码，换取 token
     """
+    # 清理过期 state
+    _cleanup_expired_states()
+
     # 验证 state
     session_data = oauth_states.get(state)
     if session_data is None:
@@ -64,8 +97,14 @@ async def oauth_callback(
     if token_data is None:
         raise HTTPException(status_code=400, detail="Failed to exchange code for token")
 
+    # 验证 id_token
+    id_token = token_data.get("id_token")
+    if id_token:
+        id_payload = oauth_service.verify_platform_jwt(id_token)
+        if not id_payload:
+            raise HTTPException(status_code=400, detail="Invalid id_token signature")
+
     access_token = token_data.get("access_token")
-    refresh_token = token_data.get("refresh_token")
 
     # 获取用户信息
     user_info = await oauth_service.get_userinfo(access_token)
@@ -110,7 +149,7 @@ async def oauth_callback(
     })
 
     # 重定向到前端，携带 token
-    redirect_to = session_data.get("redirect_to", "/")
+    redirect_to = _is_safe_redirect(session_data.get("redirect_to", "/"))
 
     # 构建 redirect URL，携带 token
     response = RedirectResponse(url=f"{redirect_to}?token={local_jwt}")
@@ -120,8 +159,9 @@ async def oauth_callback(
         key="auth_token",
         value=local_jwt,
         httponly=True,
+        samesite="lax",
+        path="/",
         max_age=settings.JWT_EXPIRE_HOURS * 3600,
-        expires=settings.JWT_EXPIRE_HOURS * 3600
     )
 
     return response

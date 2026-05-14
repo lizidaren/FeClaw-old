@@ -11,15 +11,16 @@ from sqlalchemy.orm import Session
 from config import settings, BASE_DIR
 from models.database import (
     AgentProfile,
+    AgentConfig as AgentConfigModel,
+    AgentUsageLog,
+    ChatHistory,
+    ConversationSession,
+    FilePermission,
+    ScheduledTask,
+    SessionLocal,
+    ShareMapping,
     WeChatBinding,
     WeChatMessage,
-    FilePermission,
-    AgentConfig,
-    AgentUsageLog,
-    ConversationSession,
-    ScheduledTask,
-    ShareMapping,
-    ChatHistory,
 )
 from services.storage_service import get_storage_service
 
@@ -144,8 +145,8 @@ class AgentCleanupService:
             logger.info(f"Deleted {deleted_permissions} file permissions for agent {agent_hash}")
 
         # 4. Agent 配置
-        deleted_configs = db.query(AgentConfig).filter(
-            AgentConfig.agent_hash == agent_hash
+        deleted_configs = db.query(AgentConfigModel).filter(
+            AgentConfigModel.agent_hash == agent_hash
         ).delete(synchronize_session=False)
         results["agent_configs"] = deleted_configs
         if deleted_configs > 0:
@@ -258,7 +259,7 @@ class AgentCleanupService:
 
     def _cleanup_local_files(self, agent_hash: str) -> Dict[str, Any]:
         """
-        清理本地配置文件
+        清理 Agent 配置文件（从 AgentConfig 数据库表删除）
 
         Args:
             agent_hash: Agent hash
@@ -272,42 +273,24 @@ class AgentCleanupService:
             "errors": []
         }
 
-        # 本地配置文件目录: agent_profiles/{agent_hash}/
-        profile_dir = os.path.join(BASE_DIR, "agent_profiles", agent_hash)
-
-        if not os.path.exists(profile_dir):
-            results["message"] = f"Profile directory not found: {profile_dir}"
-            return results
-
+        db = SessionLocal()
         try:
-            # 删除目录中的所有文件
-            import shutil
-            for filename in os.listdir(profile_dir):
-                file_path = os.path.join(profile_dir, filename)
-                try:
-                    if os.path.isfile(file_path):
-                        os.remove(file_path)
-                        results["deleted_files"].append(filename)
-                        logger.debug(f"Deleted local file: {file_path}")
-                except Exception as e:
-                    error_msg = f"Failed to delete {file_path}: {str(e)}"
-                    logger.warning(error_msg)
-                    results["errors"].append(error_msg)
+            # 从 AgentConfig 表删除该 agent 的所有配置
+            deleted_count = db.query(AgentConfigModel).filter(
+                AgentConfigModel.agent_hash == agent_hash
+            ).delete()
+            db.commit()
 
-            # 删除目录本身
-            try:
-                os.rmdir(profile_dir)
-                results["removed_dir"] = True
-                logger.info(f"Removed profile directory: {profile_dir}")
-            except Exception as e:
-                error_msg = f"Failed to remove directory {profile_dir}: {str(e)}"
-                logger.warning(error_msg)
-                results["errors"].append(error_msg)
-
+            results["deleted_files"] = [f"agent_config:{agent_hash}"]
+            results["removed_dir"] = True
+            logger.info(f"Cleaned up {deleted_count} AgentConfig entries for agent {agent_hash}")
         except Exception as e:
-            error_msg = f"Failed to clean profile directory: {str(e)}"
+            error_msg = f"Failed to clean AgentConfig for {agent_hash}: {str(e)}"
             logger.error(error_msg)
             results["errors"].append(error_msg)
+            db.rollback()
+        finally:
+            db.close()
 
         return results
 

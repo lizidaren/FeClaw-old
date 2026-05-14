@@ -3,9 +3,9 @@ MessageCompactor 端到端功能测试
 
 测试覆盖：
 1. MessageCompactor.compact() 方法
-2. pre_compact_memory_save() 是否正确调用 Agent
+2. pre_compact_memory_save() 是否正确执行预压缩保存
 3. _skip_compact 标志是否防止递归
-4. Agent 是否正确调用 memory_save 工具
+4. Agent 是否正确响应预压缩保存请求
 5. 消息压缩效果验证
 6. L2-L4 压缩管道功能测试
 """
@@ -27,7 +27,6 @@ class MockAgent:
     """
     def __init__(self):
         self._skip_compact = False
-        self.tool_calls = []
         self.responses = []
         
     async def chat_with_tools(self, messages):
@@ -43,10 +42,6 @@ class MockAgent:
         # 返回预设响应
         for response in self.responses:
             yield MockChunk(response)
-        
-        # 如果有工具调用，返回工具结果
-        for tool_call in self.tool_calls:
-            yield MockToolResult(tool_call, "OK: 已保存到 memory/2026-05-09.md")
 
 
 class MockChunk:
@@ -54,14 +49,6 @@ class MockChunk:
     def __init__(self, content):
         self.content = content
         self.step_type = "token"
-
-
-class MockToolResult:
-    """模拟工具结果"""
-    def __init__(self, tool_name, result):
-        self.tool_name = tool_name
-        self.tool_result = result
-        self.step_type = "tool_result"
 
 
 class TestMessageCompactorBasics:
@@ -209,17 +196,16 @@ class TestPreCompactMemorySave:
         assert result["saved"] == True
     
     @pytest.mark.asyncio
-    async def test_pre_compact_detects_memory_save_tool(self):
-        """测试检测 memory_save 工具调用"""
+    async def test_pre_compact_detects_save_via_text(self):
+        """测试通过文本确认检测保存（基于 '已保存'）"""
         compactor = MessageCompactor()
         agent = MockAgent()
-        agent.tool_calls = ["memory_save"]
-        agent.responses = ["正在保存..."]
+        agent.responses = ["已保存关键上下文到工作目录"]
         
         result = await compactor.pre_compact_memory_save([], agent=agent)
         
         assert result["saved"] == True
-        assert "memory_save" in result["summary"]
+        assert "已保存" in result["summary"]
     
     @pytest.mark.asyncio
     async def test_pre_compact_detects_text_confirmation(self):

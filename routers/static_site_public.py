@@ -16,6 +16,7 @@
 """
 
 import re
+import os
 from typing import Optional
 from fastapi import APIRouter, Request, HTTPException
 from fastapi.responses import Response, HTMLResponse
@@ -271,6 +272,10 @@ async def serve_static_file(request: Request, file_path: str = ""):
     Returns:
         文件内容或错误页面
     """
+    # 排除应用自身的静态文件路径（由 StaticFiles mount 处理）
+    if file_path.startswith("static/") or file_path == "static":
+        raise HTTPException(status_code=404, detail="Use app static files")
+    
     # 解析子域名
     host = request.headers.get("host", "")
     subdomain = parse_subdomain(host)
@@ -300,7 +305,8 @@ async def serve_static_file(request: Request, file_path: str = ""):
     file_path = unquote(file_path)
     
     # 安全检查：防止路径遍历攻击
-    if ".." in file_path or file_path.startswith("/"):
+    normalized = os.path.normpath(file_path)
+    if normalized.startswith("..") or os.path.isabs(normalized):
         raise HTTPException(status_code=400, detail="Invalid path")
     
     # 初始化存储服务

@@ -57,6 +57,14 @@ class Settings(BaseSettings):
     OAUTH_CLIENT_ID: str = "feclaw"
     OAUTH_CLIENT_SECRET: str = "feclaw_secret"
     OAUTH_REDIRECT_URI: str = "http://localhost:8082/api/oauth/callback"
+    _oauth_enabled: bool = False
+
+    @property
+    def OAUTH_ENABLED(self) -> bool:
+        return self._oauth_enabled
+
+    # Platform JWKS 配置（用于验证 Platform 签发的 JWT）
+    PLATFORM_JWKS_URL: str = "https://localhost:8081/.well-known/jwks.json"
 
     # 腾讯云 COS 存储配置
     TENCENT_COS_SECRET_ID: str = ""
@@ -86,6 +94,19 @@ class Settings(BaseSettings):
     # L3 研究级搜索：百度千帆（~40s，深度分析）
     BAIDU_SEARCH_API_KEY: str = ""
     BAIDU_SEARCH_URL: str = "https://qianfan.baidubce.com/v2/app/conversation/runs"
+
+    # 豆包 / 火山引擎配置
+    DOUBAO_BASE_URL: str = "https://ark.cn-beijing.volces.com/api/v3"
+    DOUBAO_SEEDREAM_MODEL: str = "doubao-seedream-5-0-260128"
+
+    # 缓存配置
+    CACHE_TTL: int = 300  # 搜索结果缓存 TTL（秒）
+    TOOL_TIMEOUT: int = 120  # 工具调用超时（秒）
+    SESSION_CLEANUP_DAYS: int = 7  # 会话历史保留天数
+
+    # 日志配置
+    LOG_LEVEL: str = "INFO"
+    LOG_FORMAT: str = "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
 
     # 积分配置
     DAILY_FREE_POINTS: int = 100

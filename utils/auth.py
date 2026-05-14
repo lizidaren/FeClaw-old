@@ -97,6 +97,29 @@ async def get_current_user(
     return user
 
 
+async def get_current_user_id(
+    credentials: HTTPAuthorizationCredentials = Depends(security),
+) -> int:
+    """获取当前用户 ID（无 DB 查询，适合只需要 user_id 的路由）"""
+    credentials_exception = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail={"status": "unauthorized"},
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+    token = credentials.credentials
+    payload = decode_jwt_token(token)
+
+    if payload is None:
+        raise credentials_exception
+
+    user_id: int = payload.get("user_id")
+    if user_id is None:
+        raise credentials_exception
+
+    return user_id
+
+
 async def get_current_user_optional(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(HTTPBearer(auto_error=False)),
     db = Depends(get_db)

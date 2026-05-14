@@ -10,6 +10,7 @@ from datetime import datetime
 import logging
 import re
 
+from config import settings
 from models.database import get_db, User
 from utils.auth import generate_salt, hash_password, create_jwt_token
 
@@ -36,6 +37,18 @@ async def register_user(
     - requires_approval: 是否需要管理员审批
     - message: 提示信息
     """
+    # OAuth 已启用时禁止本地注册
+    if settings.OAUTH_ENABLED:
+        return JSONResponse(
+            status_code=403,
+            content={
+                "status": "error",
+                "error": "oauth_required",
+                "message": "请通过 Platform OAuth 注册/登录",
+                "oauth_url": "/oauth/login"
+            }
+        )
+
     try:
         body = await request.json()
         username = body.get("username", "").strip()
@@ -130,6 +143,18 @@ async def login_user(
     - token: JWT Token
     - user_id: 用户ID
     """
+    # OAuth 已启用时禁止本地登录
+    if settings.OAUTH_ENABLED:
+        return JSONResponse(
+            status_code=403,
+            content={
+                "status": "error",
+                "error": "oauth_required",
+                "message": "请通过 Platform OAuth 登录",
+                "oauth_url": "/oauth/login"
+            }
+        )
+
     from utils.auth import verify_password
 
     try:
