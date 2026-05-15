@@ -118,7 +118,7 @@ class MessageCompactor:
 
     def l2_shear(self, messages: list[dict]) -> list[dict]:
         """Public API: L2 shear compaction."""
-        return self.l2_shear(messages)
+        return self._l2_shear(messages)
 
     def _l2_shear(self, messages: list[dict]) -> list[dict]:
         """
@@ -255,7 +255,7 @@ class MessageCompactor:
 
     def l3_micro_compact(self, messages: list[dict]) -> list[dict]:
         """Public API: L3 micro-compaction."""
-        return self.l3_micro_compact(messages)
+        return self._l3_micro_compact(messages)
 
     def _l3_micro_compact(self, messages: list[dict]) -> list[dict]:
         """
@@ -421,7 +421,7 @@ class MessageCompactor:
 
     def l4_context_crash(self, messages: list[dict]) -> list[dict]:
         """Public API: L4 context-crash compaction."""
-        return self.l4_context_crash(messages)
+        return self._l4_context_crash(messages)
 
     def _l4_context_crash(self, messages: list[dict]) -> list[dict]:
         """

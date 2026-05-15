@@ -346,7 +346,7 @@ class AgentInitService:
         # 生成唯一的 4 位 hash
         if not hash_value:
             def generate_hash():
-                return secrets.token_hex(2)  # 4 位十六进制
+                return secrets.token_hex(4)  # 8 位十六进制（65536 倍于原 4 位）
 
             hash_value = generate_hash()
             max_attempts = 100
@@ -378,6 +378,8 @@ class AgentInitService:
             description=description,
             status="pending",
             permissions="chat,upload,session",
+            parallel_sandbox=False,
+            lock_behavior="wait_3s",
             created_at=datetime.utcnow()
         )
         db.add(agent)

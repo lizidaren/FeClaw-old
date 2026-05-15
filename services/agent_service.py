@@ -236,32 +236,9 @@ class AgentService:
         with self._memory_lock:
             # 通过 VFS 写入，确保 ChatService 的 system prompt 能读到记忆
             try:
-                self.tools._vfs.echo(content, '/workspace/agent/memory.md', append=True)
+                self.tools.vfs.echo(content, '/workspace/agent/memory.md', append=True)
             except Exception as e:
                 logger.error(f"[AgentService] VFS 记忆追加失败: {e}")
-
-    def _build_tools_prompt(self) -> str:
-        """构建工具使用提示"""
-        return """【可用工具】
-你可以通过以下格式调用工具：
-
-1. 读取文件: `file_read(path="文件路径")`
-2. 写入文件: `file_write(path="文件路径", content="内容")`
-3. 列出目录: `file_list(dir="目录路径")`
-4. 删除文件: `file_delete(path="文件路径")`
-5. 执行命令: `bash(command="命令")` (白名单: mkdir, ls, cat, grep, find, head, tail, wc, echo, pwd, cd, cp, mv, rm)
-6. 网页搜索: `web_search(query="搜索内容")`
-7. 切换模式: `switch_mode(mode="learning|code")`
-8. 启动子Agent: `spawn_subagent(model="模型名", reasoning_effort="思考强度", task="任务描述", image_path="可选图片路径")`
-9. 创建分享链接: `create_share_link(path="文件路径", mode="share")`
-10. 编辑文件: `edit(path="文件路径", old_string="旧内容", new_string="新内容")`
-
-注意：
-- 文件操作限制在 workspace 目录内
-- 不能操作 agent/ 目录
-- bash 命令有白名单限制
-- edit 用于精确替换文件中的字符串内容
-"""
 
     def _get_tool_definitions(self) -> List[Dict]:
         """返回工具定义列表（从 TOOL_REGISTRY 自动生成）"""

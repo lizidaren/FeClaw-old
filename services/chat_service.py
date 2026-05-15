@@ -41,12 +41,11 @@ def get_session():
         session.close()
 
 # Agent 初始化提示模板
-AGENT_PENDING_PROMPT = """⚠️ Agent 尚未初始化
+AGENT_PENDING_PROMPT = """Agent 尚未初始化
 
 此 Agent 正处于待初始化状态，需要完成初始化后才能正常使用。
 
-请访问以下 API 进行初始化：
-- POST /api/console/agents/by-hash/{agent_hash}/initialize
+请通过管理控制台完成 Agent 初始化配置。
 
 初始化完成后，Agent 将能够：
 - 读取人格设定（soul.md）
@@ -100,6 +99,7 @@ class ChatService:
         self.vfs = VirtualFileSystem(agent_hash=self.agent_hash)
         self.agent = AgentService(self.agent_hash)
         self.context = ChatContext(user_id=self.user_id, channel=channel)
+        self._history_loaded_from_session = False  # 由 FeClawChatService 设置
 
     def _check_agent_status(self) -> str:
         """检查 Agent 状态（懒加载）"""
@@ -148,11 +148,11 @@ class ChatService:
                 # Agent 未初始化，返回提示信息
                 yield ChatEvent(
                     type=ChatEventType.TEXT,
-                    content=AGENT_PENDING_PROMPT.replace("{agent_hash}", self.agent_hash)
+                    content=AGENT_PENDING_PROMPT
                 )
                 yield ChatEvent(
                     type=ChatEventType.DONE,
-                    content=AGENT_PENDING_PROMPT.replace("{agent_hash}", self.agent_hash),
+                    content=AGENT_PENDING_PROMPT,
                     metadata={"channel": self.channel, "agent_status": "pending"}
                 )
                 return
@@ -169,7 +169,7 @@ class ChatService:
             system_prompt = self.build_system_prompt()
 
             # 4. 加载历史消息
-            if not skip_history:
+            if not skip_history and not self._history_loaded_from_session:
                 await self._load_history()
                 yield ChatEvent(
                     type=ChatEventType.HISTORY_LOADED,
@@ -267,9 +267,21 @@ class ChatService:
         return None
     
     async def _load_history(self):
-        """加载对话历史"""
-        # TODO: 从数据库加载历史消息
-        pass
+        """从 ChatHistory 表加载对话历史，注入到 ChatContext"""
+        try:
+            with get_session() as db:
+                records = db.query(ChatHistory).filter(
+                    ChatHistory.user_id == int(self.user_id),
+                    ChatHistory.agent_hash == self.agent_hash
+                ).order_by(ChatHistory.created_at.asc()).limit(
+                    MAX_HISTORY_MESSAGES * 2
+                ).all()
+                self.context.history = [
+                    {"role": r.role, "content": r.content}
+                    for r in records
+                ]
+        except Exception as e:
+            logger.debug(f"[ChatService] Failed to load history: {e}")
     
     def _build_messages(
         self, 
@@ -410,45 +422,3 @@ class ChatService:
                 logger.debug(f"[ChatService] Saved conversation to database: user_id={self.user_id}, agent_hash={self.agent_hash}")
         except Exception as e:
             logger.warning(f"[ChatService] Failed to save conversation to database: {e}")
-    
-    @staticmethod
-    def compact_messages(messages: List[Dict], max_pairs: int = MAX_HISTORY_MESSAGES) -> List[Dict]:
-        """
-        压缩消息历史
-        
-        Args:
-            messages: 消息列表
-            max_pairs: 最大消息对数
-        
-        Returns:
-            压缩后的消息列表
-        """
-        if len(messages) <= max_pairs * 2:
-            return messages
-        
-        # 保留系统消息
-        system_messages = [m for m in messages if m.get("role") == "system"]
-        other_messages = [m for m in messages if m.get("role") != "system"]
-        
-        # 保留最近的消息对
-        kept_messages = other_messages[-max_pairs * 2:]
-        
-        # 生成摘要（可选）
-        # summary = ChatService._summarize_messages(other_messages[:-max_pairs * 2])
-        
-        return system_messages + kept_messages
-    
-    @staticmethod
-    def _summarize_messages(messages: List[Dict]) -> str:
-        """生成消息摘要"""
-        if not messages:
-            return ""
-        
-        # 简单摘要：提取关键信息
-        summary_parts = []
-        for msg in messages:
-            role = msg.get("role", "unknown")
-            content = msg.get("content", "")[:100]
-            summary_parts.append(f"{role}: {content}...")
-        
-        return "\n".join(summary_parts)

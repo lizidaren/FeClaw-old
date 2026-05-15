@@ -102,10 +102,26 @@ async def _download_and_save_image_to_vfs(image_url: str, user_id: int) -> Optio
 
 class FeClawChatService:
     """FeClaw 聊天服务 - ChatService 的 Web 适配层"""
-    
-    def __init__(self, db: Session, user_id: int):
+
+    def __init__(self, db: Session, user_id: int, agent_hash: str = None):
         self.db = db
         self.user_id = user_id
+        self._agent_hash = agent_hash
+
+    @property
+    def agent_hash(self) -> str:
+        """获取 agent_hash（懒加载）"""
+        if self._agent_hash is None:
+            from models.database import AgentProfile
+            agent = self.db.query(AgentProfile).filter(
+                AgentProfile.user_id == self.user_id,
+                AgentProfile.status == "initialized"
+            ).order_by(AgentProfile.updated_at.desc()).first()
+            if agent:
+                self._agent_hash = agent.hash
+            else:
+                raise ValueError(f"No initialized agent found for user {self.user_id}")
+        return self._agent_hash
     
     async def chat_stream(
         self,
@@ -153,7 +169,17 @@ class FeClawChatService:
             self.add_message(session, "user", user_input)
         
         # 调用统一的 ChatService（不传递 image_url，因为已经保存到 VFS）
-        chat_service = ChatService(user_id=str(self.user_id), channel=CHANNEL_WEB)
+        chat_service = ChatService(agent_hash=self.agent_hash, user_id=str(self.user_id), channel=CHANNEL_WEB)
+
+        # 从 ConversationSession 加载历史消息并注入 ChatContext（解决会话管理双轨制）
+        session_messages = self._parse_messages(session.messages)
+        if session_messages:
+            chat_service.context.history = [
+                {"role": m.get("role", "user"), "content": m.get("content", "")}
+                for m in session_messages
+            ]
+            # 跳过 ChatService 内置的 _load_history，直接使用已注入的历史
+            chat_service._history_loaded_from_session = True
         
         full_response = ""
         usage = {"input_tokens": 0, "output_tokens": 0}

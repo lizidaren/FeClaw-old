@@ -276,8 +276,8 @@ class ZhipuAIProvider(LLMProvider):
         if response_format:
             payload["response_format"] = response_format
 
-        # 智谱AI的深度思考参数（仅对支持 thinking 的模型如 glm-4.6v 生效）
-        if disable_thinking and model and "glm-4.6v" in model:
+        # 智谱AI的深度思考参数
+        if disable_thinking:
             payload["thinking"] = {"type": "disabled"}
         elif reasoning_effort:
             # 智谱AI使用 thinking 参数，格式为 {"type": "enabled"}
@@ -496,7 +496,7 @@ class LLMService:
             messages=messages,
             provider=provider,
             model=model,
-            stream=True,
+            stream=False,
             response_format={"type": "json_object"},
             request_type=request_type
         ):

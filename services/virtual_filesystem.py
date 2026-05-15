@@ -297,7 +297,15 @@ class VirtualFileSystem:
 
     def read_file(self, path: str) -> str:
         """Public API: read a file by virtual path."""
-        return self._read_file(path)
+        from services.file_locker import DistributedFileLock
+        locker = DistributedFileLock()
+        lock_path = self._resolve_path(path)[0]
+        if not locker.acquire_read(self.user_id, lock_path, f"vfs-{self.user_id}", timeout=3.0):
+            return "Error: 文件被其他进程锁定，暂时无法读取"
+        try:
+            return self._read_file(path)
+        finally:
+            locker.release(self.user_id, lock_path, f"vfs-{self.user_id}")
 
     # ========== 目录内容读取 ==========
 
@@ -1387,6 +1395,10 @@ class VirtualFileSystem:
         if err:
             return err
 
+        from services.file_locker import DistributedFileLock
+        locker = DistributedFileLock()
+        if not locker.acquire_write(self.user_id, cos_key, f"vfs-{self.user_id}", timeout=3.0):
+            return "Error: 文件被其他进程锁定，暂时无法操作"
         try:
             # 检查文件是否存在
             existing = self.storage.get_file_content(cos_key)
@@ -1399,6 +1411,8 @@ class VirtualFileSystem:
                 return f"OK: 已更新 {path}"
         except Exception as e:
             return f"Error: touch 失败: {e}"
+        finally:
+            locker.release(self.user_id, cos_key, f"vfs-{self.user_id}")
 
     # ========== mkdir ==========
 
@@ -1423,15 +1437,26 @@ class VirtualFileSystem:
         err = self._validate_filename(dirname)
         if err:
             return f"Error: {err}"
-        
-        if parents:
-            result = self._mkdir_p(path)
-            logger.info(f"[VFS] mkdir result: {result}")
-            return result
-        else:
-            result = self._mkdir_single(path)
-            logger.info(f"[VFS] mkdir result: {result}")
-            return result
+
+        cos_key, err = self._resolve_path(path)
+        if err:
+            return err
+
+        from services.file_locker import DistributedFileLock
+        locker = DistributedFileLock()
+        if not locker.acquire_write(self.user_id, cos_key, f"vfs-{self.user_id}", timeout=3.0):
+            return "Error: 文件被其他进程锁定，暂时无法创建目录"
+        try:
+            if parents:
+                result = self._mkdir_p(path)
+                logger.info(f"[VFS] mkdir result: {result}")
+                return result
+            else:
+                result = self._mkdir_single(path)
+                logger.info(f"[VFS] mkdir result: {result}")
+                return result
+        finally:
+            locker.release(self.user_id, cos_key, f"vfs-{self.user_id}")
 
     def _mkdir_single(self, path: str) -> str:
         """创建单个目录"""
@@ -1487,18 +1512,25 @@ class VirtualFileSystem:
         if self._is_public_path(cos_key):
             return f"Error: /public/ is a read-only system directory"
 
-        # 检查是文件还是目录
-        cos_prefix, _ = self._resolve_to_dir_prefix(path)
-        entries = self._parse_dir_contents(cos_prefix)
-        name = path.strip("/").split("/")[-1]
-        target_entry = next((e for e in entries if e.name == name), None)
+        from services.file_locker import DistributedFileLock
+        locker = DistributedFileLock()
+        if not locker.acquire_write(self.user_id, cos_key, f"vfs-{self.user_id}", timeout=3.0):
+            return "Error: 文件被其他进程锁定，暂时无法删除"
+        try:
+            # 检查是文件还是目录
+            cos_prefix, _ = self._resolve_to_dir_prefix(path)
+            entries = self._parse_dir_contents(cos_prefix)
+            name = path.strip("/").split("/")[-1]
+            target_entry = next((e for e in entries if e.name == name), None)
 
-        if target_entry and target_entry.type == "directory":
-            if not recursive:
-                return f"Error: 是目录（使用 rm -r 删除）: {path}"
-            return self._rm_recursive(cos_key)
-        else:
-            return self._rm_file(cos_key)
+            if target_entry and target_entry.type == "directory":
+                if not recursive:
+                    return f"Error: 是目录（使用 rm -r 删除）: {path}"
+                return self._rm_recursive(cos_key)
+            else:
+                return self._rm_file(cos_key)
+        finally:
+            locker.release(self.user_id, cos_key, f"vfs-{self.user_id}")
 
     def _rm_file(self, cos_key: str) -> str:
         """删除单个文件"""
@@ -1587,27 +1619,38 @@ class VirtualFileSystem:
         if self._is_public_path(src_key):
             return f"Error: /public/ files cannot be moved"
 
-        # 检查源
-        src_content = self.storage.get_file_content(src_key)
-        if src_content is None:
-            return f"Error: 源文件不存在: {src}"
-
-        # 如果源是目录
-        src_prefix = src_key.rstrip("/") + "/"
-        src_entries = self._parse_dir_contents(src_prefix)
-        is_dir = any(e.name == src.split("/")[-1] and e.type == "directory" for e in src_entries)
-
-        if is_dir:
-            if not recursive:
-                return f"Error: 是目录（使用 cp -r）: {src}"
-            # 递归复制目录
-            return self._cp_recursive(src_key, dst_key)
-
+        from services.file_locker import DistributedFileLock
+        locker = DistributedFileLock()
+        first, second = sorted([src_key, dst_key])
+        if not locker.acquire_write(self.user_id, first, f"vfs-{self.user_id}", timeout=3.0):
+            return "Error: 文件被其他进程锁定，暂时无法复制"
+        if not locker.acquire_write(self.user_id, second, f"vfs-{self.user_id}", timeout=3.0):
+            locker.release(self.user_id, first, f"vfs-{self.user_id}")
+            return "Error: 文件被其他进程锁定，暂时无法复制"
         try:
+            # 检查源
+            src_content = self.storage.get_file_content(src_key)
+            if src_content is None:
+                return f"Error: 源文件不存在: {src}"
+
+            # 如果源是目录
+            src_prefix = src_key.rstrip("/") + "/"
+            src_entries = self._parse_dir_contents(src_prefix)
+            is_dir = any(e.name == src.split("/")[-1] and e.type == "directory" for e in src_entries)
+
+            if is_dir:
+                if not recursive:
+                    return f"Error: 是目录（使用 cp -r）: {src}"
+                # 递归复制目录
+                return self._cp_recursive(src_key, dst_key)
+
             self.storage.put_object(dst_key, src_content)
             return f"OK: 已复制 {src} -> {dst}"
         except Exception as e:
             return f"Error: cp 失败: {e}"
+        finally:
+            locker.release(self.user_id, second, f"vfs-{self.user_id}")
+            locker.release(self.user_id, first, f"vfs-{self.user_id}")
 
     def _cp_recursive(self, src_prefix: str, dst_prefix: str) -> str:
         """递归复制目录"""
@@ -1642,28 +1685,28 @@ class VirtualFileSystem:
             return err
         if self._is_public_path(src_key):
             return f"Error: /public/ files cannot be moved"
-        
+
         # 验证目标文件名
         import os
         dst_filename = os.path.basename(dst)
         err = self._validate_filename(dst_filename)
         if err:
             return f"Error: {err}"
-        
-        src_key, err = self._resolve_path(src)
-        if err:
-            return err
 
-        dst_key, err = self._resolve_path(dst)
-        if err:
-            return err
-
-        # 读取源内容
-        src_content = self.storage.get_file_content(src_key)
-        if src_content is None:
-            return f"Error: 源文件不存在: {src}"
-
+        from services.file_locker import DistributedFileLock
+        locker = DistributedFileLock()
+        first, second = sorted([src_key, dst_key])
+        if not locker.acquire_write(self.user_id, first, f"vfs-{self.user_id}", timeout=3.0):
+            return "Error: 文件被其他进程锁定，暂时无法移动"
+        if not locker.acquire_write(self.user_id, second, f"vfs-{self.user_id}", timeout=3.0):
+            locker.release(self.user_id, first, f"vfs-{self.user_id}")
+            return "Error: 文件被其他进程锁定，暂时无法移动"
         try:
+            # 读取源内容
+            src_content = self.storage.get_file_content(src_key)
+            if src_content is None:
+                return f"Error: 源文件不存在: {src}"
+
             # 写入目标
             self.storage.put_object(dst_key, src_content)
             # 删除源
@@ -1671,6 +1714,9 @@ class VirtualFileSystem:
             return f"OK: 已移动 {src} -> {dst}"
         except Exception as e:
             return f"Error: mv 失败: {e}"
+        finally:
+            locker.release(self.user_id, second, f"vfs-{self.user_id}")
+            locker.release(self.user_id, first, f"vfs-{self.user_id}")
 
     # ========== sort ==========
 

@@ -745,7 +745,8 @@ async def list_agent_sessions(
     from models.database import ConversationSession
 
     sessions = db.query(ConversationSession).filter(
-        ConversationSession.user_id == user.id
+        ConversationSession.user_id == user.id,
+        ConversationSession.agent_hash == agent.hash
     ).order_by(ConversationSession.updated_at.desc()).offset(offset).limit(limit).all()
 
     return JSONResponse(content={

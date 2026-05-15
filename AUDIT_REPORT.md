@@ -1,385 +1,252 @@
-# FeClaw + FirstEntrancePlatform 全链路用户流程审核报告
+# FeClaw 代码审计报告
 
-审核日期: 2026-05-12
-审核范围: 完整用户流程 (登录 → Agent管理 → 初始化 → 对话 → VFS分享)
-
----
-
-## 流程 1a: 用户 OAuth 登录
-
-```
-用户 → FeClaw /api/oauth/login → FirstEntrancePlatform /oauth/authorize
-     → 用户授权 → /oauth/authorize/confirm
-     → FeClaw /api/oauth/callback → 换token → 创建本地JWT → 设置cookie
-```
-
-### ❌ 阻塞点
-
-**1. OAuth 默认禁用（双端 client_id 不匹配）**
-
-| 位置 | 问题 |
-|---|---|
-| `FeClaw/config.py:56-64` | `OAUTH_ENABLED` 属性检查 `OAUTH_CLIENT_ID != "feclaw"`。默认值是 `"feclaw"`，而 Platform 中 feclaw 客户端的 `redirect_uri` 是 `https://feclaw.chat/api/oauth/callback`，FeClaw 自己的 `OAUTH_REDIRECT_URI` 是 `http://localhost:8082/api/oauth/callback`。OAuth 实际上默认为禁用状态 |
-
-**修复建议**:
-- `config.py:62-64`: 将 `OAUTH_ENABLED` 改为基于独立的环境变量控制，而非依赖 `client_id` 是否与默认值相同
-- `FirstEntrancePlatform/services/oauth_service.py:64-71`: feclaw 客户端的 `redirect_uri` 应该支持多个值（localhost + 生产域名）
-
-```python
-# FeClaw/config.py:62-64
-@property
-def OAUTH_ENABLED(self) -> bool:
-    return bool(self.OAUTH_ENABLED_EXPLICIT)  # 新增独立开关
-```
-
-**2. redirect_to 开放重定向漏洞**
-
-| 位置 | 问题 |
-|---|---|
-| `FeClaw/routers/oauth.py:34` | `redirect_to` 参数直接取自用户输入 `request.query_params.get("redirect_to", "/")`，无校验。攻击者可以诱导用户访问 `?redirect_to=https://evil.com` |
-
-**修复建议**:
-```python
-# routers/oauth.py:34
-from urllib.parse import urlparse
-allowed_hosts = {"localhost", "feclaw.chat", "127.0.0.1", "::1"}
-redirect_to = request.query_params.get("redirect_to", "/")
-parsed = urlparse(redirect_to)
-if parsed.netloc and parsed.netloc not in allowed_hosts:
-    redirect_to = "/"
-```
-
-**3. Cookie 缺少安全属性**
-
-| 位置 | 问题 |
-|---|---|
-| `FeClaw/routers/oauth.py:119-125` | `set_cookie` 没有设置 `secure=True`, `samesite='lax'`, `path='/'`. 在 HTTPS 生产环境中这是必须的 |
-
-**修复建议**:
-```python
-# routers/oauth.py:119-125
-response.set_cookie(
-    key="auth_token",
-    value=local_jwt,
-    httponly=True,
-    secure=True,  # 仅 HTTPS 传输
-    samesite="lax",  # 防止 CSRF
-    path="/",
-    max_age=settings.JWT_EXPIRE_HOURS * 3600,
-)
-```
-
-### ⚠️ 潜在问题
-
-**4. OAuth state 存储在内存中**
-
-| 位置 | 问题 |
-|---|---|
-| `FeClaw/routers/oauth.py:21` | `oauth_states: Dict[str, Dict[str, Any]] = {}` 是内存字典。多 worker 进程下 state 无法共享；无 TTL 过期清理导致内存泄漏 |
-| `FirstEntrancePlatform/services/oauth_service.py:21` | `authorization_codes: Dict[str, Dict[str, Any]] = {}` 同样的问题 |
-
-**修复建议**: 将 state 和 authorization_codes 迁移到 Redis 或数据库，设置 TTL 自动过期。
-
-**5. id_token 未被验证**
-
-| 位置 | 问题 |
-|---|---|
-| `FeClaw/services/oauth_service.py:135-183` | `verify_platform_jwt()` 方法存在但流中从未被调用。Token 响应中的 `id_token`（RS256签名）理应被验证，但目前仅信任 userinfo 端点的响应 |
-| `FeClaw/routers/oauth.py:63-73` | 仅调用 `exchange_code_for_token` + `get_userinfo`，未调用 `verify_platform_jwt` |
-
-**修复建议**: 在 `oauth_callback` 中增加 id_token 验证步骤:
-```python
-# routers/oauth.py:67 之后添加
-id_token_field = token_data.get("id_token")
-if id_token_field:
-    id_payload = oauth_service.verify_platform_jwt(id_token_field)
-    if not id_payload:
-        raise HTTPException(status_code=400, detail="Invalid id_token signature")
-```
-
-**6. JWKS URL 使用 HTTP**
-
-| 位置 | 问题 |
-|---|---|
-| `FeClaw/config.py:67` | `PLATFORM_JWKS_URL = "http://localhost:8081/.well-known/jwks.json"` — 生产环境应使用 HTTPS |
-
-**7. OAuth endpoints 命名不一致**
-
-| 位置 | 差异 |
-|---|---|
-| `FirstEntrancePlatform/routers/oauth.py:335` | JWKS 端点是 `/oauth/jwks` |
-| `FirstEntrancePlatform/routers/wellknown.py:11` | JWKS 端点是 `/.well-known/jwks.json` |
-| `FeClaw/config.py:67` | `PLATFORM_JWKS_URL` 指向 `/.well-known/jwks.json` |
-| `FeClaw/services/oauth_service.py:37` | `self.jwks_url = settings.PLATFORM_JWKS_URL` |
-
-两个端点都可用 - 这是好的。但 `main.py` 中的 `/oauth-configuration` 返回的 `id_token_signing_alg_values_supported` 写的是 `JWT_ALGORITHM`（HS256），而实际 ID Token 使用 RS256 签名。
-
-**修复建议**:
-```python
-# FirstEntrancePlatform/main.py:122
-"id_token_signing_alg_values_supported": ["RS256"],  # 修正为实际算法
-```
-
-**8. JWT Secret 使用默认值**
-
-| 位置 | 问题 |
-|---|---|
-| `FeClaw/config.py:20` | `JWT_SECRET = "feclaw_secret_key_change_in_production"` |
-| `FirstEntrancePlatform/config.py:20` | `JWT_SECRET = "firstentrance_platform_secret_change_in_production"` |
-
-生产环境必须通过 `.env` 覆盖这些值。
+**日期：** 2026-05-15
+**范围：** Agent 交互内容、本地文件系统 vs VFS、OpenClaw 依赖
 
 ---
 
-## 流程 1b: Agent 创建和管理
+## 一、Agent 交互内容审查
 
-```
-用户 → GET /api/console/agents → 列表
-     → POST /api/console/agents → 创建 (status=pending)
-     → POST /api/console/agents/{id}/initialize → 初始化
-     → 进入分控制台
-```
+### HIGH 严重程度
 
-### ❌ 阻塞点
+| # | 文件路径 | 行号 | 问题描述 | 严重程度 |
+|---|---------|------|---------|---------|
+| 1 | `services/message_compactor.py` | 119-121, 256-258, 422-424 | **MessageCompactor 无限递归**：三个公开 API 方法 (`l2_shear`, `l3_micro_compact`, `l4_context_crash`) 调用自身而非私有 `_` 前缀实现，导致 `compact()` 调用时栈溢出。压缩管道完全不可用。 | HIGH |
+| 2 | `services/chat_service.py` | 269-272 | **`_load_history` 为空操作**：方法仅含 `pass` 和 `# TODO` 注释，从不加载历史记录。每个聊天会话从零上下文开始，多轮对话记忆功能完全失效。 | HIGH |
+| 3 | `services/agent_tools_service.py` | 19 | **`nest_asyncio.apply()` 模块级调用**：无条件在导入时应用，破坏 asyncio 基本保证。在同步工具方法中与临时事件循环配合使用，存在事件循环损坏、资源泄漏风险。 | HIGH |
+| 4 | `services/agent_tools_service.py` | 159 | **未定义变量引用**：错误日志中引用 `dir_path`，但参数实际名为 `cos_prefix`。在异常处理中触发 `NameError`，掩盖原始错误，导致 `file_list` 在任何 COS 错误时静默失败。 | HIGH |
+| 5 | `services/agent_tools_service.py` | 302, 2651 | **硬编码 COS 键路径**：OCR 和 subagent 图片读取使用硬编码 `f"feclaw/user_workspaces/{self.user_id}{image_path}"`，而非全局配置 `settings.TENCENT_COS_PREFIX`。若 COS 前缀变更，这些工具将静默失败。 | HIGH |
+| 6 | `services/agent_tools_service.py` | 1215-1367 | **多个独立事件循环**：4 处同步搜索方法各自创建/销毁事件循环 (`new_event_loop`/`run_until_complete`/`close`)，每次调用都创建新循环，在高并发下可能导致文件描述符泄漏。 | HIGH |
 
-**9. OAUTH_ENABLED 为 False 时，用户无法通过 OAuth 登录，也无法正常注册**
+### MEDIUM 严重程度
 
-| 位置 | 问题 |
-|---|---|
-| `FeClaw/routers/user.py:41` | 当 `OAUTH_ENABLED=True` 时注册被禁用 (403) |
-| `FeClaw/routers/user.py:147` | 当 `OAUTH_ENABLED=True` 时本地登录被禁用 (403) |
+| # | 文件路径 | 行号 | 问题描述 | 严重程度 |
+|---|---------|------|---------|---------|
+| 7 | `services/feclaw_chat_service.py` | 128, 150-154, 190-192 | **会话管理与 ChatService 解耦**：`FeClawChatService` 维护 `ConversationSession` 记录，`ChatService` 维护 `ChatContext.history`，两套系统完全独立。会话在 `ConversationSession` 中累积消息，但 LLM 从未收到历史消息（因问题 #2）。 | MEDIUM |
+| 8 | `services/feclaw_chat_service.py` | 156 | **ChatService 实例化缺少 agent_hash**：Web 聊天流中不传 `agent_hash`，触发向后兼容路径查询最新 agent，多 agent 用户可能使用错误的 agent。 | MEDIUM |
+| 9 | `services/chat_service.py` | 208-257 | **系统提示词重复工具原则**：VFS 文件缺失时回退到硬编码提示词，但 `agent_service.py` 中的 `_build_tools_prompt` 方法从未被调用，属于死代码。 | MEDIUM |
+| 10 | `services/agent_tools_service.py` | 1604-1605 | **schedule_reminder 不传 agent_hash**：创建提醒时仅传 `user_id`，导致提醒与 agent 无关，破坏 agent 级隔离模型。 | MEDIUM |
+| 11 | `services/agent_tools_service.py` | 2027-2031 | **end_conversation 仅支持微信用户**：无 `messages_json` 参数时需要微信绑定，Web/API 用户无法使用 `end_conversation()` 无参调用。 | MEDIUM |
+| 12 | `services/permission_service.py` | 63, 197-198 | **user_id 类型转换不一致**：存储为 `str(agent.user_id)`，但 `chat_service.py` 使用 `int(self.user_id)`，跨服务查询可能不匹配。 | MEDIUM |
+| 13 | `services/point_service.py` | 33-42 | **新用户积分竞态条件**：SELECT-then-INSERT 模式非原子操作，并发请求可能导致重复插入。 | MEDIUM |
+| 14 | `services/chat_service.py` | 48-49 | **AGENT_PENDING_PROMPT 硬编码 URL 路径**：提示词中含 `POST /api/console/agents/by-hash/{agent_hash}/initialize`，API 路径变更时过时，且暴露内部路由给终端用户。 | MEDIUM |
+| 15 | `services/agent_init_service.py` | 348-359 | **agent_hash 碰撞风险**：`secrets.token_hex(2)` 仅 4 字符十六进制（65536 种组合），约 300 agent 时生日悖论使碰撞概率显著。 | MEDIUM |
+| 16 | `services/llm_service.py` | 490-522 | **chat_json 浪费 token**：传入 `stream=True` 但收集完整响应后返回，应使用 `stream=False`。 | MEDIUM |
+| 17 | `services/llm_service.py` | 280-284 | **智谱 thinking 逻辑仅针对 glm-4.6v**：其他模型始终启用 thinking，忽略 `disable_thinking` 设置。 | MEDIUM |
+| 18 | `services/point_service.py` + `services/points_service.py` | 全局 | **双重点数服务实现**：存在 `point_service.py`（类）和 `points_service.py`（模块级函数）两个文件，API 不一致，表明迁移不完整。 | MEDIUM |
+| 19 | `services/agent_service.py` | 239 | **_append_to_memory 访问私有 `_vfs` 属性**：`self.tools._vfs.echo(...)` 访问 `AgentToolsService` 私有属性，造成服务间紧耦合。 | MEDIUM |
 
-这是设计意图（启用 OAuth 后强制统一认证），但`OAUTH_ENABLED` 的当前实现意味着默认没有可行的登录方式，因为本地登录和 OAuth 都是 disabled。
+### LOW 严重程度
 
-### ⚠️ 潜在问题
-
-**10. Agent 创建与 console.py 存在代码重复**
-
-| 位置 | 问题 |
-|---|---|
-| `FeClaw/routers/console.py:61-117` | `create_agent` 路由内部直接实现 hash 生成逻辑 |
-| `FeClaw/services/agent_init_service.py:235-301` | `AgentInitService.create_agent()` 有相同的 hash 生成逻辑 |
-
-两个地方的逻辑重复，但完全独立。如果修改一处，另一处不会同步。
-
-**修复建议**: `console.py` 的 `create_agent` 路由应调用 `agent_init_service.create_agent()` 而非重复实现。
-
-**11. Agent 初始化缺少幂等性保护**
-
-| 位置 | 问题 |
-|---|---|
-| `FeClaw/services/agent_init_service.py:303-412` | `initialize_agent()` 只在 DB 层面检查 `agent.status == "initialized"`，但如果初始化过程中途失败，部分文件可能已创建，再次调用可能导致不一致 |
-
-**修复建议**: 使用事务性方法或在创建文件/目录前先检查是否已存在。
-
----
-
-## 流程 2a: Agent 初始化触发
-
-```
-用户发送消息 → AgentService.chat_with_tools() → 检查 agent.status
-             → pending → yield 提示信息 → 前端显示初始化按钮
-```
-
-### ⚠️ 潜在问题
-
-**12. 初始化检查不完整**
-
-| 位置 | 问题 |
-|---|---|
-| `FeClaw/services/agent_service.py:69-94` | `chat()` 方法没有检查 agent 的初始化状态。`chat_with_tools()` 也没有在入口处检查，而是依赖后续工具调用时报错 |
-
-Agent 在 pending 状态下的行为未明确定义。聊天入口应该在发送 LLM 请求前检查状态。
-
-**修复建议**:
-```python
-# services/agent_service.py:69 之后添加
-async def chat(self, messages, stream=True):
-    if self.agent_profile.status == "pending":
-        yield "此 Agent 尚未初始化，请先在控制台中完成初始化配置。"
-        return
-    # ... 原有逻辑
-```
+| # | 文件路径 | 行号 | 问题描述 | 严重程度 |
+|---|---------|------|---------|---------|
+| 20 | `services/agent_tools_service.py` | 2029 | **WeChatService() 无异常检查**：直接调用无 try/except，若 `wechat_service` 加载失败将传播 ImportError。 | LOW |
+| 21 | `services/feclaw_chat_service.py` | 190-194 | **done 事件先于消息保存**：SSE 流中断时助手消息可能丢失。 | LOW |
+| 22 | `routers/console.py` | 747-749 | **Agent 会话列表忽略 agent_hash**：查询仅按 `user_id` 过滤，返回用户的所有 agent 会话。 | LOW |
+| 23 | `routers/console.py` | 900, 913 | **SENSITIVE_KEYWORDS 过滤过宽**：子串匹配可能误杀正常字段名。 | LOW |
+| 24 | `services/heartbeat_service.py` | 286-293 | **健康检查使用 curl 子进程**：依赖系统安装 curl，应用已导入 httpx，应直接使用。 | LOW |
+| 25 | `services/chat_service.py` | 414-439 | **compact_messages 静态方法为死代码**：从未调用，压缩由 `MessageCompactor` 处理。 | LOW |
+| 26 | `services/feclaw_chat_service.py` | 313 | **message_count 计数不一致**：重保存已存在 session 时消息总数翻倍。 | LOW |
+| 27 | `services/agent_service.py` | 243-264 | **_build_tools_prompt 从未被调用**：工具定义的文本格式为死代码，实际使用函数调用 schema。 | LOW |
+| 28 | `services/sandbox_manager.py` | 78 | **vfs.base_path 属性依赖**：若 VFS 对象属性格式变更，沙箱同步将静默失败。 | LOW |
 
 ---
 
-## 流程 2b: 微信绑定和 Channel 配置
+## 二、本地文件系统操作 vs VFS
 
-```
-绑定微信 → POST /api/v0.2/wechat/bind → WeChatBinding 表
-       → save_sdk_credentials → start_polling → 消息处理
-```
+### HIGH 严重程度
 
-### ❌ 阻塞点
+| # | 文件路径 | 行号 | 操作 | 问题描述 | 应使用 VFS | 严重程度 |
+|---|---------|------|------|---------|-----------|---------|
+| 1 | `services/sandbox_manager.py` | 64-105 | `os.makedirs`, `open(local_path, "wb")` | `_sync_vfs_to_local()` 将全部 VFS 文件从 COS 同步到 `/tmp/sandbox/{user_id}/vfs/`，绕过 VFS 安全模型。恶意脚本可访问沙箱内所有物化文件。 | 是 | HIGH |
+| 2 | `services/sandbox_manager.py` | 117-151 | `os.walk`, `open(local_path, "rb")` | `_sync_local_to_vfs()` 在子进程执行后将全部本地文件盲上传回 COS，无变更检测、diff 或路径验证。恶意脚本可覆盖任意 VFS 文件（含 `agent/` 目录）。 | 是 | HIGH |
+| 3 | `services/sandbox_manager.py` | 173-200, 338-354, 399-403 | `os.path.join`, `os.makedirs`, `open(script_path, "w")` | 沙箱执行将 Python 代码写入临时脚本文件以通过子进程执行。整个执行模型绕过 VFS 中的命令抽象。 | 是（架构层面） | HIGH |
 
-**13. WeChatBinding 的 user_id 字段不一致**
+### LOW 严重程度
 
-| 位置 | 问题 |
-|---|---|
-| `FeClaw/models/database.py:73` | `WeChatBinding.user_id = Column(Integer, ForeignKey("users.id"))` — 使用 Integer |
-| `FeClaw/routers/wechat.py:322` | `wechat_service.bind_user(user_id=current_user.id, ...)` — 用户 ID 是 int |
-| `FeClaw/routers/feclaw_domain.py:62` | `db.query(WeChatBinding).filter(WeChatBinding.user_id == agent.user_id)` — 直接用 agent.user_id (int) |
-
-这条路径看起来一致。但 `FilePermission.user_id` 用的是 `String(32)`，`ConversationSession.user_id` 用的是 `Integer`。不同表的 user_id 类型不一致可能导致跨表查询问题。
-
-### ⚠️ 潜在问题
-
-**14. 微信消息处理器使用全局锁防止重复注册**
-
-| 位置 | 问题 |
-|---|---|
-| `FeClaw/routers/wechat.py:676-684` | `_message_handler_setup` 全局 boolean 锁。多 worker 下，如果两个 worker 同时启动，第一个调用 `setup_message_handler()` 第二个会被跳过但不会出错 |
-
-当前设计预期单 worker 运行。如需多 worker，需要将消息分发到消息队列（如 Redis Pub/Sub）。
-
-**15. 微信 Message Handler 内的 `handle_wechat_message` 函数过长**
-
-| 位置 | 问题 |
-|---|---|
-| `FeClaw/routers/wechat.py:686-882` | ~200 行的嵌套函数，包含图片下载、解密、VFS 保存、AI 调用、错误处理。任何一个子步骤失败都可能导致整个消息处理链中断 |
+| # | 文件路径 | 行号 | 操作 | 问题描述 | 应使用 VFS | 严重程度 |
+|---|---------|------|------|---------|-----------|---------|
+| 4 | `services/agent_tools_service.py` | 2618-2633 | `open("/tmp/spawn_subagent_debug.txt", "a")`, `os.path.getsize`, `os.remove` | 调试日志写入 `/tmp/`。非沙箱数据，但可用 `RotatingFileHandler` 替代。 | 否（调试用） | LOW |
+| 5 | `services/virtual_filesystem.py` | 1909-2025 | `tempfile.NamedTemporaryFile`, `open(...)`, `os.unlink` | VFS 内部管道实现（如 `ls | grep foo`）的临时文件。内部实现细节，非 VFS 绕过。 | 否（VFS 内部） | LOW |
+| 6 | `services/workspace_service.py` | 382, 385, 433, 460 | `os.path.basename`, `os.path.splitext` | 对 COS 键路径的纯字符串解析，非实际文件系统操作。 | 否（字符串操作） | LOW |
+| 7 | `routers/wechat.py` | 727 | `open('/tmp/wechat_image_msg.pkl', 'wb')` | 由 `FECLAW_DEBUG_PICKLE` 环境变量控制的调试 pickle dump，仅调试模式激活。 | 否（调试用） | LOW |
+| 8 | `services/wechatbot_sdk/auth.py` | 28, 52-53, 62 | `pathlib.Path.read_text/write_text/unlink/mkdir` | 第三方 WeChat SDK 在 `~/.wechatbot/credentials.json` 管理凭据文件，系统级凭据持久化。 | 否（系统凭据） | LOW |
+| 9 | `config.py` | 136-149 | `os.makedirs` | 应用启动时创建 `data/` 和数据库目录。合法的应用基础设施操作。 | 否（应用基础设施） | LOW |
+| 10 | `main.py` | 157, 176 | `os.path.join`（StaticFiles 挂载） | FastAPI 静态文件挂载，前端资源服务，非沙箱文件访问。 | 否（Web 服务器） | LOW |
+| 11 | `scripts/public_manager.py` | 88-130 | `open()`, `os.path.exists`, `os.makedirs` | 独立管理 CLI 脚本，非服务应用的一部分。所有操作为基于显式本地路径的 CLI 参数。 | 否（独立 CLI） | LOW |
 
 ---
 
-## 流程 3a: Agent 工具调用
+## 三、OpenClaw 依赖审查
 
-```
-用户发送消息 → AgentService.chat_with_tools() → DeepSeek function calling
-              → execute_tool() → tool_registry dispatch
-              → 工具执行 → 结果返回
-```
+### 结论：项目可 100% 独立运行，无 OpenClaw 依赖
 
-### ❌ 阻塞点
+| # | 文件路径 | 行号 | 引用 | 类型 | 严重程度 |
+|---|---------|------|------|------|---------|
+| 1 | `code_review_result.md` | 226, 231, 234, 340 | `~/.openclaw/workspace/`, `~/.openclaw/workspace/memory/`, `~/.openclaw/workspace/MEMORY.md` | 文档描述（描述已删除的 `memory_service.py` 旧代码） | LOW |
+| 2 | `REQUIREMENTS.md` | 184-186 | 链接到 `/home/lch/.openclaw/workspace/MEMORY.md#...` | 需求文档中的本地开发笔记链接 | LOW |
 
-**16. execute_tool 中处理 coroutine 的方式不可靠**
+### 已验证为零 OpenClaw 引用的范围
 
-| 位置 | 问题 |
-|---|---|
-| `FeClaw/services/agent_service.py:291-298` | 使用 `get_running_loop().run_until_complete()` 在已有 event loop 中调用异步工具。这在嵌套 event loop (nest_asyncio) 场景下可能工作，但不推荐，且可能导致死锁 |
+| 检查类别 | 文件数 | 结果 |
+|---------|-------|------|
+| Python 源文件 (`**/*.py`) | 80+ | **零引用** - 无 `import openclaw`、无 `from openclaw`、无字符串引用 |
+| `requirements.txt` | 1 | **零引用** - 12 个 pip 包均非 OpenClaw |
+| `config.py` | 1 | **零引用** - 全部 149 行为标准应用配置 |
+| `main.py` | 1 | **零引用** - 全部路由和生命周期无 OpenClaw |
+| 环境变量文件 (`.env*`) | 2 | **零引用** - 共 22 行，全为标准密钥/端点 |
+| `deploy.sh` | 1 | **零引用** |
+| JSON 配置文件 | 2 | **零引用** - `agent_profiles/5178/` 下两个文件无 OpenClaw |
+| 文档 (`docs/`) | 2 | **零引用** |
+| 脚本 (`scripts/`) | 1 | **零引用** |
+| Agent 模板 (`agent_templates/`) | 4 | **零引用** |
+| 前端静态资源 (`static/`, `app/public/`) | 全部 | **零引用** |
 
-```python
-# 当前代码
-if inspect.iscoroutine(result):
-    try:
-        loop = asyncio.get_running_loop()
-        result = loop.run_until_complete(result)  # 可能死锁
-    except RuntimeError:
-        result = asyncio.run(result)
-```
-
-**修复建议**: 工具方法应统一为同步，或将 `chat_with_tools` 重构为 async。
-
-### ⚠️ 潜在问题
-
-**17. 工具注册系统缺少参数验证**
-
-| 位置 | 问题 |
-|---|---|
-| `FeClaw/services/tool_registry.py:93-111` | 类型映射 `_python_type_to_json_type` 将复杂类型 fallback 到 `"string"`。如果工具参数是自定义类型或复杂泛型，会被静默转换为 string |
-| `FeClaw/services/agent_service.py:282-287` | `execute_tool` 仅过滤参数名，不做类型校验或范围校验 |
-
-**18. 上下文压缩中的 memory.md 路径并发问题**
-
-| 位置 | 问题 |
-|---|---|
-| `FeClaw/services/agent_service.py:217-229` | `_append_to_memory()` 先读后写，无文件锁。在 wechat + web 同时调用时可能出现写覆盖 |
-
-**19. chat_with_tools 没有超时控制**
-
-| 位置 | 问题 |
-|---|---|
-| `FeClaw/services/agent_service.py:96-186` | `MAX_TOOL_ROUNDS = 50` 限制轮次，但没有单次 LLM 调用的超时控制。`llm_service.py:525` 的 httpx timeout 是 120s，但不会中断工具执行 |
+**关键验证：** 审查报告 (`code_review_result.md`) 声称 `agent_tools_service.py` 中存在的 `memory_save` 工具写入 `~/.openclaw/workspace/memory/`，但在当前源代码中：
+- `services/memory_service.py` **不存在**（仅残留 `.pyc` 字节码缓存）
+- 所有 `.py` 文件中搜索 `memory_save`、`.openclaw`、`MemoryService` 均 **无结果**
+- 该问题已在当前 FeClaw 源代码中消除
 
 ---
 
-## 流程 3b: VFS 分享链接
+## 总结
 
-```
-Agent 写入 VFS → create_share_link → 生成 share_hash
-              → ShareMapping 表 → 用户访问 share URL
-              → static_site_public.router → 返回内容
-```
+### 按严重程度统计
 
-### ⚠️ 潜在问题
+| 类别 | HIGH | MEDIUM | LOW | 合计 |
+|------|------|--------|-----|------|
+| Agent 交互 | 6 | 13 | 9 | 28 |
+| 文件系统 vs VFS | 3 | 0 | 8 | 11 |
+| OpenClaw 依赖 | 0 | 0 | 2 | 2 |
+| **合计** | **9** | **13** | **19** | **41** |
 
-**20. 路径遍历防护不足**
+### 需优先修复（Top 5）
 
-| 位置 | 问题 |
-|---|---|
-| `FeClaw/routers/static_site_public.py:307` | `if ".." in file_path or file_path.startswith("/"):` 仅检查 `..` 和 `/` 开头。URL 编码变体（如 `%2e%2e/`）可能绕过。虽然第 304 行做了 `unquote`，但仅在检查之前、路径解析在之后 |
-
-**修复建议**: 使用 `os.path.normpath` + 前缀检查:
-```python
-# routers/static_site_public.py:304-308
-file_path = unquote(file_path)
-normalized = os.path.normpath(file_path)
-if normalized.startswith("..") or os.path.isabs(normalized):
-    raise HTTPException(status_code=400, detail="Invalid path")
-file_path = normalized.lstrip("/")
-```
-
-**21. 用户 ID 与 file_path 的隔离检查缺失**
-
-| 位置 | 问题 |
-|---|---|
-| `FeClaw/routers/static_site_public.py:256-257` | `get_cos_key` 使用 `prefix/{site.user_id}/{file_path}` 构建 COS key，但未检查请求的 site 是否确实由当前用户拥有（虽然这是在公开访问场景下不需要用户认证） |
-
-这不是安全问题（静态站点本来就是公开的），但值得确认。
-
-**22. ShareMapping 表无过期清理机制**
-
-| 位置 | 问题 |
-|---|---|
-| `FeClaw/models/database.py:241-257` | `ShareMapping` 有 `expires_at` 字段，但没有后台任务或定时器来清理过期条目 |
+1. **MessageCompactor 无限递归** — 压缩管道完全不可用
+2. **_load_history 空操作** — 多轮对话记忆失效
+3. **sandbox_manager 绕过 VFS** — 安全模型完全被绕过
+4. **nest_asyncio.apply() 滥用** — 事件循环安全性破坏
+5. **file_list 未定义变量** — 错误处理崩溃
 
 ---
 
-## 跨流程问题汇总
+## 四、安全沙箱代码审查（2026-05-15 增量）
 
-### 23. 认证中间件缺失
+**审查范围：**
+- 新增：`routers/sandbox.py`、`services/cache_manager.py`、`services/file_locker.py`、`services/code_analyzer.py`、`services/rate_limiter.py`
+- 重写：`services/sandbox_manager.py`（bwrap/seccomp/VFS-bootstrap/token）
+- 修改：`services/virtual_filesystem.py`、`services/agent_tools_service.py`、`services/chat_service.py`、`services/feclaw_chat_service.py`、`services/message_compactor.py`、`services/llm_service.py`、`services/point_service.py`、`services/agent_init_service.py`、`services/agent_service.py`、`routers/console.py`、`routers/wechat.py`、`config.py`、`models/agent_profile.py`、`main.py`
 
-`FeClaw` 的路由保护主要依赖 `get_current_user` (Bearer token) 和 `get_user_from_jwt`。但没有全局的 auth middleware。
-- `routers/static_site_public.py` 的所有端点无需认证（设计如此）
-- `routers/console.py` 的所有端点需要认证 ✅
-- 但多个路由如 `/api/chat/stream` 使用自己的 `get_current_user` 而非统一的 `utils/auth.py` 中的版本，且使用 `totp_service.verify_jwt` 而非 `decode_jwt_token`
+### 全量审查结果（2026-05-15 最终）
 
-### 24. CORS 过于宽松
+#### 🔴 语法/编译
 
-| 位置 | 问题 |
-|---|---|
-| `FeClaw/main.py:138-145` | `allow_origins=["*"]` + `allow_credentials=True` |
-| `FirstEntrancePlatform/main.py:72-78` | 同上 |
+| 状态 | 详情 |
+|------|------|
+| ✅ | 所有 `.py` 文件 `py_compile` 通过 |
+| ⚠️ | 3 处 `SyntaxWarning`：无效转义序列 `\.` — `routers/feclaw_domain.py:514,779,1454`（HTML 字符串中的 CSS 类名，运行时无影响）|
 
-`allow_credentials=True` 与 `allow_origins=["*"]` 同时使用违反 CORS 规范。生产环境应限制具体域名。
+#### 🔴 Seccomp BPF 正确性
 
-### 25. 两个项目的 JWT 签名算法不一致
+| 检查项 | 状态 |
+|--------|------|
+| AUDIT_ARCH_X86_64 = 0xC000003E | ✅ |
+| 156 / 4096 条 BPF 指令 | ✅ |
+| 跳转偏移计算 | ✅ — `jeq` jt/jf 偏移均正确 |
+| 白名单 syscall 覆盖率 | ✅ — 含文件 IO、UDS、内存、线程、时间 |
+| 缺失 syscall | ⚠️ LOW — `copy_file_range`(326)、`getgroups`(115)、`sigaltstack`(131) 未在白名单，边缘场景返回 EPERM |
 
-| 项目 | 算法 | 用途 |
-|---|---|---|
-| FirstEntrancePlatform | HS256 | Access Token / Refresh Token |
-| FirstEntrancePlatform | RS256 | ID Token (OAuth) |
-| FeClaw | HS256 | 本地 JWT (用户会话) |
-| FeClaw | RS256 (JWKS) | 验证 Platform ID Token |
+#### 锁与并发安全
 
-FeClaw 的 `settings.JWT_ALGORITHM` 是 HS256，但 `verify_platform_jwt` 硬编码 `algorithms=["RS256"]`。这虽然正确工作，但配置层面不清晰。
+| # | 文件 | 行号 | 问题 | 严重程度 | 状态 |
+|---|------|------|------|---------|------|
+| 17 | `sandbox_manager.py` | 1713-1747 | `_check_file_locks` 写锁不释放 + 无回滚 | HIGH | ✅ **已修复** — finally 释放所有锁 + 部分失败回滚 |
+| 18 | `sandbox_manager.py` | 1713-1741 | 部分获取后无回滚 | HIGH | ✅ **已修复** — 失败时回滚所有已获取锁 |
+| 23 | `sandbox_manager.py` | 492 | `_active_sandbox_tokens` 无锁保护 | MEDIUM | ✅ **已修复** — 已加 `_sandbox_token_lock` |
+| 19 | `virtual_filesystem.py` | 300,1398,1445,1515,1622,1696 | **VFS 操作每次新建 `DistributedFileLock`** — `read_file`/`touch`/`mkdir`/`rm`/`cp`/`mv` 各创建新 SQLite 连接 + daemon 线程。高并发线程泄漏。 | MEDIUM | ❌ 待修复 |
+| N1 | `rate_limiter.py` | 43-78 | **TokenBucket 同步/异步共享 `self.tokens` 但使用不同锁** — `consume()` 用 `_lock`(RLock)，`async_consume()` 用 `_async_lock`(asyncio.Lock)，互不互斥。高并发下 sync+async 消费者可能超额消费。 | MEDIUM | ❌ 新发现 |
+| N2 | `sandbox_manager.py` | 1603-1661 | **`start_background` 泄漏 slot/token** — `acquire` 后若文件写入或 `Popen` 抛异常，concurrency slot 和 token 永不释放。 | MEDIUM | ❌ 新发现 |
+| N3 | `sandbox_manager.py` | 1791-1797 | **`_vfs_file_handler` 写入绕过文件锁** — sandbox 执行期间通过 UDS 写入 COS 时不检查 `DistributedFileLock`，两个并发 sandbox 可同时写同一文件。 | MEDIUM | ❌ 新发现 |
+| 21 | `sandbox_manager.py` | 1228,1260 | `sandbox_token` 在 try 内定义、finally 中使用 — 若异常发生在定义前则 `UnboundLocalError`。 | LOW | ❌ 待修复 |
+| 22 | `sandbox.py` | 66 | `_sandbox_managers` 无锁保护 + 无淘汰 — 多线程并发访问 dict 无锁；实例永不清理导致内存增长。 | LOW | ❌ 待修复 |
+
+#### 资源泄漏
+
+| # | 文件 | 问题 | 状态 |
+|---|------|------|------|
+| 29 | `main.py:141-148` | Unix socket 子进程崩溃无自动重启 | ⚠️ LOW — daemon 进程依赖父进程 |
+| 22 | `sandbox.py:66` | `_sandbox_managers` 无限增长 | ⚠️ LOW — 需 LRU 淘汰 |
+| 19 | `virtual_filesystem.py` | 每次 VFS 操作泄漏 daemon 线程 | ⚠️ MEDIUM — 见上 |
+| — | `main.py:50-51` | 启动时清理旧 socket ✅ | ✅ 正确 |
+
+#### VFS Bootstrap 完整性
+
+| 检查项 | 状态 |
+|--------|------|
+| `open()` 所有模式 (r/w/a/rb/wb/r+/w+) | ✅ — `_vfs_open` + `_VFSFileIO` 覆盖 |
+| `os.*` hooks (listdir/scandir/stat/mkdir/makedirs/unlink/remove/rmdir/walk/rename) | ✅ |
+| `os.path.*` hooks (exists/isfile/isdir/getsize) | ✅ |
+| `pathlib.Path` hooks (read_text/write_text/read_bytes/write_bytes/exists/is_file/is_dir/iterdir/glob/stat/unlink/mkdir) | ✅ |
+| `shutil` hooks (copy/copy2/move/rmtree) | ✅ |
+| Unix socket transport (`httpx.HTTPTransport(uds=...)`) | ✅ |
+| N4 — 文本模式返回 bytes | ⚠️ LOW — `_vfs_open` 替换 `builtins.open`，但 `_VFSFileIO.read()` 始终返回 bytes；文本模式 'r' 下应返回 str。`io.TextIOWrapper` 包装缺失 |
+| #26 — `_vfs_path_to_api` 死代码 (sandbox_manager.py:620-621) | ⚠️ LOW |
+
+#### 审计修复回归验证
+
+| 原始 # | 问题 | 状态 |
+|--------|------|------|
+| 1 | MessageCompactor 无限递归 | ✅ 保持修复 |
+| 2 | _load_history 空操作 | ✅ 保持修复 |
+| 4 | 未定义变量 dir_path | ✅ 保持修复 |
+| 5 | 硬编码 COS key 前缀 | ✅ 保持修复 |
+| 8 | ChatService 缺少 agent_hash | ✅ 保持修复 |
+| 10 | schedule_reminder 缺少 agent_hash | ✅ 保持修复 |
+| 11 | end_conversation 仅微信 | ✅ 保持修复 |
+| 3 | nest_asyncio.apply() 全局 | ✅ 保持修复 |
+| — | check_and_use_points → PointService.try_deduct | ✅ 完全迁移，`points_service.py` 已删除 |
+| — | self.tools._vfs 私有访问 | ✅ 保持修复 |
+| #17 | _check_file_locks 锁不释放 | ✅ **今日新修** |
+| #18 | _check_file_locks 无回滚 | ✅ **今日新修** |
+| #20 | _vfs_mkdir_handler 忽略 parents | ✅ **今日新修** |
+| #23 | _active_sandbox_tokens 无锁 | ✅ **今日新修** |
+
+**确认：19 项审计问题中 14 项已修复，5 项待修复（#19, #21, #22, #25-#30）。0 项回退。**
+
+#### 兼容性
+
+| 检查项 | 状态 |
+|--------|------|
+| API 路由路径变更 | ✅ 无变更（sandbox 路由为新增） |
+| API 签名不兼容变更 | ✅ 无 |
+| 模型字段新增 | ⚠️ LOW — `AgentProfile.parallel_sandbox`, `lock_behavior` 为新增列，SQLite 需 `ALTER TABLE`（现有迁移逻辑按需添加列）；MySQL 需手动迁移 |
+| Config 新增设置 | ⚠️ LOW — 5 个 `SANDBOX_*` 设置均有默认值，向后兼容 |
+| 方法重命名 | ✅ `PointsService` → `PointService`，旧引用已全部更新 |
 
 ---
 
-## 修复优先级建议
+### 统计汇总
 
-| 优先级 | 编号 | 问题 | 影响 |
-|---|---|---|---|
-| P0 | #1 | OAUTH_ENABLED 默认禁用，双端 redirect_uri 不匹配 | 用户完全无法通过 OAuth 登录 |
-| P0 | #2 | redirect_to 开放重定向 | 安全漏洞 |
-| P0 | #9 | OAuth 启用后本地注册/登录被禁，但 OAuth 又不可用 | 无可用登录方式 |
-| P1 | #3 | Cookie 缺少 Secure/SameSite | 生产环境安全风险 |
-| P1 | #5 | id_token 未验证 | 安全漏洞 |
-| P1 | #20 | 路径遍历防护不完整 | 安全风险 |
-| P1 | #24 | CORS allow_credentials=* 无效配置 | 生产环境问题 |
-| P2 | #4 | State/auth_codes 内存存储 | 多 worker 不兼容、内存泄漏 |
-| P2 | #10 | Agent 创建代码重复 | 维护风险 |
-| P2 | #12 | Agent pending 状态无检查 | 用户体验 |
-| P2 | #16 | execute_tool 异步处理方式 | 潜在死锁 |
-| P3 | #6 | JWKS URL HTTP | 生产配置 |
-| P3 | #7 | JWKS 端点配置混淆 | 可维护性 |
-| P3 | #18 | memory.md 并发写 | 数据丢失风险 |
-| P3 | #22 | ShareMapping 无过期清理 | 数据膨胀 |
+| 审查领域 | ✅ 通过 | HIGH | MEDIUM | LOW | 状态 |
+|---------|--------|------|--------|-----|------|
+| 语法编译 | 全部通过 | 0 | 0 | 3 | 🟢 |
+| Seccomp BPF | 全部正确 | 0 | 0 | 1 | 🟢 |
+| 锁/并发 | 4 项已修 | 0 | 3 | 2 | 🟡 |
+| 资源泄漏 | — | 0 | 1 | 2 | 🟡 |
+| VFS Bootstrap | 全部覆盖 | 0 | 0 | 2 | 🟢 |
+| 审计回归 | 14/14 保持 | 0 | 0 | 0 | 🟢 |
+| 兼容性 | 无 breaking | 0 | 0 | 2 | 🟢 |
+| **合计** | — | **0** | **4** | **12** | 🟡 |
+
+### 待修复（按优先级）
+
+| 优先级 | # | 问题 | 文件 |
+|--------|---|------|------|
+| 1 | N2 | `start_background` 泄漏 slot/token | `sandbox_manager.py:1603-1661` |
+| 2 | #19 | VFS 操作每次创建 `DistributedFileLock` | `virtual_filesystem.py` (6处) |
+| 3 | N3 | `_vfs_file_handler` 写入绕过文件锁 | `sandbox_manager.py:1791-1797` |
+| 4 | N1 | TokenBucket sync/async 不同锁共享状态 | `rate_limiter.py:43-78` |
+| 5 | #21 | `sandbox_token` 脆弱作用域 | `sandbox_manager.py:1228` |
+| 6 | #22 | `_sandbox_managers` 无锁+无淘汰 | `sandbox.py:66` |
+| 7 | N4 | VFS text mode 返回 bytes 非 str | `sandbox_manager.py:652-656` |
+| 8-12 | #25-#29 | 各 LOW 问题 | 多处 |

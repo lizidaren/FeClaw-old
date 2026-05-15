@@ -4,6 +4,7 @@ FastAPI 应用入口
 """
 
 import logging
+import multiprocessing
 import os
 
 # 配置日志
@@ -30,7 +31,7 @@ import uvicorn
 from config import settings
 from models.database import init_db, SessionLocal, User, engine
 from utils.auth import generate_salt, hash_password
-from routers import static_site, static_site_public, workspace, wechat, oauth, console, health, subagent_presets, vfs_image_dedup
+from routers import static_site, static_site_public, workspace, wechat, oauth, console, health, subagent_presets, vfs_image_dedup, sandbox
 from routers.feclaw_domain import router as feclaw_domain_router
 from routers.feclaw_chat import router as feclaw_chat_router
 from routers.feclaw_chat_ui import router as feclaw_chat_ui_router
@@ -38,6 +39,26 @@ from routers.agent_config_ui import router as agent_config_ui_router
 from routers.user import router as user_router
 from routers.wechat import ensure_message_handler
 from services.agent_init_service import ensure_default_agent_5178
+
+
+def _start_sandbox_unix_socket():
+    """在子进程中启动 sandbox 专用 Unix socket 监听"""
+    import uvicorn
+    from routers import sandbox as sandbox_router_module
+
+    socket_path = "/tmp/feclaw-sandbox.sock"
+    if os.path.exists(socket_path):
+        os.unlink(socket_path)
+
+    # 创建一个仅包含 sandbox router 的 app
+    sandbox_app = FastAPI()
+    sandbox_app.include_router(sandbox_router_module.router)
+
+    uvicorn.run(
+        sandbox_app,
+        uds=socket_path,
+        log_level="info"
+    )
 
 
 @asynccontextmanager
@@ -116,6 +137,16 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.error(f"Failed to setup WeChat message handler: {e}")
 
+    # 启动 sandbox Unix socket 监听进程（如果启用沙箱）
+    _sandbox_socket_process = None
+    if settings.SANDBOX_MAX_CONCURRENT > 0:
+        _sandbox_socket_process = multiprocessing.Process(
+            target=_start_sandbox_unix_socket,
+            daemon=True
+        )
+        _sandbox_socket_process.start()
+        logger.info("Sandbox Unix socket listener started")
+
     yield
 
     # 关闭时
@@ -169,6 +200,7 @@ app.include_router(static_site.router)  # 静态网站托管 API
 app.include_router(health.router)  # 健康检查 API (必须在 static_site_public 之前)
 app.include_router(subagent_presets.router)  # Subagent 预置角色 API
 app.include_router(vfs_image_dedup.router)  # VFS 图片去重管理 API
+app.include_router(sandbox.router)  # 安全沙箱执行环境 API
 app.include_router(oauth.router)  # OAuth 认证 (必须在 static_site_public 之前)
 app.include_router(static_site_public.router)  # 静态网站公开访问
 

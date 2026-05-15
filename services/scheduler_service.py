@@ -349,6 +349,7 @@ def parse_time_string(time_str: str) -> Optional[datetime]:
 
 
 def create_reminder(user_id: str, content: str, scheduled_at, task_type: str = "reminder",
+                    agent_hash: str = None,
                     context_messages: Optional[List[Dict]] = None,
                     cron_expression: Optional[str] = None) -> Dict:
     """
@@ -380,6 +381,7 @@ def create_reminder(user_id: str, content: str, scheduled_at, task_type: str = "
 
         task = ScheduledTask(
             user_id=user_id,
+            agent_hash=agent_hash or "",
             task_type=task_type,
             content=content,
             scheduled_at=scheduled_at,

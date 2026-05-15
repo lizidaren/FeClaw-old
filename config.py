@@ -124,6 +124,13 @@ class Settings(BaseSettings):
     STATIC_SITE_MAX_SIZE: int = 100 * 1024 * 1024  # 100MB
     STATIC_SITE_SUBDOMAIN_LENGTH: int = 8
 
+    # 沙箱执行环境配置
+    SANDBOX_MAX_CONCURRENT: int = 5
+    SANDBOX_MAX_RUNTIME_HOURS: int = 12
+    SANDBOX_READ_RATE_LIMIT: int = 1 * 1024 * 1024      # 1 MB/s
+    SANDBOX_WRITE_RATE_LIMIT: int = 1 * 1024 * 1024     # 1 MB/s
+    SANDBOX_MAX_FILE_SIZE: int = 100 * 1024 * 1024      # 100 MB
+
     class Config:
         env_file = ".env"
         case_sensitive = True

@@ -27,21 +27,8 @@ class PointService:
         db = SessionLocal()
         try:
             today = date.today()
-            points = db.query(UserPoints).filter(UserPoints.user_id == user_id).first()
 
-            if points is None:
-                # 新用户首次使用：创建记录，直接扣减 1 并返回 True
-                points = UserPoints(
-                    user_id=user_id,
-                    daily_points=settings.DAILY_FREE_POINTS,
-                    used_today=1,
-                    last_reset=today,
-                )
-                db.add(points)
-                db.commit()
-                return True
-
-            # 单条原子 SQL：CASE WHEN 同时处理跨日重置与非跨日扣减，消除两次事务间的竞态
+            # 先尝试原子 UPDATE（已存在用户 + 跨日重置），消除 SELECT-then-INSERT 竞态
             result = db.execute(
                 text(
                     """
@@ -73,7 +60,33 @@ class PointService:
                 },
             )
             db.commit()
-            return result.rowcount > 0
+
+            if result.rowcount > 0:
+                return True
+
+            # UPDATE 未命中：可能是新用户或已用完配额。确认是否存在记录
+            points = db.query(UserPoints).filter(UserPoints.user_id == user_id).first()
+
+            if points is None:
+                # 新用户：尝试 INSERT（唯一约束下并发安全）
+                from sqlalchemy.exc import IntegrityError
+                points = UserPoints(
+                    user_id=user_id,
+                    daily_points=settings.DAILY_FREE_POINTS,
+                    used_today=1,
+                    last_reset=today,
+                )
+                db.add(points)
+                try:
+                    db.commit()
+                    return True
+                except IntegrityError:
+                    db.rollback()
+                    # 并发INSERT已存在，重试UPDATE
+                    return PointService.try_deduct(user_id)
+
+            # 已有记录但 UPDATE 没命中 => 配额用完
+            return False
         except Exception as e:
             db.rollback()
             logger.error(f"[PointService] try_deduct error for user {user_id}: {e}")

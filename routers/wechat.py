@@ -23,7 +23,7 @@ from services.wechat_service import wechat_service, WeChatService
 from services.llm_service import llm_service
 from services.agent_service import AgentService
 from services.chat_service import ChatService
-from services.points_service import check_and_use_points
+from services.point_service import PointService
 from utils.auth import get_current_user
 
 logger = logging.getLogger(__name__)
@@ -927,9 +927,8 @@ async def setup_message_handler():
             logger.info(f"[WeChat] stream_ai_service: starting for user {user_id}")
 
             # 积分检查和扣减
-            db = next(get_db())
             try:
-                points_ok, remaining = check_and_use_points(str(user_id), db)
+                points_ok = PointService.try_deduct(str(user_id))
                 if not points_ok:
                     await wechat_service.send_message(
                         to_user_id=to_user_id,

@@ -15,8 +15,16 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import List, Dict, Any, Optional
 
-# Apply nest_asyncio to allow nested event loops (needed when calling async code from sync context)
-nest_asyncio.apply()
+# nest_asyncio 仅在需要嵌套事件循环时按需应用（避免全局破坏 asyncio 保证）
+_nest_asyncio_applied = False
+
+
+def _ensure_nest_asyncio():
+    """按需应用 nest_asyncio，仅在同步工具方法需要嵌套事件循环时调用"""
+    global _nest_asyncio_applied
+    if not _nest_asyncio_applied:
+        nest_asyncio.apply()
+        _nest_asyncio_applied = True
 
 from config import settings
 from services.tool_registry import tool  # noqa: E402
@@ -119,6 +127,11 @@ class AgentToolsService:
             self._storage = StorageService()
         return self._storage
 
+    @property
+    def vfs(self) -> VirtualFileSystem:
+        """公开 VFS 实例（供 AgentService 等外部服务引用）"""
+        return self._vfs
+
     def _check_read(self, path: str) -> bool:
         """检查读权限"""
         return self._perm_service.check_permission(path, Permission.READ)
@@ -156,7 +169,7 @@ class AgentToolsService:
                     names.add(rel_path)
             return sorted(names)
         except Exception as e:
-            logger.warning(f"Failed to list directory {dir_path}: {e}")
+            logger.warning(f"Failed to list directory {cos_prefix}: {e}")
             return []
 
     # ========== 文件工具 ==========
@@ -299,7 +312,7 @@ class AgentToolsService:
             return "Error: DOUBAO_API_KEY 未配置"
 
         # 读取图片文件（原始字节）
-        cos_key = f"feclaw/user_workspaces/{self.user_id}{image_path}"
+        cos_key = f"{settings.TENCENT_COS_PREFIX}user_workspaces/{self.user_id}{image_path}"
         try:
             from services.storage_service import StorageService
             storage = StorageService()
@@ -498,7 +511,25 @@ class AgentToolsService:
         if " python3 " in stripped or " python " in stripped or stripped.endswith(" python3") or stripped.endswith(" python"):
             return self._exec_python_compound(stripped)
 
+        # 有活跃 sandbox 且是文件操作时，失效 MetadataCache 确保缓存与 sandbox 一致
+        if self._has_active_sandbox() and self._is_file_operation(stripped):
+            from services.cache_manager import MetadataCache
+            meta_cache = MetadataCache()
+            meta_cache.invalidate_all()
+
         return self._vfs.execute(command)
+
+    def _has_active_sandbox(self) -> bool:
+        """检查是否有活跃的 sandbox"""
+        return hasattr(self, "_sandbox")
+
+    def _is_file_operation(self, command: str) -> bool:
+        """检查命令是否涉及文件操作且目标路径以 /workspace 开头"""
+        file_ops = {"cat", "echo", "cp", "mv", "rm", "touch", "head", "tail",
+                    "grep", "find", "wc", "sort", "uniq", "sed", "awk", "cut", "diff"}
+        parts = command.strip().split()
+        first_word = parts[0] if parts else ""
+        return first_word in file_ops and "/workspace" in command
 
     def _exec_python_compound(self, command: str) -> str:
         """处理包含 Python 的复合命令（支持 && 分隔）
@@ -1213,6 +1244,7 @@ class AgentToolsService:
                 return f"🔍 搜索「{query}」(腾讯搜狗 L1)\n\n" + "\n\n".join(results)
 
         try:
+            _ensure_nest_asyncio()
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             try:
@@ -1290,6 +1322,7 @@ class AgentToolsService:
             return "（搜索超时）"
 
         try:
+            _ensure_nest_asyncio()
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             try:
@@ -1335,6 +1368,7 @@ class AgentToolsService:
                     return f"Error: 百度搜索响应格式异常"
 
         try:
+            _ensure_nest_asyncio()
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             try:
@@ -1356,6 +1390,7 @@ class AgentToolsService:
         import re
         
         try:
+            _ensure_nest_asyncio()
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             try:
@@ -1603,6 +1638,7 @@ class AgentToolsService:
         try:
             task = create_reminder(
                 user_id=self.user_id,
+                agent_hash=self.agent_hash,
                 content=content,
                 scheduled_at=scheduled_at
             )
@@ -2026,9 +2062,13 @@ class AgentToolsService:
 
             # 如果调用时没传参数，后端自己获取
             if messages_json is None:
-                binding = WeChatService().get_binding_by_user(int(self.user_id))
-                if not binding:
-                    return "Error: 未找到微信绑定，无法获取消息"
+                # try_wechat first for
+                try:
+                    binding = WeChatService().get_binding_by_user(int(self.user_id))
+                    if not binding:
+                        return "Error: 未找到微信绑定，且未提供 messages_json 参数。Web/API 用户请使用 end_conversation(messages_json=...) 传入消息。"
+                except Exception:
+                    return "Error: 无法获取消息内容。Web/API 用户请使用 end_conversation(messages_json=...) 传入消息。"
 
                 db = SessionLocal()
                 try:
@@ -2647,8 +2687,8 @@ class AgentToolsService:
         # 如果提供了 image_path但没有 image_base64，则读取文件并转换
         if image_path and not image_base64:
             # VFS路径如 "workspace/images/temp_xxx.png" 或 "/workspace/images/temp_xxx.png"
-            # 映射到COS key: feclaw/user_workspaces/{user_id}/workspace/images/...
-            cos_key = f"feclaw/user_workspaces/{self.user_id}{image_path}"
+            # 映射到COS key: {TENCENT_COS_PREFIX}user_workspaces/{user_id}/workspace/images/...
+            cos_key = f"{settings.TENCENT_COS_PREFIX}user_workspaces/{self.user_id}{image_path}"
             try:
                 from services.storage_service import StorageService
                 storage = StorageService()
