@@ -131,6 +131,11 @@ class Settings(BaseSettings):
     SANDBOX_WRITE_RATE_LIMIT: int = 1 * 1024 * 1024     # 1 MB/s
     SANDBOX_MAX_FILE_SIZE: int = 100 * 1024 * 1024      # 100 MB
 
+    # FUSE 文件系统配置
+    FUSE_ENABLED: bool = True
+    FUSE_MOUNT_DIR: str = "/mnt/feclaw"
+    FUSE_CACHE_TTL: int = 60  # FUSE 属性缓存 TTL（秒）
+
     class Config:
         env_file = ".env"
         case_sensitive = True

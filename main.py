@@ -120,6 +120,18 @@ async def lifespan(app: FastAPI):
     if settings.SANDBOX_MAX_CONCURRENT > 0:
         logger.info("Sandbox enabled (via HTTP 127.0.0.1:PORT)")
 
+    # 启动 FUSE 守护进程
+    if settings.FUSE_ENABLED:
+        try:
+            from services.vfs_fuse_daemon import start_fuse_background, unmount_fuse
+            from services.virtual_filesystem import VirtualFileSystem
+
+            vfs = VirtualFileSystem()
+            fuse_thread = start_fuse_background(vfs, settings.FUSE_MOUNT_DIR, settings.FUSE_CACHE_TTL)
+            logger.info(f"FUSE daemon started: {settings.FUSE_MOUNT_DIR}")
+        except Exception as e:
+            logger.warning(f"FUSE daemon failed to start: {e}")
+
     yield
 
     # 关闭时
@@ -131,6 +143,14 @@ async def lifespan(app: FastAPI):
         logger.info("WeChat polling stopped")
     except Exception as e:
         logger.error(f"Failed to stop WeChat polling: {e}")
+
+    # 卸载 FUSE
+    try:
+        from services.vfs_fuse_daemon import unmount_fuse
+        unmount_fuse(settings.FUSE_MOUNT_DIR)
+        logger.info("FUSE daemon stopped")
+    except Exception:
+        pass
 
 
 # 创建应用

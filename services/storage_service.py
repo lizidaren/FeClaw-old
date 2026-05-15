@@ -267,6 +267,27 @@ class StorageService:
             logger.error(f"[StorageService] 删除文件失败: {e}")
             return False
 
+    def delete_file_by_key(self, key: str) -> bool:
+        """
+        通过 COS key 直接删除文件
+
+        Args:
+            key: COS 文件 key（存储路径）
+
+        Returns:
+            是否删除成功
+        """
+        try:
+            self.client.delete_object(
+                Bucket=settings.TENCENT_COS_BUCKET,
+                Key=key
+            )
+            logger.info(f"[StorageService] 文件删除成功(key): {key}")
+            return True
+        except Exception as e:
+            logger.error(f"[StorageService] 删除文件失败(key): {key}, 错误: {e}")
+            return False
+
     def get_file_content(self, key: str) -> Optional[bytes]:
         """
         获取文件内容
