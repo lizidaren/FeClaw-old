@@ -40,9 +40,10 @@ def _make_attr(inode: int, entry_type: str, size: int, mtime: float,
     attr.st_uid = uid
     attr.st_gid = gid
     attr.st_size = size
-    attr.st_atime = mtime
-    attr.st_mtime = mtime
-    attr.st_ctime = mtime
+    # pyfuse3 3.4.x 使用纳秒精度时间戳
+    attr.st_atime_ns = int(mtime * 1_000_000_000)
+    attr.st_mtime_ns = int(mtime * 1_000_000_000)
+    attr.st_ctime_ns = int(mtime * 1_000_000_000)
     attr.st_blksize = 512
     attr.st_blocks = max((size + 511) // 512, 1)
     return attr
@@ -56,7 +57,8 @@ class VFSFuseDaemon(pyfuse3.Operations):
     """
 
     def __init__(self, vfs, mount_dir: str, cache_ttl: int = 60):
-        super().__init__()
+        # ⚠️ 不调用 super().__init__() — pyfuse3.Operations 的 Cython init
+        # 会导致 fuse_session_mount 挂起
         self.vfs = vfs
         self.mount_dir = mount_dir
         self.cache_ttl = cache_ttl
@@ -70,6 +72,8 @@ class VFSFuseDaemon(pyfuse3.Operations):
 
         # 文件句柄管理: fh -> {inode, path, content}
         self._open_files: Dict[int, dict] = {}
+        # 目录句柄管理: fh -> [(name, attr, entry_id), ...]
+        self._dir_handles: Dict[int, list] = {}
         self._next_fh = FH_START
 
     # ── 内部辅助方法 ──────────────────────────────────────────────
@@ -130,6 +134,17 @@ class VFSFuseDaemon(pyfuse3.Operations):
             cache_ttl=self.cache_ttl,
         )
 
+    def _invalidate_dir_cache(self, vpath: str):
+        """使父目录的 VFS 目录缓存失效"""
+        # 获取父目录路径
+        vpath = vpath.rstrip("/")
+        parent = vpath.rsplit("/", 1)[0] if "/" in vpath else "/"
+        if not parent:
+            parent = "/"
+        cos_prefix, err = self.vfs._resolve_to_dir_prefix(parent)
+        if not err:
+            self.vfs._dir_cache.pop(cos_prefix, None)
+
     def _find_entry(self, parent_inode: int, name: str) -> Optional[Tuple[str, "VirtualDirEntry"]]:
         """在父目录中查找名为 name 的子条目，返回 (vpath, entry) 或 None"""
         parent_path = self._resolve_path(parent_inode)
@@ -167,6 +182,9 @@ class VFSFuseDaemon(pyfuse3.Operations):
             logger.warning(f"FUSE _get_dir_entries error: {e}")
             entries = []
 
+        # 过滤 VFS 内部标记文件 .directory
+        entries = [e for e in entries if e.name != ".directory"]
+
         # 添加 . 和 ..
         dot = VirtualDirEntry(
             name=".", path="", type="directory", size=4096,
@@ -190,10 +208,14 @@ class VFSFuseDaemon(pyfuse3.Operations):
                      ctx: pyfuse3.RequestContext) -> pyfuse3.EntryAttributes:
         """在父目录中查找子条目"""
         name_str = name.decode("utf-8", errors="replace")
+        parent_path = self._resolve_path(parent_inode)
+        logger.info(f"FUSE lookup: parent_inode={parent_inode}({parent_path}), name={name_str}")
         result = self._find_entry(parent_inode, name_str)
         if result is None:
+            logger.warning(f"FUSE lookup: NOT FOUND parent_inode={parent_inode}({parent_path}), name={name_str}")
             raise pyfuse3.FUSEError(errno.ENOENT)
         vpath, entry = result
+        logger.info(f"FUSE lookup: FOUND vpath={vpath}, type={entry.type}, size={entry.size}")
         return self._get_entry_attr(vpath, entry)
 
     async def getattr(self, inode: int,
@@ -222,30 +244,56 @@ class VFSFuseDaemon(pyfuse3.Operations):
         _, entry = result
         return self._get_entry_attr(vpath, entry)
 
-    async def getdirentries(self, inode: int, offset: int) -> list:
-        """读取目录内容"""
+    async def opendir(self, inode: int,
+                      ctx: pyfuse3.RequestContext) -> int:
+        """打开目录，准备读取"""
         entries = self._get_dir_entries(inode)
-        direntries = []
+
+        # 构建目录条目列表，包含 name_bytes, attr, entry_id
+        dir_data = []
         for i, entry in enumerate(entries):
-            if i < offset:
-                continue
             name_bytes = entry.name.encode("utf-8", errors="replace")
 
             if entry.name == ".":
+                path_for_attr = "/"
                 entry_inode = inode
             elif entry.name == "..":
                 parent = "/" + "/".join(self._resolve_path(inode).split("/")[:-1]) if "/" in self._resolve_path(inode)[1:] else "/"
+                path_for_attr = parent
                 entry_inode = self._get_inode(parent)
             else:
-                child_path = self._vpath_from_parent(inode, entry.name)
-                entry_inode = self._ensure_inode(child_path)
+                path_for_attr = self._vpath_from_parent(inode, entry.name)
+                entry_inode = self._ensure_inode(path_for_attr)
 
-            attr = self._get_entry_attr(
-                self._vpath_from_parent(inode, entry.name) if entry.name not in (".", "..") else "/",
-                entry,
+            attr = _make_attr(
+                inode=entry_inode,
+                entry_type=entry.type,
+                size=entry.size,
+                mtime=entry.mtime,
+                nlink=entry.nlink,
+                uid=self.uid,
+                gid=self.gid,
+                cache_ttl=self.cache_ttl,
             )
-            direntries.append((name_bytes, attr, i + 1))
-        return direntries
+            dir_data.append((name_bytes, attr, i + 1))
+
+        fh = self._next_fh
+        self._next_fh += 1
+        self._dir_handles[fh] = dir_data
+        return fh
+
+    async def readdir(self, fh: int, start_id: int,
+                      token: pyfuse3.ReaddirToken) -> None:
+        """读取目录条目"""
+        entries = self._dir_handles.get(fh, [])
+        for name_bytes, attr, entry_id in entries:
+            if entry_id <= start_id:
+                continue
+            pyfuse3.readdir_reply(token, name_bytes, attr, entry_id)
+
+    async def releasedir(self, fh: int) -> None:
+        """释放目录句柄"""
+        self._dir_handles.pop(fh, None)
 
     async def open(self, inode: int, flags: int,
                    ctx: pyfuse3.RequestContext) -> pyfuse3.FileInfo:
@@ -288,24 +336,28 @@ class VFSFuseDaemon(pyfuse3.Operations):
         """写入文件内容"""
         file_info = self._open_files.get(fh)
         if file_info is None:
+            logger.warning(f"FUSE write: invalid fh={fh}")
             raise pyfuse3.FUSEError(errno.EBADF)
 
         vpath = file_info["path"]
-        new_content = buf.decode("utf-8", errors="replace")
+        content_to_write = buf.decode("utf-8", errors="replace")
+        logger.info(f"FUSE write: fh={fh}, path={vpath}, offset={offset}, size={len(buf)}")
 
-        # 非 offset=0 写入：需要先读后写
         if offset > 0:
+            # 非 offset=0 写入：需要先读后写
             existing = self.vfs._read_file(vpath)
             if existing.startswith("Error:"):
                 existing = ""
-            # 填充到 offset
             if len(existing) < offset:
                 existing = existing + "\0" * (offset - len(existing))
-            new_content = existing[:offset] + new_content
+            content_to_write = existing[:offset] + content_to_write
 
-        result = self.vfs.echo(new_content, vpath)
-        if result.startswith("Error:") or not result.startswith("OK"):
+        result = self.vfs.echo(content_to_write, vpath)
+        logger.info(f"FUSE write result: {result}")
+        if not (result.startswith("OK") or "已写入" in result):
             raise pyfuse3.FUSEError(errno.EIO)
+        # 写操作后清除父目录缓存
+        self._invalidate_dir_cache(vpath)
         return len(buf)
 
     async def create(self, parent_inode: int, name: bytes, mode: int, flags: int,
@@ -315,8 +367,12 @@ class VFSFuseDaemon(pyfuse3.Operations):
         vpath = self._vpath_from_parent(parent_inode, name_str)
 
         result = self.vfs.touch(vpath)
+        logger.info(f"FUSE create: touch result={result}")
         if not result.startswith("OK"):
             raise pyfuse3.FUSEError(errno.EIO)
+
+        # 清除父目录缓存
+        self._invalidate_dir_cache(vpath)
 
         inode = self._ensure_inode(vpath)
         fh = self._next_fh
@@ -329,6 +385,24 @@ class VFSFuseDaemon(pyfuse3.Operations):
         )
         return (pyfuse3.FileInfo(fh=fh), attr)
 
+    async def mknod(self, parent_inode: int, name: bytes, mode: int, rdev: int,
+                    ctx: pyfuse3.RequestContext) -> pyfuse3.EntryAttributes:
+        """创建文件节点（某些内核路径的创建入口）"""
+        name_str = name.decode("utf-8", errors="replace")
+        vpath = self._vpath_from_parent(parent_inode, name_str)
+        logger.info(f"FUSE mknod: path={vpath}")
+
+        result = self.vfs.touch(vpath)
+        if not result.startswith("OK"):
+            raise pyfuse3.FUSEError(errno.EIO)
+
+        inode = self._ensure_inode(vpath)
+        self._invalidate_dir_cache(vpath)
+        return _make_attr(
+            inode=inode, entry_type="file", size=0, mtime=0,
+            nlink=1, uid=self.uid, gid=self.gid, cache_ttl=self.cache_ttl,
+        )
+
     async def mkdir(self, parent_inode: int, name: bytes, mode: int,
                     ctx: pyfuse3.RequestContext) -> pyfuse3.EntryAttributes:
         """创建目录"""
@@ -340,6 +414,7 @@ class VFSFuseDaemon(pyfuse3.Operations):
             raise pyfuse3.FUSEError(errno.EIO)
 
         inode = self._ensure_inode(vpath)
+        self._invalidate_dir_cache(vpath)
         return _make_attr(
             inode=inode, entry_type="directory", size=4096, mtime=0,
             nlink=2, uid=self.uid, gid=self.gid, cache_ttl=self.cache_ttl,
@@ -362,6 +437,7 @@ class VFSFuseDaemon(pyfuse3.Operations):
         rm_result = self.vfs.rm(vpath, recursive=False, force=True)
         if not rm_result.startswith("OK"):
             raise pyfuse3.FUSEError(errno.EIO)
+        self._invalidate_dir_cache(vpath)
 
     async def rmdir(self, parent_inode: int, name: bytes,
                     ctx: pyfuse3.RequestContext) -> None:
@@ -373,6 +449,7 @@ class VFSFuseDaemon(pyfuse3.Operations):
         if not rm_result.startswith("OK"):
             # rmdir 可能因为非空失败
             raise pyfuse3.FUSEError(errno.ENOTEMPTY)
+        self._invalidate_dir_cache(vpath)
 
     async def rename(self, old_parent_inode: int, old_name: bytes,
                      new_parent_inode: int, new_name: bytes, flags: int,
@@ -392,6 +469,24 @@ class VFSFuseDaemon(pyfuse3.Operations):
             inode = self._path_to_inode.pop(src)
             self._path_to_inode[dst] = inode
             self._inode_to_path[inode] = dst
+        self._invalidate_dir_cache(src)
+        self._invalidate_dir_cache(dst)
+
+    async def forget(self, inode_list) -> None:
+        """忘记 inode（内核缓存清理）"""
+        for inode, n in inode_list:
+            self._inode_to_path.pop(inode, None)
+        # 清理 path 映射中已删除的 inode
+        for path, i in list(self._path_to_inode.items()):
+            if i not in self._inode_to_path:
+                self._path_to_inode.pop(path, None)
+
+    async def setattr(self, inode: int, attr: pyfuse3.EntryAttributes,
+                      fields: pyfuse3.SetattrFields, fh: Optional[int],
+                      ctx: pyfuse3.RequestContext) -> pyfuse3.EntryAttributes:
+        """设置文件属性（chmod/chown/truncate 等）"""
+        # 目前仅支持读取当前属性
+        return await self.getattr(inode, ctx)
 
     async def flush(self, fh: int) -> None:
         """刷新文件缓冲区"""
@@ -402,8 +497,7 @@ class VFSFuseDaemon(pyfuse3.Operations):
         """释放文件句柄"""
         self._open_files.pop(fh, None)
 
-    async def statfs(self, inode: int,
-                     ctx: pyfuse3.RequestContext) -> pyfuse3.StatvfsData:
+    async def statfs(self, ctx: pyfuse3.RequestContext) -> pyfuse3.StatvfsData:
         """文件系统统计信息"""
         stats = pyfuse3.StatvfsData()
         stats.f_bsize = 512
@@ -421,7 +515,7 @@ class VFSFuseDaemon(pyfuse3.Operations):
 
 # ── 后台启动 / 卸载 ──────────────────────────────────────────────
 
-import asyncio
+import trio
 
 
 def start_fuse_background(vfs, mount_dir, cache_ttl=60):
@@ -430,21 +524,22 @@ def start_fuse_background(vfs, mount_dir, cache_ttl=60):
     import subprocess
 
     def _run():
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
         try:
             # 清理旧的挂载
             subprocess.run(["fusermount3", "-u", mount_dir], capture_output=True)
+            subprocess.run(["fusermount3", "-uz", mount_dir], capture_output=True)
             os.makedirs(mount_dir, exist_ok=True)
 
-            ops = VFSFuseDaemon(vfs, mount_dir, cache_ttl)
-            loop.run_until_complete(pyfuse3.init(ops, mount_dir, set()))
-            logger.info(f"FUSE daemon mounted at {mount_dir}")
-            loop.run_until_complete(pyfuse3.main())
+            async def _fuse_main():
+                ops = VFSFuseDaemon(vfs, mount_dir, cache_ttl)
+                pyfuse3.init(ops, mount_dir, set())
+                logger.info(f"FUSE daemon mounted at {mount_dir}")
+                await pyfuse3.main()
+
+            # pyfuse3 基于 Trio，必须用 trio.run()
+            trio.run(_fuse_main)
         except Exception as e:
             logger.error(f"FUSE daemon error: {e}")
-        finally:
-            loop.close()
 
     os.makedirs(mount_dir, exist_ok=True)
     thread = threading.Thread(target=_run, daemon=True, name="fuse-daemon")

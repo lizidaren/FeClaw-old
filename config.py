@@ -133,7 +133,7 @@ class Settings(BaseSettings):
 
     # FUSE 文件系统配置
     FUSE_ENABLED: bool = True
-    FUSE_MOUNT_DIR: str = "/mnt/feclaw"
+    FUSE_MOUNT_DIR: str = "/tmp/feclaw-fuse"  # 开发环境用 tmp，生产改 /mnt/feclaw
     FUSE_CACHE_TTL: int = 60  # FUSE 属性缓存 TTL（秒）
 
     class Config:

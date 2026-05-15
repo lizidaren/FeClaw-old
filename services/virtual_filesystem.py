@@ -1573,7 +1573,7 @@ class VirtualFileSystem:
         entries = self._parse_dir_contents(cos_prefix)
 
         # 过滤掉 . 和 ..
-        actual_entries = [e for e in entries if e.name not in (".", "..")]
+        actual_entries = [e for e in entries if e.name not in (".", "..", ".directory")]
 
         if actual_entries:
             return f"Error: 目录非空: {path}"
