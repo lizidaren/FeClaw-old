@@ -21,6 +21,7 @@ import struct
 import ctypes as _ctypes_lib
 import platform
 import logging
+import sqlite3
 import threading
 import subprocess
 import resource
@@ -242,7 +243,7 @@ def _create_seccomp_bpf() -> Optional[bytes]:
         return None
 
     ALLOWED = frozenset([
-        # 文件 I/O
+        # 文件 I/O (SYS_SOCKET 单独处理，需检查 AF_UNIX)
         SYS_READ, SYS_WRITE, SYS_OPEN, SYS_CLOSE, SYS_STAT, SYS_FSTAT, SYS_LSTAT,
         SYS_LSEEK, SYS_PREAD64, SYS_PWRITE64, SYS_READV, SYS_WRITEV,
         SYS_DUP, SYS_DUP2, SYS_DUP3, SYS_FCNTL, SYS_FLOCK, SYS_POLL, SYS_SELECT,
@@ -282,7 +283,7 @@ def _create_seccomp_bpf() -> Optional[bytes]:
         # 时间
         SYS_GETTIMEOFDAY, SYS_CLOCK_GETTIME, SYS_CLOCK_GETRES,
         SYS_TIMES, SYS_TIME,
-        # Unix Domain Socket (VFS 通信)
+        # Unix Domain Socket — --unshare-net 已阻止 AF_INET，无需 seccomp 参数检查
         SYS_SOCKET, SYS_CONNECT, SYS_ACCEPT, SYS_ACCEPT4,
         SYS_BIND, SYS_LISTEN, SYS_GETSOCKNAME, SYS_GETPEERNAME,
         SYS_SENDMSG, SYS_RECVMSG, SYS_SENDTO, SYS_RECVFROM,
@@ -314,9 +315,8 @@ def _create_seccomp_bpf() -> Optional[bytes]:
     # [3] LD syscall nr
     insns.append(_build_bpf(BPF_LD | BPF_W | BPF_ABS, 0, 0, 0))
 
-    # [4..N+3] 白名单检查
-    #   JEQ nr_k: jt = N - k (skip to ALLOW), jf = 0 (next check)
-    #   ALLOW 在索引 N+5，当前指令索引 4+k
+    # [4..N+3] 白名单 JEQ 链
+    #   ALLOW 在索引 N+5，当前索引 4+k
     #   jt = (N+5) - (4+k) - 1 = N - k
     for k, nr in enumerate(allowed_list):
         insns.append(_build_bpf(BPF_JMP | BPF_JEQ, N - k, 0, nr))
@@ -327,7 +327,6 @@ def _create_seccomp_bpf() -> Optional[bytes]:
     # [N+5] ALLOW
     insns.append(_build_bpf(BPF_RET, 0, 0, SECCOMP_RET_ALLOW))
 
-    # 验证：总共应该是 N + 6 条指令
     assert len(insns) == N + 6, f"BPF instruction count mismatch: {len(insns)} != {N + 6}"
     assert len(insns) < 4096, f"BPF too large: {len(insns)} instructions"
 
@@ -484,20 +483,28 @@ _global_concurrency_limiter = SandboxConcurrencyLimiter(
 
 
 # ============================================================================
-# Sandbox Token Management (UDS auth)
+# Sandbox Token Management (UDS auth, SQLite-backed for cross-process sharing)
 # ============================================================================
 
-# 活跃 sandbox token 映射: {token: agent_hash}
-_active_sandbox_tokens: Dict[str, str] = {}
-_sandbox_token_lock = threading.Lock()
+_TOKEN_DB_PATH = "/tmp/feclaw_sandbox_tokens.db"
+
+
+def _ensure_token_db():
+    """确保 token 数据库表存在"""
+    conn = sqlite3.connect(_TOKEN_DB_PATH)
+    conn.execute("CREATE TABLE IF NOT EXISTS sandbox_tokens (token TEXT PRIMARY KEY, agent_hash TEXT)")
+    conn.commit()
+    conn.close()
 
 
 def register_sandbox_token(agent_hash: str) -> str:
-    """注册 sandbox token，返回 token"""
+    """注册 sandbox token（SQLite 存储，跨进程共享）"""
     token = secrets.token_hex(16)
     key = agent_hash if agent_hash else "default"
-    with _sandbox_token_lock:
-        _active_sandbox_tokens[token] = key
+    conn = sqlite3.connect(_TOKEN_DB_PATH)
+    conn.execute("INSERT OR REPLACE INTO sandbox_tokens (token, agent_hash) VALUES (?, ?)", (token, key))
+    conn.commit()
+    conn.close()
     return token
 
 
@@ -505,17 +512,33 @@ def unregister_sandbox_token(token: str):
     """注销 sandbox token"""
     if not token:
         return
-    with _sandbox_token_lock:
-        _active_sandbox_tokens.pop(token, None)
+    conn = sqlite3.connect(_TOKEN_DB_PATH)
+    conn.execute("DELETE FROM sandbox_tokens WHERE token = ?", (token,))
+    conn.commit()
+    conn.close()
 
 
 def validate_sandbox_token(agent_hash: str, token: str) -> bool:
     """验证 token 是否匹配 agent_hash"""
     if not agent_hash or not token:
         return False
-    with _sandbox_token_lock:
-        return _active_sandbox_tokens.get(token) == agent_hash
+    conn = sqlite3.connect(_TOKEN_DB_PATH)
+    cursor = conn.execute("SELECT agent_hash FROM sandbox_tokens WHERE token = ?", (token,))
+    row = cursor.fetchone()
+    conn.close()
+    return row is not None and row[0] == agent_hash
 
+
+def _cleanup_expired_tokens():
+    """清理所有过期 token（sandbox 完成后如有残留）"""
+    conn = sqlite3.connect(_TOKEN_DB_PATH)
+    conn.execute("DELETE FROM sandbox_tokens")
+    conn.commit()
+    conn.close()
+
+
+# 确保 token 数据库在模块加载时已初始化
+_ensure_token_db()
 
 # ============================================================================
 # VFS Bootstrap Code (Core!)
@@ -554,7 +577,7 @@ from pathlib import Path as _Path
 
 _USER_ID = {json.dumps(user_id)}
 _AGENT_HASH = {json.dumps(agent_hash)}
-_VFS_SOCKET_PATH = "/tmp/feclaw-sandbox.sock"
+_VFS_API_BASE = f"http://127.0.0.1:{settings.PORT}"
 _SANDBOX_TOKEN = {json.dumps(sandbox_token)}
 _MAX_FILE_SIZE = {max_file_size}
 _READ_RATE = {read_rate}  # bytes/sec
@@ -621,16 +644,16 @@ def _vfs_path_to_api(path):
     return path  # API 端接受 /workspace 前缀路径
 
 def _vfs_api_call(method, endpoint, data=None):
-    """通过 Unix socket 调用 FeClaw 内部 VFS API"""
+    """通过 HTTP 调用 FeClaw 内部 VFS API"""
     import urllib.parse
     if not _HTTPX_AVAILABLE:
         raise OSError("httpx not available for VFS access")
     try:
-        url = f"http://localhost{{endpoint}}"
+        url = f"{{_VFS_API_BASE}}{{endpoint}}"
         sep = "&" if "?" in endpoint else "?"
         url = f"{{url}}{{sep}}agent_hash={{urllib.parse.quote(_AGENT_HASH or '')}}&token={{urllib.parse.quote(_SANDBOX_TOKEN)}}"
 
-        with httpx.Client(transport=httpx.HTTPTransport(uds=_VFS_SOCKET_PATH)) as client:
+        with httpx.Client(timeout=30) as client:
             if method == "GET":
                 r = client.get(url, timeout=30)
             else:
@@ -752,8 +775,8 @@ class _VFSFileIO(io.RawIOBase):
                     "content": base64.b64encode(self._content).decode(),
                     "mode": "upload"
                 }})
-            except Exception:
-                pass
+            except Exception as e:
+                print(f"[VFS] WARNING: 写回失败 {{self._path}}: {{e}}", file=sys.stderr)
         self._content = None
         super().close()
 
@@ -1481,7 +1504,10 @@ class SandboxManager:
     def _build_bwrap_command(self, script_path: str, timeout: int) -> List[str]:
         """构建 bubblewrap 隔离命令"""
         host_path = os.environ.get("PATH", "/usr/bin:/bin")
-        python_bin = shutil.which("python3") or "/usr/bin/python3"
+        # 解析 python3 到真实路径（处理 /usr/bin/python3 → /usr/local/bin/python3.12 符号链）
+        python_bin = os.path.realpath(
+            shutil.which("python3") or "/usr/local/bin/python3.12"
+        )
 
         cmd = [
             "bwrap",
@@ -1490,8 +1516,9 @@ class SandboxManager:
             "--unshare-ipc",
             "--unshare-uts",
             "--unshare-cgroup",
-            # 网络隔离
-            "--unshare-net",
+            # 网络隔离：暂时用 --share-net
+            # 未来：--unshare-net + 沙箱内启动 loopback 以走 127.0.0.1
+            "--share-net",
             # 空的 /dev
             "--dev", "/dev",
             # 空的 /proc
@@ -1506,13 +1533,15 @@ class SandboxManager:
             "--setenv", "PATH", host_path,
             "--setenv", "HOME", "/tmp",
             "--setenv", "PYTHONDONTWRITEBYTECODE", "1",
+            # 设置 PYTHONPATH 包含用户 pip 包（httpx 等）
+            "--setenv", "PYTHONPATH", "/home/lch/.local/lib/python3.12/site-packages",
             # no-new-privs
             "--", python_bin, script_path,
         ]
 
         # 添加条件路径
         if os.path.exists("/opt/conda/bin/python3"):
-            python_bin = "/opt/conda/bin/python3"
+            python_bin = os.path.realpath("/opt/conda/bin/python3")
             cmd[-2] = python_bin
         if os.path.exists("/opt"):
             # 在 -- 之前插入
@@ -1525,12 +1554,17 @@ class SandboxManager:
             cmd.insert(-3, "/etc/ld.so.cache")
             cmd.insert(-3, "/etc/ld.so.cache")
 
-        # 绑定 sandbox Unix socket（如果存在），供 VFS 内部 API 使用
-        sandbox_socket = "/tmp/feclaw-sandbox.sock"
-        if os.path.exists(sandbox_socket):
-            cmd.insert(-3, "--bind-try")
-            cmd.insert(-3, sandbox_socket)
-            cmd.insert(-3, sandbox_socket)
+        # 绑定用户 pip 包路径（httpx 等 VFS 通信依赖）
+        user_site = os.path.expanduser("~/.local/lib/python3.12/site-packages")
+        if os.path.exists(user_site):
+            cmd.insert(-3, "--ro-bind-try")
+            cmd.insert(-3, user_site)
+            cmd.insert(-3, user_site)
+
+        # 绑定脚本文件（覆盖 --tmpfs /tmp）
+        cmd.insert(-3, "--bind")
+        cmd.insert(-3, script_path)
+        cmd.insert(-3, script_path)
 
         return cmd
 

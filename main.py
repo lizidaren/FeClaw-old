@@ -4,7 +4,6 @@ FastAPI 应用入口
 """
 
 import logging
-import multiprocessing
 import os
 
 # 配置日志
@@ -39,26 +38,6 @@ from routers.agent_config_ui import router as agent_config_ui_router
 from routers.user import router as user_router
 from routers.wechat import ensure_message_handler
 from services.agent_init_service import ensure_default_agent_5178
-
-
-def _start_sandbox_unix_socket():
-    """在子进程中启动 sandbox 专用 Unix socket 监听"""
-    import uvicorn
-    from routers import sandbox as sandbox_router_module
-
-    socket_path = "/tmp/feclaw-sandbox.sock"
-    if os.path.exists(socket_path):
-        os.unlink(socket_path)
-
-    # 创建一个仅包含 sandbox router 的 app
-    sandbox_app = FastAPI()
-    sandbox_app.include_router(sandbox_router_module.router)
-
-    uvicorn.run(
-        sandbox_app,
-        uds=socket_path,
-        log_level="info"
-    )
 
 
 @asynccontextmanager
@@ -137,15 +116,9 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.error(f"Failed to setup WeChat message handler: {e}")
 
-    # 启动 sandbox Unix socket 监听进程（如果启用沙箱）
-    _sandbox_socket_process = None
+    # 启动 sandbox 功能
     if settings.SANDBOX_MAX_CONCURRENT > 0:
-        _sandbox_socket_process = multiprocessing.Process(
-            target=_start_sandbox_unix_socket,
-            daemon=True
-        )
-        _sandbox_socket_process.start()
-        logger.info("Sandbox Unix socket listener started")
+        logger.info("Sandbox enabled (via HTTP 127.0.0.1:PORT)")
 
     yield
 

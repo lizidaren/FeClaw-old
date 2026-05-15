@@ -25,6 +25,7 @@ from services.sandbox_manager import (
 )
 from services.virtual_filesystem import VirtualFileSystem
 from models.database import SessionLocal, AgentProfile
+from config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -147,8 +148,10 @@ async def sandbox_execute(req: ExecuteRequest):
         finally:
             db.close()
 
-    # 执行
-    result = manager.exec_code(
+    # 执行（在独立线程中执行，避免阻塞事件循环）
+    import asyncio
+    result = await asyncio.to_thread(
+        manager.exec_code,
         code=req.code,
         timeout=req.timeout,
         parallel_sandbox=parallel or False,
@@ -255,7 +258,9 @@ async def vfs_file_delete(path: str, request: Request):
     cos_key, err = manager.vfs._resolve_path(path)
     if err:
         return {"error": err}
-    manager.vfs.storage.delete_file_by_key(cos_key)
+    manager.vfs.storage.client.delete_object(
+        Bucket=settings.TENCENT_COS_BUCKET, Key=cos_key
+    )
     manager.meta_cache.invalidate_dir(
         cos_key.rsplit("/", 1)[0] if "/" in cos_key else ""
     )

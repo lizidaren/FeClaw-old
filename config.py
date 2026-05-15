@@ -13,7 +13,7 @@ class Settings(BaseSettings):
 
     # 服务器配置
     HOST: str = "0.0.0.0"
-    PORT: int = 8082
+    PORT: int = 8080
     DEBUG: bool = True
 
     # JWT 配置
