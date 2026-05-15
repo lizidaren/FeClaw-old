@@ -185,7 +185,7 @@ async def update_file(path: str, request: FileUpdateRequest, user: User = Depend
 
 
 @router.delete("/me/file/{path:path}")
-async def delete_file(path: str, user: User = Depends(get_current_user)):
+async def delete_file(path: str, user: User = Depends(get_current_user)) -> dict:
     """删除文件"""
     success = delete_workspace_file(str(user.id), path)
     if not success:
@@ -361,7 +361,7 @@ async def update_file_jwt(
     path: str,
     content: str,
     user_id: str = Depends(get_user_from_jwt)
-):
+) -> dict:
     """
     更新文件内容（JWT 鉴权）
     """
@@ -400,7 +400,7 @@ async def upload_file_jwt(
 async def delete_file_jwt(
     path: str,
     user_id: str = Depends(get_user_from_jwt)
-):
+) -> dict:
     """
     删除文件（JWT 鉴权）
     """

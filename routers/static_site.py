@@ -13,7 +13,7 @@
 - DELETE /api/v0.2/static-sites/{site_id}/files/{file_path} - 删除文件
 """
 
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
@@ -179,7 +179,7 @@ async def update_site(
 async def delete_site(
     site_id: int,
     user_id: int = Depends(get_current_user)
-):
+) -> dict:
     """删除站点（软删除）"""
     service = get_static_site_service()
     success = service.delete_site(site_id, user_id)
@@ -222,7 +222,7 @@ async def upload_file(
     file: UploadFile = File(..., description="要上传的文件"),
     remote_path: str = Form(..., description="目标路径，如 'css/style.css'"),
     user_id: int = Depends(get_current_user)
-):
+) -> dict:
     """
     上传文件到站点
     
@@ -290,7 +290,7 @@ async def delete_file(
     site_id: int,
     file_path: str,
     user_id: int = Depends(get_current_user)
-):
+) -> dict:
     """删除站点文件"""
     service = get_static_site_service()
     

@@ -23,13 +23,13 @@ logger = logging.getLogger(__name__)
 _scheduler = None
 
 
-def set_scheduler(scheduler):
+def set_scheduler(scheduler) -> None:
     """设置全局调度器引用"""
     global _scheduler
     _scheduler = scheduler
 
 
-def schedule_task(task_id: int, run_at: datetime, job_type: str):
+def schedule_task(task_id: int, run_at: datetime, job_type: str) -> None:
     """为单个任务安排精确的执行时间"""
     if _scheduler and _scheduler.running:
         job_id = f"{job_type}_{task_id}"
@@ -48,7 +48,7 @@ def schedule_task(task_id: int, run_at: datetime, job_type: str):
         logger.warning(f"[Scheduler] Cannot schedule task {task_id}: _scheduler={_scheduler}, running={_scheduler.running if _scheduler else 'N/A'}")
 
 
-def reschedule_pending_tasks():
+def reschedule_pending_tasks() -> None:
     """在启动时重新调度所有待执行的提醒任务"""
     from datetime import datetime
     db = SessionLocal()
@@ -89,7 +89,7 @@ def reschedule_pending_tasks():
         db.close()
 
 
-def schedule_cron_task(task_id: int, cron_expression: str, job_type: str):
+def schedule_cron_task(task_id: int, cron_expression: str, job_type: str) -> None:
     """为周期性任务安排执行时间"""
     if _scheduler and _scheduler.running:
         job_id = f"{job_type}_{task_id}"
@@ -122,7 +122,7 @@ def schedule_cron_task(task_id: int, cron_expression: str, job_type: str):
             logger.error(f"[Scheduler] Error scheduling cron task {task_id}: {e}")
 
 
-def execute_scheduled_task(task_id: int, job_type: str):
+def execute_scheduled_task(task_id: int, job_type: str) -> None:
     """执行调度的任务（供外部调用）"""
     _execute_scheduled_task(task_id, job_type)
 
@@ -727,7 +727,7 @@ async def generate_reminder_content_async(user_id: str, task_content: str) -> st
         return None
 
 
-async def check_and_pregenerate_reminders():
+async def check_and_pregenerate_reminders() -> None:
     """
     检查需要预生成的任务并调用 Agent 生成内容
     由调度器每 60 秒调用

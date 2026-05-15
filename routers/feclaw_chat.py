@@ -11,11 +11,10 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from typing import Optional, List
 from datetime import datetime
-import json
 
 from sqlalchemy.orm import Session
-from models.database import SessionLocal, ConversationSession
-from services.feclaw_chat_service import FeClawChatService, CHANNEL_WEB
+from models.database import SessionLocal
+from services.feclaw_chat_service import FeClawChatService
 from utils.auth import get_current_user_id
 
 
@@ -63,7 +62,7 @@ class SessionDetailResponse(BaseModel):
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
     topic: Optional[str] = None
-    messages: List[MessageResponse] = []
+    messages: List[MessageResponse] = []  # Pydantic v2 handles this correctly in model_post_init
 
 
 # ========== 路由 ==========
@@ -173,23 +172,18 @@ async def get_session_detail(
 
 
 @router.delete("/api/chat/sessions/{session_id}")
-async def delete_session(
+async def archive_session(
     session_id: str,
     user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db)
-):
+) -> dict:
     """
-    删除会话（归档）
+    归档会话
     """
-    session = db.query(ConversationSession).filter(
-        ConversationSession.session_id == session_id,
-        ConversationSession.user_id == user_id
-    ).first()
-    
-    if not session:
+    service = FeClawChatService(db, user_id)
+    success = service.archive_session(session_id)
+
+    if not success:
         raise HTTPException(status_code=404, detail="Session not found")
-    
-    session.is_archived = True
-    db.commit()
-    
+
     return {"status": "ok", "message": "Session archived"}

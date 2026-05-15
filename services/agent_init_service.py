@@ -10,7 +10,7 @@ from typing import Optional, Dict, Any, List, Tuple
 
 from sqlalchemy.orm import Session
 
-from config import settings, BASE_DIR
+from config import settings
 from models.database import AgentProfile, AgentConfig, SessionLocal
 from services.totp_service import TOTPService
 from services.storage_service import StorageService
@@ -488,12 +488,11 @@ class AgentInitService:
             "directories_created": vfs_dirs_created
         }
 
-    def get_agent_status(self, db: Session, agent: AgentProfile) -> Dict[str, Any]:
+    def get_agent_status(self, agent: AgentProfile) -> Dict[str, Any]:
         """
         获取 Agent 状态
 
         Args:
-            db: 数据库会话
             agent: AgentProfile 实例
 
         Returns:

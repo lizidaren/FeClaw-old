@@ -132,12 +132,12 @@ class WeChatBot:
 
         For media (images, files, video), use :meth:`reply_media`.
         """
-        self._context_tokens[msg.user_id] = msg._context_token
-        await self._send_content(msg.user_id, msg._context_token, text)
+        self._context_tokens[msg.user_id] = msg.context_token
+        await self._send_content(msg.user_id, msg.context_token, text)
         try:
             await self.stop_typing(msg.user_id)
         except Exception:
-            pass
+            logger.debug(f"stop_typing failed for {msg.user_id}")
 
     async def reply_media(self, msg: IncomingMessage, content: SendContent) -> None:
         """Reply to an incoming message with media content.
@@ -148,12 +148,12 @@ class WeChatBot:
             await bot.reply_media(msg, {"file": data, "file_name": "report.pdf"})
             await bot.reply_media(msg, {"video": mp4_bytes, "caption": "Check this"})
         """
-        self._context_tokens[msg.user_id] = msg._context_token
-        await self._send_content(msg.user_id, msg._context_token, content)
+        self._context_tokens[msg.user_id] = msg.context_token
+        await self._send_content(msg.user_id, msg.context_token, content)
         try:
             await self.stop_typing(msg.user_id)
         except Exception:
-            pass
+            logger.debug(f"stop_typing failed for {msg.user_id}")
 
     async def send(self, user_id: str, text: str) -> None:
         """Send a text message to a user (requires prior context_token).
@@ -277,7 +277,7 @@ class WeChatBot:
                     try:
                         self._on_heartbeat()
                     except Exception:
-                        pass
+                        logger.debug("Heartbeat callback failed")
 
                 for raw in updates.get("msgs", []):
                     self._remember_context(raw)

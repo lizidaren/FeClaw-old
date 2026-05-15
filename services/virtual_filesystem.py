@@ -8,9 +8,9 @@ import re
 import fnmatch
 import hashlib
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
-from typing import List, Dict, Any, Optional, Tuple
+from typing import List, Dict, Optional, Tuple
 
 from config import settings
 
@@ -18,8 +18,7 @@ from config import settings
 from .vfs.tokens import Tokenizer
 from .vfs.parser import Parser
 from .vfs.executor import Executor
-from .vfs.registry import CommandRegistry, get_registry, register_command as vfs_register_command
-from .vfs.builtin import register_all_commands
+from .vfs.registry import get_registry
 
 logger = logging.getLogger(__name__)
 
@@ -292,6 +291,14 @@ class VirtualFileSystem:
             return ""
         return cos_key
 
+    def resolve_path(self, path: str):
+        """Public API: resolve a virtual path to a COS key tuple (cos_key, error)."""
+        return self._resolve_path(path)
+
+    def read_file(self, path: str) -> str:
+        """Public API: read a file by virtual path."""
+        return self._read_file(path)
+
     # ========== 目录内容读取 ==========
 
     def _list_cos_dir(self, prefix: str) -> List[Dict]:
@@ -300,6 +307,7 @@ class VirtualFileSystem:
             objects = self.storage.list_objects(prefix)
             return objects if objects else []
         except Exception as e:
+            logger.warning(f"Failed to list COS directory {prefix}: {e}")
             return []
 
     def _parse_dir_contents(self, prefix: str) -> List[VirtualDirEntry]:
@@ -1510,8 +1518,8 @@ class VirtualFileSystem:
             dir_marker = cos_prefix.rstrip("/") + "/.directory"
             try:
                 self.storage.delete_file_by_key(dir_marker)
-            except:
-                pass
+            except Exception:
+                logger.warning(f"Failed to delete directory marker: {dir_marker}")
             return f"OK: 已递归删除 {cos_prefix}"
         except Exception as e:
             return f"Error: rm -r 失败: {e}"

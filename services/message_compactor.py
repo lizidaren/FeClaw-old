@@ -19,7 +19,7 @@ import logging
 import re
 import unicodedata
 from datetime import datetime
-from typing import List, Dict, Any, Optional
+from typing import Any, Optional
 
 from services.llm_service import llm_service
 
@@ -115,6 +115,10 @@ class MessageCompactor:
         return int(total)
 
     # ========== L2-L4 压缩管道 ==========
+
+    def l2_shear(self, messages: list[dict]) -> list[dict]:
+        """Public API: L2 shear compaction."""
+        return self.l2_shear(messages)
 
     def _l2_shear(self, messages: list[dict]) -> list[dict]:
         """
@@ -248,6 +252,10 @@ class MessageCompactor:
             content = re.sub(pattern, "", content, flags=re.IGNORECASE)
 
         return content.strip()
+
+    def l3_micro_compact(self, messages: list[dict]) -> list[dict]:
+        """Public API: L3 micro-compaction."""
+        return self.l3_micro_compact(messages)
 
     def _l3_micro_compact(self, messages: list[dict]) -> list[dict]:
         """
@@ -410,6 +418,10 @@ class MessageCompactor:
             del cleaned["timestamp"]
 
         return cleaned
+
+    def l4_context_crash(self, messages: list[dict]) -> list[dict]:
+        """Public API: L4 context-crash compaction."""
+        return self.l4_context_crash(messages)
 
     def _l4_context_crash(self, messages: list[dict]) -> list[dict]:
         """
@@ -722,12 +734,12 @@ file_write(path="workspace/context_backup.md", content="要保存的内容")
         # ========== L2-L4 压缩管道 ==========
 
         # L2 历史剪切：删除重复包装器
-        messages = self._l2_shear(messages)
+        messages = self.l2_shear(messages)
         after_l2_count = len(messages)
         logger.info(f"[Compact] L2 剪切后: {after_l2_count} 条消息")
 
         # L3 微压缩：双路径压缩
-        messages = self._l3_micro_compact(messages)
+        messages = self.l3_micro_compact(messages)
         after_l3_count = len(messages)
         logger.info(f"[Compact] L3 微压缩后: {after_l3_count} 条消息")
 
@@ -738,7 +750,7 @@ file_write(path="workspace/context_backup.md", content="要保存的内容")
             return messages
 
         # L4 上下文崩溃：投影折叠
-        messages = self._l4_context_crash(messages)
+        messages = self.l4_context_crash(messages)
         after_l4_count = len(messages)
         logger.info(f"[Compact] L4 崩溃后: {after_l4_count} 条消息")
 

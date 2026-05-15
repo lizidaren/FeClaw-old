@@ -10,7 +10,6 @@ import json
 import logging
 import os
 import struct
-import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -23,7 +22,7 @@ import aiohttp
 
 from models.database import SessionLocal, WeChatBinding, WeChatMessage
 from services.wechatbot_sdk import WeChatBot, Credentials, IncomingMessage
-from services.wechatbot_sdk.crypto import decode_aes_key, decrypt_aes_ecb
+from services.wechatbot_sdk.crypto import decrypt_aes_ecb
 
 logger = logging.getLogger(__name__)
 
@@ -239,6 +238,23 @@ class WeChatService:
         # ========== 性能优化：状态缓存 ==========
         self._status_cache: Dict[str, Dict[str, Any]] = {}
         self._status_cache_ttl = 1.0  # 缓存有效期（秒）
+
+    @property
+    def login_state(self) -> Dict[str, Any]:
+        """公开属性：返回当前登录状态字典"""
+        return self._login_state
+
+    def reset_login_state(self):
+        """重置登录状态为初始值"""
+        self._login_state = {
+            "qrcode_token": None,
+            "qrcode_image": None,
+            "status": "idle",
+            "bot_token": None,
+            "ilink_bot_id": None,
+            "ilink_user_id": None,
+            "base_url": None,
+        }
 
     async def _get_session(self, timeout_total: float = 40) -> aiohttp.ClientSession:
         """获取或创建 HTTP 会话（每次创建新的，避免 event loop 不兼容问题）"""
@@ -757,7 +773,7 @@ class WeChatService:
         raw_msg = msg.raw
         from_user_id = msg.user_id or ""  # 官方 SDK 中 user_id 就是发送者
         to_user_id = raw_msg.get("to_user_id") or ""
-        context_token = msg._context_token or ""
+        context_token = msg.context_token or ""
         msg_type = raw_msg.get("message_type") or 1  # 1 = USER message
 
         # 构建消息字典（确保 text 不为 None）
@@ -766,7 +782,6 @@ class WeChatService:
         msg_text = msg.text or ""
         logger.debug(f"[WeChat] _on_sdk_message [{trace_id}]: msg.type={repr(msg.type)}, msg.text={repr(msg_text[:30])}")
         # Verify: check if msg is IncomingMessage or dict
-        import inspect
         logger.debug(f"[WeChat] _on_sdk_message [{trace_id}]: msg class={type(msg).__name__}, hasattr raw={hasattr(msg, 'raw')}")
         msg_dict = {
             "msg_type": msg_type,
@@ -1418,7 +1433,7 @@ class WeChatService:
 
     # ========== 媒体下载 ==========
 
-    async def download_media(self, media_url: str, aes_key: str = None) -> bytes:
+    async def download_media(self, media_url: str) -> bytes:
         """下载媒体文件"""
         if media_url.startswith("/"):
             media_url = "{}{}".format(ILINK_CDN_BASE, media_url)

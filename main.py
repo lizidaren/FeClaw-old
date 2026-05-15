@@ -6,9 +6,12 @@ FastAPI 应用入口
 import logging
 import os
 
+# 配置日志
+logger = logging.getLogger(__name__)
+
 # 自定义日志过滤器：过滤掉 SQL 相关日志
 class SQLFilter(logging.Filter):
-    def filter(self, record):
+    def filter(self, record) -> bool:
         return False
 
 # 配置日志过滤器
@@ -27,7 +30,7 @@ import uvicorn
 from config import settings
 from models.database import init_db, SessionLocal, User, engine
 from utils.auth import generate_salt, hash_password
-from routers import feclaw_domain, feclaw_chat, feclaw_chat_ui, static_site, static_site_public, workspace, wechat, oauth, console, agent_config_ui, user, health, subagent_presets, vfs_image_dedup
+from routers import static_site, static_site_public, workspace, wechat, oauth, console, health, subagent_presets, vfs_image_dedup
 from routers.feclaw_domain import router as feclaw_domain_router
 from routers.feclaw_chat import router as feclaw_chat_router
 from routers.feclaw_chat_ui import router as feclaw_chat_ui_router
@@ -43,11 +46,11 @@ async def lifespan(app: FastAPI):
     from services.wechat_service import wechat_service
 
     # 启动时
-    print("Starting FeClaw Gateway...")
+    logger.info("Starting FeClaw Gateway...")
 
     # 初始化数据库
     init_db()
-    print("Database initialized")
+    logger.info("Database initialized")
 
     # 数据库迁移：检查并添加 email 列
     from sqlalchemy import text
@@ -58,7 +61,7 @@ async def lifespan(app: FastAPI):
         if 'email' not in columns:
             conn.execute(text("ALTER TABLE users ADD COLUMN email VARCHAR(128)"))
             conn.commit()
-            print("Added email column to users table")
+            logger.info("Added email column to users table")
 
     # 创建默认管理员用户（如果不存在）
     db = SessionLocal()
@@ -76,7 +79,7 @@ async def lifespan(app: FastAPI):
             )
             db.add(admin)
             db.commit()
-            print("Created default admin user (password: admin)")
+            logger.info("Created default admin user (password: admin)")
 
         # 创建测试用户
         test_user = db.query(User).filter(User.username == "test").first()
@@ -92,7 +95,7 @@ async def lifespan(app: FastAPI):
             )
             db.add(test_user)
             db.commit()
-            print("Created test user (password: test)")
+            logger.info("Created test user (password: test)")
     finally:
         db.close()
 
@@ -100,30 +103,30 @@ async def lifespan(app: FastAPI):
     try:
         agent_5178 = ensure_default_agent_5178()
         if agent_5178:
-            print(f"Agent 5178 ready: hash={agent_5178.hash}, status={agent_5178.status}")
+            logger.info(f"Agent 5178 ready: hash={agent_5178.hash}, status={agent_5178.status}")
         else:
-            print("Agent 5178 creation skipped")
+            logger.info("Agent 5178 creation skipped")
     except Exception as e:
-        print(f"Failed to create Agent 5178: {e}")
+        logger.error(f"Failed to create Agent 5178: {e}")
 
     # 设置消息处理器并恢复微信 polling
     try:
         await ensure_message_handler()
-        print("WeChat message handler setup and polling restored")
+        logger.info("WeChat message handler setup and polling restored")
     except Exception as e:
-        print(f"Failed to setup WeChat message handler: {e}")
+        logger.error(f"Failed to setup WeChat message handler: {e}")
 
     yield
 
     # 关闭时
-    print("Shutting down FeClaw Gateway...")
+    logger.info("Shutting down FeClaw Gateway...")
 
     # 停止所有微信 polling
     try:
         await wechat_service.stop_all_polling()
-        print("WeChat polling stopped")
+        logger.info("WeChat polling stopped")
     except Exception as e:
-        print(f"Failed to stop WeChat polling: {e}")
+        logger.error(f"Failed to stop WeChat polling: {e}")
 
 
 # 创建应用
@@ -146,7 +149,7 @@ app.add_middleware(
 
 # 健康检查端点（必须在所有路由之前）
 @app.get("/health")
-async def health_check():
+async def health_check() -> dict:
     """健康检查"""
     return {"status": "healthy"}
 

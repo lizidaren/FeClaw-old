@@ -80,7 +80,7 @@ class PermissionService:
             self._db = SessionLocal()
         return self._db
 
-    def close(self):
+    def close(self) -> None:
         """关闭数据库会话"""
         if self._db is not None:
             self._db.close()

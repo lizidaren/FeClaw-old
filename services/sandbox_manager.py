@@ -6,15 +6,13 @@ SandboxManager - 沙箱 Python 执行管理器
 import os
 import re
 import uuid
-import signal
 import subprocess
 import resource
 import logging
 import threading
-import time
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -399,9 +397,9 @@ class SandboxManager:
 
         # 创建脚本文件
         script_path = os.path.join(self._sandbox_dir, f"bg_{task_id}.py")
-        os.makedirs(os.path.dirname(script_path), exist_ok=True)
 
         try:
+            os.makedirs(os.path.dirname(script_path), exist_ok=True)
             with open(script_path, "w", encoding="utf-8") as f:
                 f.write(code)
 
@@ -437,7 +435,7 @@ class SandboxManager:
                     for line in stream:
                         buffer.append(f"{prefix}{line.rstrip()}")
                 except Exception:
-                    pass
+                    logger.debug(f"Error reading output stream with prefix '{prefix}'")
 
             stdout_thread = threading.Thread(
                 target=_read_output, args=(process.stdout, task.output_buffer), daemon=True

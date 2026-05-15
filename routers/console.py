@@ -6,7 +6,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
-from typing import Optional, List
+from typing import List
 from datetime import datetime
 import logging
 
@@ -193,7 +193,7 @@ async def get_agent_status_by_hash(
     if agent is None:
         raise HTTPException(status_code=404, detail="Agent not found")
 
-    status_info = agent_init_service.get_agent_status(db, agent)
+    status_info = agent_init_service.get_agent_status(agent)
 
     return JSONResponse(content={
         "status": "success",
@@ -489,7 +489,7 @@ async def get_agent_status(
     if agent is None:
         raise HTTPException(status_code=404, detail="Agent not found")
 
-    status_info = agent_init_service.get_agent_status(db, agent)
+    status_info = agent_init_service.get_agent_status(agent)
 
     return JSONResponse(content={
         "status": "success",

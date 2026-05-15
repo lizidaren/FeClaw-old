@@ -40,7 +40,10 @@ def _base_info() -> dict[str, str]:
 
 async def _parse_response(resp: aiohttp.ClientResponse, label: str) -> dict[str, Any]:
     text = await resp.text()
-    payload: dict[str, Any] = json.loads(text) if text else {}
+    try:
+        payload: dict[str, Any] = json.loads(text) if text else {}
+    except json.JSONDecodeError:
+        payload = {}
 
     if resp.status >= 400:
         msg = payload.get("errmsg") or f"{label} failed with HTTP {resp.status}"

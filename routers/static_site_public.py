@@ -383,7 +383,7 @@ async def serve_static_file(request: Request, file_path: str = ""):
         )
     except Exception as e:
         # 统计记录失败不影响正常访问
-        print(f"[static_site_public] record_visit error: {e}")
+        logging.getLogger(__name__).warning(f"record_visit error: {e}")
     
     # 返回文件内容
     return Response(

@@ -3,13 +3,12 @@ Agent 核心服务
 处理对话、上下文管理、工具调用
 """
 
-import os
 import json
 import logging
 import asyncio
 import threading
 from datetime import datetime
-from typing import List, Dict, Any, Optional, Tuple, AsyncGenerator
+from typing import List, Dict, Optional, AsyncGenerator
 
 from config import settings
 from models.database import SessionLocal, AgentProfile

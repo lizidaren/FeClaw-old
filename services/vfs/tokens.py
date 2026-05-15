@@ -44,17 +44,17 @@ class Tokenizer:
     def __init__(self, command: str):
         self.command = command
         self.pos = 0
-        self.len = len(command)
+        self._length = len(command)
 
     def _skip_whitespace(self):
         """Skip whitespace characters."""
-        while self.pos < self.len and self.command[self.pos] in " \t":
+        while self.pos < self._length and self.command[self.pos] in " \t":
             self.pos += 1
 
     def _read_word(self) -> str:
         """Read a word (non-whitespace, non-operator sequence)."""
         start = self.pos
-        while self.pos < self.len:
+        while self.pos < self._length:
             c = self.command[self.pos]
             if c in " \t|;&><\"":
                 break
@@ -65,19 +65,19 @@ class Tokenizer:
         """Read a quoted string."""
         self.pos += 1  # skip opening quote
         start = self.pos
-        while self.pos < self.len and self.command[self.pos] != quote_char:
-            if self.command[self.pos] == '\\' and self.pos + 1 < self.len:
+        while self.pos < self._length and self.command[self.pos] != quote_char:
+            if self.command[self.pos] == '\\' and self.pos + 1 < self._length:
                 self.pos += 2  # skip escaped char
             else:
                 self.pos += 1
-        if self.pos < self.len:
+        if self.pos < self._length:
             self.pos += 1  # skip closing quote
         return self.command[start:self.pos - 1]
 
     def _peek(self, offset: int = 0) -> Optional[str]:
         """Peek at character at current position + offset."""
         idx = self.pos + offset
-        if idx < self.len:
+        if idx < self._length:
             return self.command[idx]
         return None
 
@@ -89,7 +89,7 @@ class Tokenizer:
         """Get the next token from the command string."""
         self._skip_whitespace()
 
-        if self.pos >= self.len:
+        if self.pos >= self._length:
             return None
 
         # Check for 2>&1 first (must check before 2>)

@@ -8,7 +8,7 @@ from datetime import datetime
 from urllib.parse import urlparse
 from fastapi import APIRouter, Request, HTTPException, Depends, Query
 from fastapi.responses import RedirectResponse, JSONResponse
-from typing import Optional, Dict, Any
+from typing import Dict, Any
 import logging
 
 from config import settings
@@ -251,7 +251,11 @@ async def oauth_me(
         raise HTTPException(status_code=401, detail="Invalid token payload")
 
     # 获取用户
-    user = db.query(User).filter(User.id == int(user_id)).first()
+    try:
+        user_id_int = int(user_id)
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=401, detail="Invalid user ID in token")
+    user = db.query(User).filter(User.id == user_id_int).first()
     if user is None:
         raise HTTPException(status_code=404, detail="User not found")
 

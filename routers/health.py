@@ -44,7 +44,7 @@ async def get_backend_health(
 
 
 @router.get("/heartbeat/stats")
-async def get_heartbeat_stats():
+async def get_heartbeat_stats() -> dict:
     """
     心跳执行统计
     

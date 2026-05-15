@@ -83,14 +83,13 @@ class StorageService:
 
     # ==================== 文件上传下载方法 ====================
 
-    def generate_presigned_url(self, user_id: int, filename: str, file_type: str = 'image/jpeg') -> Tuple[str, str]:
+    def generate_presigned_url(self, user_id: int, filename: str) -> Tuple[str, str]:
         """
         生成预签名上传URL
 
         Args:
             user_id: 用户ID
             filename: 文件名
-            file_type: 文件类型（用于设置Content-Type）
 
         Returns:
             (url, presigned_url): 完整的访问URL和预签名上传URL
@@ -110,6 +109,10 @@ class StorageService:
         url = f"https://{settings.TENCENT_COS_BUCKET}.cos.{settings.TENCENT_COS_REGION}.myqcloud.com/{key}"
 
         return url, presigned_url
+
+    def get_object_public_url(self, key: str) -> str:
+        """Build the public COS URL for an object key."""
+        return f"https://{settings.TENCENT_COS_BUCKET}.cos.{settings.TENCENT_COS_REGION}.myqcloud.com/{key}"
 
     def generate_presigned_get_url(self, url: str, expired: int = 3600*7*24) -> str:
         """

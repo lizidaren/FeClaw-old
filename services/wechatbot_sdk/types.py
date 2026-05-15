@@ -125,3 +125,8 @@ class IncomingMessage:
     quoted_message: QuotedMessage | None = None
     raw: dict[str, Any] = field(default_factory=dict)
     _context_token: str = ""
+
+    @property
+    def context_token(self) -> str:
+        """Public accessor for the context token."""
+        return self._context_token

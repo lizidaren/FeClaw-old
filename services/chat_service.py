@@ -24,10 +24,9 @@ from contextlib import contextmanager
 from models.chat import ChatEvent, ChatEventType, ChatContext
 from services.virtual_filesystem import VirtualFileSystem
 from services.agent_service import AgentService
-from services.llm_service import llm_service
 from services.point_service import PointService
 from services.message_compactor import estimate_tokens
-from models.database import get_db, ConversationSession, SessionLocal, AgentProfile, ChatHistory
+from models.database import SessionLocal, AgentProfile, ChatHistory
 
 logger = logging.getLogger(__name__)
 
@@ -357,7 +356,6 @@ class ChatService:
     
     def _save_conversation(self, user_input: str, response: str):
         """保存对话记录到内存和数据库"""
-        import json
 
         # 保存到内存
         self.context.history.append({"role": "user", "content": user_input})
@@ -376,14 +374,14 @@ class ChatService:
         if total_est > 80000:
             from services.message_compactor import MessageCompactor
             compactor = MessageCompactor(max_tokens=80000)
-            self.context.history = compactor._l2_shear(self.context.history)
-            self.context.history = compactor._l3_micro_compact(self.context.history)
+            self.context.history = compactor.l2_shear(self.context.history)
+            self.context.history = compactor.l3_micro_compact(self.context.history)
             total_est = sum(
                 len(msg.get("content", "")) / 2
                 for msg in self.context.history
             )
             if total_est > 80000:
-                self.context.history = compactor._l4_context_crash(self.context.history)
+                self.context.history = compactor.l4_context_crash(self.context.history)
 
         # 保存到数据库（ChatHistory 表）
         try:

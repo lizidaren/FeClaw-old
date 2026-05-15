@@ -61,6 +61,6 @@ class ChatContext:
     history: List[Dict[str, str]] = field(default_factory=list)
     current_session_messages: List[Dict[str, str]] = field(default_factory=list)
     
-    def add_message(self, role: str, content: str):
+    def add_message(self, role: str, content: str) -> None:
         """添加消息到当前会话"""
         self.current_session_messages.append({"role": role, "content": content})

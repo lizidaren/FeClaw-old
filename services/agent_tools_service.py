@@ -7,7 +7,6 @@ import os
 import re
 import json
 import httpx
-import certifi
 import logging
 import nest_asyncio
 import hashlib
@@ -156,7 +155,8 @@ class AgentToolsService:
                 else:
                     names.add(rel_path)
             return sorted(names)
-        except Exception:
+        except Exception as e:
+            logger.warning(f"Failed to list directory {dir_path}: {e}")
             return []
 
     # ========== 文件工具 ==========
@@ -957,7 +957,7 @@ class AgentToolsService:
         }
 
     @classmethod
-    def clear_search_cache(cls):
+    def clear_search_cache(cls) -> None:
         """清空搜索缓存"""
         cls._search_cache.clear()
 
@@ -2397,8 +2397,6 @@ class AgentToolsService:
         self,
         task: str,
         output: str,
-        model: str,
-        elapsed_time: float
     ) -> dict:
         """
         对子 Agent 的超长输出生成结构化摘要
@@ -2406,8 +2404,6 @@ class AgentToolsService:
         Args:
             task: 原始任务描述
             output: 子 Agent 的完整输出
-            model: 使用的模型
-            elapsed_time: 执行耗时
 
         Returns:
             包含结构化摘要的字典:
@@ -2647,7 +2643,6 @@ class AgentToolsService:
         import base64
         from concurrent.futures import ThreadPoolExecutor
         from services.llm_service import LLMService
-        from services.workspace_service import get_user_workspace_root
 
         # 如果提供了 image_path但没有 image_base64，则读取文件并转换
         if image_path and not image_base64:
@@ -2787,8 +2782,6 @@ class AgentToolsService:
                         summary = self._summarize_subagent_output(
                             task=task,
                             output=result_content,
-                            model=model,
-                            elapsed_time=elapsed_time
                         )
 
                         # 保存完整输出到 VFS

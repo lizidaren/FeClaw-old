@@ -4,7 +4,7 @@ Executor - executes AST nodes and returns CommandResults.
 from typing import Optional
 
 from .result import CommandResult
-from .ast import ASTNode, SimpleCommand, Pipeline, Sequence, Redirection
+from .ast import ASTNode, SimpleCommand, Pipeline, Sequence
 from .registry import CommandRegistry
 from .parser import AndOrList  # AndOrList is defined in parser.py
 

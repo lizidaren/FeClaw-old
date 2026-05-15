@@ -3,11 +3,13 @@ FeClaw 数据库模型定义
 使用 SQLAlchemy ORM，支持 MySQL 和 SQLite
 """
 
-from sqlalchemy import create_engine, Column, Integer, String, Text, Boolean, DateTime, Date, Float, ForeignKey, text, inspect, JSON, Index, Numeric
+import logging
+from sqlalchemy import create_engine, Column, Integer, String, Text, Boolean, DateTime, Date, ForeignKey, Index, Numeric
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker, relationship, Session
 from datetime import datetime
-import os
+
+logger = logging.getLogger(__name__)
 
 from config import settings, DATABASE_URL
 
@@ -355,10 +357,10 @@ class SystemConfig(Base):
 
 
 # 创建所有表
-def init_db():
+def init_db() -> None:
     """初始化数据库"""
     Base.metadata.create_all(bind=engine)
-    print("Database tables created")
+    logger.info("Database tables created")
 
 
 # 获取数据库会话

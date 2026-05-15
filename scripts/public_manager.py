@@ -344,7 +344,7 @@ FeClaw 是一个智能体网关平台，为 AI Agent 提供统一的接口和服
         return results
 
 
-def main():
+def main() -> None:
     """主函数"""
     if len(sys.argv) < 2:
         print(__doc__)

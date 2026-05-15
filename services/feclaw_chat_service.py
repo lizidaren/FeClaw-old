@@ -15,9 +15,13 @@ from datetime import datetime
 from typing import AsyncGenerator, Optional
 from sqlalchemy.orm import Session
 
+import httpx
+
 from models.database import ConversationSession
-from models.chat import ChatEvent, ChatEventType
+from models.chat import ChatEventType
 from services.chat_service import ChatService
+from services.virtual_filesystem import VirtualFileSystem
+from services.storage_service import StorageService
 from services.vfs_image_dedup import VFSImageDeduplicationService
 
 # 渠道定义
@@ -49,14 +53,12 @@ async def _download_and_save_image_to_vfs(image_url: str, user_id: int) -> Optio
             image_bytes = base64.b64decode(data)
         else:
             # 下载 URL
-            import httpx
             async with httpx.AsyncClient(timeout=30.0) as client:
                 response = await client.get(image_url)
                 response.raise_for_status()
                 image_bytes = response.content
         
         # 构建 VFS 路径
-        from services.virtual_filesystem import VirtualFileSystem
         vfs = VirtualFileSystem(user_id=str(user_id))
         
         # 🔄 图片去重检查
@@ -71,8 +73,8 @@ async def _download_and_save_image_to_vfs(image_url: str, user_id: int) -> Optio
         images_dir = f"/workspace/images"
         try:
             vfs.execute(f"mkdir -p {images_dir}")
-        except:
-            pass
+        except Exception:
+            logger.warning(f"Failed to create images directory: {images_dir}")
         
         # 生成文件名
         timestamp = int(time.time() * 1000)
@@ -80,9 +82,8 @@ async def _download_and_save_image_to_vfs(image_url: str, user_id: int) -> Optio
         vfs_path = f"{images_dir}/{filename}"
         
         # 写入文件（VFS 需要 bytes）
-        from services.storage_service import StorageService
         storage = StorageService()
-        abs_key = vfs._vpath_to_cos(vfs_path)
+        abs_key = vfs.to_cos_key(vfs_path)
         storage.upload_file(
             file_bytes=image_bytes,
             key=abs_key
@@ -228,6 +229,14 @@ class FeClawChatService:
         
         return session
     
+    def _parse_messages(self, messages_json: str) -> list:
+        """安全解析消息 JSON"""
+        try:
+            return json.loads(messages_json)
+        except json.JSONDecodeError:
+            logger.warning(f"[FeClaw] Failed to parse messages JSON")
+            return []
+
     def get_session_list(self, limit: int = 20) -> list:
         """获取会话列表"""
         sessions = self.db.query(ConversationSession).filter(
@@ -238,10 +247,10 @@ class FeClawChatService:
         ).order_by(
             ConversationSession.updated_at.desc()
         ).limit(limit).all()
-        
+
         result = []
         for session in sessions:
-            messages = json.loads(session.messages) if session.messages else []
+            messages = self._parse_messages(session.messages)
             first_user_msg = ""
             for msg in messages:
                 if msg.get("role") == "user":
@@ -267,9 +276,9 @@ class FeClawChatService:
         
         if not session:
             return None
-        
-        messages = json.loads(session.messages) if session.messages else []
-        
+
+        messages = self._parse_messages(session.messages)
+
         return {
             "session_id": session.session_id,
             "messages": messages,
@@ -278,8 +287,8 @@ class FeClawChatService:
             "updated_at": session.updated_at.strftime("%Y-%m-%d %H:%M") if session.updated_at else ""
         }
     
-    def delete_session(self, session_id: str) -> bool:
-        """删除会话"""
+    def archive_session(self, session_id: str) -> bool:
+        """归档会话"""
         session = self.db.query(ConversationSession).filter(
             ConversationSession.session_id == session_id,
             ConversationSession.user_id == self.user_id
@@ -292,9 +301,9 @@ class FeClawChatService:
         self.db.commit()
         return True
     
-    def add_message(self, session: ConversationSession, role: str, content: str):
+    def add_message(self, session: ConversationSession, role: str, content: str) -> None:
         """添加消息到会话"""
-        messages = json.loads(session.messages) if session.messages else []
+        messages = self._parse_messages(session.messages)
         messages.append({
             "role": role,
             "content": content,

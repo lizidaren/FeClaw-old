@@ -14,7 +14,7 @@ class CommandRegistry:
     def __init__(self):
         self._commands: Dict[str, Type["BuiltinCommand"]] = {}
 
-    def register(self, name: str, cmd_class: Type["BuiltinCommand"]):
+    def register(self, name: str, cmd_class: Type["BuiltinCommand"]) -> None:
         """Register a command class with a name."""
         self._commands[name] = cmd_class
 
@@ -26,7 +26,7 @@ class CommandRegistry:
         """List all registered command names."""
         return sorted(self._commands.keys())
 
-    def unregister(self, name: str):
+    def unregister(self, name: str) -> None:
         """Unregister a command by name."""
         self._commands.pop(name, None)
 
@@ -40,6 +40,6 @@ def get_registry() -> CommandRegistry:
     return _registry
 
 
-def register_command(name: str, cmd_class: Type["BuiltinCommand"]):
+def register_command(name: str, cmd_class: Type["BuiltinCommand"]) -> None:
     """Register a command in the global registry."""
     _registry.register(name, cmd_class)

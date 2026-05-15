@@ -3,12 +3,11 @@ Agent 清理服务
 处理 Agent 删除时的资源清理
 """
 
-import os
 import logging
-from typing import List, Dict, Any
+from typing import Dict, Any
 from sqlalchemy.orm import Session
 
-from config import settings, BASE_DIR
+from config import settings
 from models.database import (
     AgentProfile,
     AgentConfig as AgentConfigModel,
@@ -68,7 +67,7 @@ class AgentCleanupService:
 
         # 1. 清理数据库记录
         try:
-            db_results = self._cleanup_database_records(db, agent_hash, user_id)
+            db_results = self._cleanup_database_records(db, agent_hash)
             results["database_records"] = db_results
         except Exception as e:
             error_msg = f"Database cleanup failed: {str(e)}"
@@ -77,7 +76,7 @@ class AgentCleanupService:
 
         # 2. 清理 VFS 存储数据（COS）
         try:
-            vfs_results = self._cleanup_vfs_storage(agent_hash, user_id)
+            vfs_results = self._cleanup_vfs_storage(agent_hash)
             results["vfs_files"] = vfs_results
         except Exception as e:
             error_msg = f"VFS cleanup failed: {str(e)}"
@@ -97,10 +96,9 @@ class AgentCleanupService:
         return results
 
     def _cleanup_database_records(
-        self, 
-        db: Session, 
-        agent_hash: str, 
-        user_id: int
+        self,
+        db: Session,
+        agent_hash: str,
     ) -> Dict[str, int]:
         """
         清理数据库中的 Agent 相关记录
@@ -108,7 +106,6 @@ class AgentCleanupService:
         Args:
             db: 数据库会话
             agent_hash: Agent hash
-            user_id: 用户 ID
 
         Returns:
             各表删除的记录数量
@@ -195,16 +192,14 @@ class AgentCleanupService:
         return results
 
     def _cleanup_vfs_storage(
-        self, 
-        agent_hash: str, 
-        user_id: int
+        self,
+        agent_hash: str,
     ) -> Dict[str, Any]:
         """
         清理 VFS 存储数据（COS）
 
         Args:
             agent_hash: Agent hash
-            user_id: 用户 ID
 
         Returns:
             清理结果

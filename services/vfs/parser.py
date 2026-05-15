@@ -3,7 +3,7 @@ Parser - parses tokenized commands into AST.
 """
 from typing import List, Optional
 from .tokens import Token, TokenType, Tokenizer
-from .ast import ASTNode, SimpleCommand, Pipeline, AndOrItem, Sequence, Redirection
+from .ast import ASTNode, SimpleCommand, Pipeline, Sequence, Redirection
 
 
 class Parser:

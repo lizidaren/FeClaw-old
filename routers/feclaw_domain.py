@@ -15,8 +15,8 @@ FeClaw 域名专用路由
 """
 
 from typing import Optional
-from fastapi import APIRouter, Request, Query, Header
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import APIRouter, Request, Header
+from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 import os
@@ -246,7 +246,7 @@ async def get_file(path: str, authorization: Optional[str] = Header(None)):
 
 
 @router.put("/api/file")
-async def update_file(path: str, request: FileUpdateRequest, authorization: Optional[str] = Header(None)):
+async def update_file(path: str, request: FileUpdateRequest, authorization: Optional[str] = Header(None)) -> dict:
     """更新文件内容"""
     user_id = await get_user_from_jwt(authorization)
     
@@ -261,7 +261,7 @@ async def update_file(path: str, request: FileUpdateRequest, authorization: Opti
 
 
 @router.delete("/api/file")
-async def delete_file(path: str, authorization: Optional[str] = Header(None)):
+async def delete_file(path: str, authorization: Optional[str] = Header(None)) -> dict:
     """删除文件"""
     user_id = await get_user_from_jwt(authorization)
 
@@ -318,8 +318,9 @@ async def get_signed_url(request: SignedUrlRequest, authorization: Optional[str]
         method = "PUT"
     elif request.operation == "download":
         # 下载签名 URL（GET）
+        public_url = storage_service.get_object_public_url(full_path)
         signed_url = storage_service.generate_presigned_get_url(
-            f"https://{storage_service.client._conf._bucket}.cos.{storage_service.client._conf._region}.myqcloud.com/{full_path}",
+            public_url,
             request.expires
         )
         method = "GET"
@@ -437,7 +438,7 @@ class InitializeRequest(BaseModel):
 
 
 @router.get("/api/agent/status")
-async def get_agent_status_api(request: Request):
+async def get_agent_status_api(request: Request) -> dict:
     """获取 Agent 状态"""
     agent_hash = extract_hash_from_host(request.headers.get("host", ""))
     if not agent_hash:
@@ -452,7 +453,7 @@ async def get_agent_status_api(request: Request):
             raise HTTPException(status_code=404, detail="Agent not found")
         
         from services.agent_init_service import agent_init_service
-        status = agent_init_service.get_agent_status(db, agent)
+        status = agent_init_service.get_agent_status(agent)
         
         return {
             "agent_hash": agent_hash,
@@ -468,7 +469,7 @@ async def get_agent_status_api(request: Request):
 
 
 @router.post("/api/agent/initialize")
-async def initialize_agent_api(request: Request, body: InitializeRequest):
+async def initialize_agent_api(request: Request, body: InitializeRequest) -> dict:
     """初始化 Agent"""
     agent_hash = extract_hash_from_host(request.headers.get("host", ""))
     if not agent_hash:
@@ -1398,7 +1399,7 @@ FILES_HTML = """<!DOCTYPE html>
 # ==================== 配置管理 API ====================
 
 @router.get("/api/settings")
-async def get_settings_api(request: Request, authorization: Optional[str] = Header(None)):
+async def get_settings_api(request: Request, authorization: Optional[str] = Header(None)) -> dict:
     """获取所有配置"""
     agent_hash = extract_hash_from_host(request.headers.get("host", ""))
     if not agent_hash:
@@ -1431,7 +1432,7 @@ class SettingsUpdateRequest(BaseModel):
 
 
 @router.put("/api/settings")
-async def update_settings_api(request: Request, body: SettingsUpdateRequest, authorization: Optional[str] = Header(None)):
+async def update_settings_api(request: Request, body: SettingsUpdateRequest, authorization: Optional[str] = Header(None)) -> dict:
     """更新配置"""
     agent_hash = extract_hash_from_host(request.headers.get("host", ""))
     if not agent_hash:

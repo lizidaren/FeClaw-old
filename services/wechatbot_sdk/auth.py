@@ -41,7 +41,6 @@ async def load_credentials(path: Path | None = None) -> Credentials | None:
 
 async def save_credentials(creds: Credentials, path: Path | None = None) -> None:
     target = path or DEFAULT_CRED_PATH
-    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     payload = {
         "token": creds.token,
         "baseUrl": creds.base_url,
@@ -49,8 +48,13 @@ async def save_credentials(creds: Credentials, path: Path | None = None) -> None
         "userId": creds.user_id,
         "savedAt": creds.saved_at,
     }
-    target.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-    target.chmod(0o600)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        target.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        target.chmod(0o600)
+    except OSError as e:
+        logger.error(f"Failed to save credentials to {target}: {e}")
+        raise AuthError(f"Cannot write credentials file: {e}") from e
 
 
 async def clear_credentials(path: Path | None = None) -> None:

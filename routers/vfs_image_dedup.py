@@ -181,7 +181,7 @@ async def get_manifest_list(
     - total_images: 图片总数
     - images: 图片列表（vfs_path, size, sha256_hash, uploaded_at, original_filename）
     """
-    manifest = dedup._get_manifest()
+    manifest = dedup.get_manifest()
     images_data = manifest.get("images", {})
     
     # 转换为列表格式
@@ -208,7 +208,7 @@ async def get_manifest_list(
 async def delete_image_record(
     vfs_path: str = Query(..., description="VFS 路径"),
     dedup: VFSImageDeduplicationService = Depends(get_image_dedup_service)
-):
+) -> dict:
     """
     从去重清单中删除指定图片记录
     

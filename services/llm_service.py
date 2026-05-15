@@ -124,8 +124,10 @@ class DeepSeekProvider(LLMProvider):
             payload["max_tokens"] = max_tokens
 
         # DeepSeek 的深度思考参数
-        if reasoning_effort:
+        if reasoning_effort and not disable_thinking:
             payload["thinking"] = {"type": "enabled"}
+        elif disable_thinking:
+            payload["thinking"] = {"type": "disabled"}
 
         async with httpx.AsyncClient(timeout=120.0) as client:
             if stream:
@@ -197,7 +199,7 @@ class DoubaoProvider(LLMProvider):
             payload["max_tokens"] = max_tokens
 
         # 豆包的深度思考参数 reasoning_effort
-        if reasoning_effort:
+        if reasoning_effort and not disable_thinking:
             payload["reasoning_effort"] = reasoning_effort
 
         async with httpx.AsyncClient(timeout=120.0) as client:
@@ -464,12 +466,12 @@ class LLMService:
         """调用LLM聊天"""
 
         provider_name = provider or settings.DEFAULT_LLM_PROVIDER
-        p = self.get_provider(provider_name)
+        provider_instance = self.get_provider(provider_name)
 
         # 记录统计（异步，不阻塞主流程）
         asyncio.create_task(self._record_stat(provider_name, model or settings.DEFAULT_LLM_MODEL, request_type))
 
-        async for chunk in p.chat(
+        async for chunk in provider_instance.chat(
             messages=messages,
             stream=stream,
             response_format=response_format,

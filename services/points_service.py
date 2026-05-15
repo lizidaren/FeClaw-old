@@ -4,7 +4,7 @@
 """
 
 from datetime import date, datetime
-from typing import Optional, Tuple
+from typing import Tuple
 from sqlalchemy.orm import Session
 
 from models.database import UserPoints, AgentUsageLog

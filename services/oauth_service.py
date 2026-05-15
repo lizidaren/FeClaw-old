@@ -7,7 +7,7 @@ import httpx
 import certifi
 from typing import Optional, Dict, Any
 from urllib.parse import urlencode, urljoin
-from jose import JWTError, jwt
+from jose import jwt
 from datetime import datetime, timedelta
 import logging
 

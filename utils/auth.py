@@ -7,7 +7,7 @@ import hashlib
 import uuid
 import json
 import calendar
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Optional, Dict, Any
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -184,9 +184,9 @@ def json_dumps(obj: Any) -> str:
     return json.dumps(obj, ensure_ascii=False, default=str)
 
 
-def json_loads(s: str) -> Any:
+def json_loads(json_str: str) -> Any:
     """安全的JSON反序列化"""
-    return json.loads(s)
+    return json.loads(json_str)
 
 async def get_admin_user(
     credentials: HTTPAuthorizationCredentials = Depends(security),

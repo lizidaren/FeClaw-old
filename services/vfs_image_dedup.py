@@ -81,6 +81,10 @@ class VFSImageDeduplicationService:
         """获取 manifest 文件的 COS key"""
         return f"{self.MANIFEST_PREFIX}/{self.user_id}/{self.MANIFEST_NAME}"
 
+    def get_manifest(self) -> Dict:
+        """Public accessor for the dedup manifest."""
+        return self._get_manifest()
+
     def _get_manifest(self) -> Dict:
         """
         获取图片去重清单（从 COS 加载或创建空清单）

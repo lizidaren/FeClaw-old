@@ -5,7 +5,6 @@ GET /chat/ - 聊天界面
 """
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
-import json
 
 router = APIRouter(tags=["FeClaw Chat UI"])
 

@@ -4,7 +4,6 @@ Subagent 预置角色系统
 """
 
 from typing import Optional, Tuple
-import re
 
 
 # ============================================================

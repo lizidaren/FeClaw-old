@@ -1,7 +1,6 @@
 """
 exit command - exit the shell.
 """
-import sys
 from ..result import CommandResult
 from ..builtin_base import BuiltinCommand
 

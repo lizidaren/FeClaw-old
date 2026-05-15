@@ -4,7 +4,7 @@ FeClaw 智能体网关平台配置文件
 """
 
 from pydantic_settings import BaseSettings
-from typing import List, Optional
+from typing import List
 import os
 
 

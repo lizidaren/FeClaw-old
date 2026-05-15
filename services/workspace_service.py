@@ -3,12 +3,13 @@
 提供工作区初始化、文件管理、记忆同步等功能
 """
 
+import logging
 import os
-import glob
-import shutil
 from datetime import datetime
 from typing import Optional, List
 from sqlalchemy.orm import Session
+
+logger = logging.getLogger(__name__)
 
 from models.database import UserWorkspace, SessionLocal, AgentProfile
 from services.storage_service import get_storage_service
@@ -199,18 +200,12 @@ def get_user_workspace(user_id: str) -> dict:
         # 使用 VFS 列出顶层目录
         vfs._dir_cache = {}  # 清除缓存以确保最新结果
         ls_output = vfs.ls("/workspace/", show_all=False, long_format=False)
-        if ls_output:
-            for name in ls_output.split("  "):
-                name = name.rstrip("/")
-                if name and name != "agent":
-                    # 只返回 workspace 和 public 等顶层目录
-                    pass
         # 使用 find 获取所有目录
         dirs_output = vfs.find("/workspace/", find_type="d")
         if dirs_output:
             directories = [d for d in dirs_output.split("\n") if d]
     except Exception as e:
-        pass
+        logger.warning(f"Failed to detect workspace directories: {e}")
 
     exists = len(directories) > 0
 
@@ -312,8 +307,8 @@ def list_memory_files(user_id: str) -> List[dict]:
                         "size": 0,
                         "modified_at": datetime.utcnow().isoformat(),
                     })
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"Failed to list memory files: {e}")
 
     return sorted(files, key=lambda x: x["name"])
 
