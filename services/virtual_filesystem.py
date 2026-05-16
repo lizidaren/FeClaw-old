@@ -843,14 +843,20 @@ class VirtualFileSystem:
             return f"Error: 读取失败: {e}"
 
     def _read_config(self, key: str) -> str:
-        """从数据库读取配置"""
+        """从数据库读取配置（按 agent_hash+key 过滤，跳过 permission=none）"""
         # 去掉 config/ 前缀
         config_key = key.replace("config/", "") if key.startswith("config/") else key
         try:
             from models.database import AgentConfig, SessionLocal
             db = SessionLocal()
             try:
-                config = db.query(AgentConfig).filter(AgentConfig.key == config_key).first()
+                q = db.query(AgentConfig).filter(
+                    AgentConfig.key == config_key,
+                    AgentConfig.permission != "none"
+                )
+                if self.agent_id:
+                    q = q.filter(AgentConfig.agent_hash == self.agent_id)
+                config = q.first()
                 if config:
                     return config.value
                 return f"Error: 配置不存在: {config_key}"
@@ -860,18 +866,26 @@ class VirtualFileSystem:
             return f"Error: 读取配置失败: {e}"
 
     def _write_config(self, key: str, value: str) -> bool:
-        """写入配置到数据库"""
+        """写入配置到数据库（按 agent_hash+key 过滤，检查权限）"""
         # 去掉 config/ 前缀
         config_key = key.replace("config/", "") if key.startswith("config/") else key
         try:
             from models.database import AgentConfig, SessionLocal
             db = SessionLocal()
             try:
-                config = db.query(AgentConfig).filter(AgentConfig.key == config_key).first()
+                q = db.query(AgentConfig).filter(AgentConfig.key == config_key)
+                if self.agent_id:
+                    q = q.filter(AgentConfig.agent_hash == self.agent_id)
+                config = q.first()
+                # 权限检查：read 和 none 不允许写入
+                if config and config.permission in ("read", "none"):
+                    logger.warning(f"[VFS] _write_config denied: {config_key} permission={config.permission}")
+                    return False
                 if config:
                     config.value = value
                 else:
-                    config = AgentConfig(key=config_key, value=value)
+                    config = AgentConfig(key=config_key, value=value,
+                                         agent_hash=self.agent_id)
                     db.add(config)
                 db.commit()
                 return True
@@ -882,12 +896,15 @@ class VirtualFileSystem:
             return False
 
     def _list_config(self) -> list:
-        """列出所有配置"""
+        """列出所有配置（按 agent_hash 过滤，跳过 permission=none）"""
         try:
             from models.database import AgentConfig, SessionLocal
             db = SessionLocal()
             try:
-                configs = db.query(AgentConfig).all()
+                q = db.query(AgentConfig).filter(AgentConfig.permission != "none")
+                if self.agent_id:
+                    q = q.filter(AgentConfig.agent_hash == self.agent_id)
+                configs = q.all()
                 return [c.key for c in configs]
             finally:
                 db.close()
@@ -896,12 +913,12 @@ class VirtualFileSystem:
             return []
 
     def _ls_config(self, path: str = "") -> str:
-        """列出配置目录内容"""
+        """列出配置目录内容（按 agent_hash 过滤）"""
         configs = self._list_config()
-        
+
         # 去掉 config/ 前缀用于显示
         display_configs = [c.replace("config/", "") for c in configs]
-        
+
         # 如果是 ls /config/xxx（具体配置），检查是否存在
         if path and path != "config" and path != "config/":
             config_key = path.replace("config/", "")
@@ -910,20 +927,23 @@ class VirtualFileSystem:
                 from models.database import AgentConfig, SessionLocal
                 db = SessionLocal()
                 try:
-                    config = db.query(AgentConfig).filter(AgentConfig.key == config_key).first()
+                    q = db.query(AgentConfig).filter(AgentConfig.key == config_key)
+                    if self.agent_id:
+                        q = q.filter(AgentConfig.agent_hash == self.agent_id)
+                    config = q.first()
                     if config:
-                        return f"-rw-r--r-- 1 user user {len(config.value)} {config.updated_at.strftime('%Y-%m-%d %H:%M:%S')} {config.key}"
+                        return f"-rw-r--r-- 1 user user {len(config.value or '')} {config.updated_at.strftime('%Y-%m-%d %H:%M:%S') if config.updated_at else ''} {config.key}"
                 finally:
                     db.close()
-        
+
         # 列出所有配置
         if not display_configs:
             return ""
-        
+
         result = []
         for name in sorted(display_configs):
             result.append(f"drwxr-xr-x 1 user user 4096 {name}/")
-        
+
         if len(result) == 1:
             return result[0]
         return "\n".join(result)

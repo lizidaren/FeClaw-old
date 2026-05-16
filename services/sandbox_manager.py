@@ -1263,10 +1263,13 @@ class SandboxManager:
             )
 
         try:
-            # 4. 生成 sandbox token 并注册
+            # 4. 确保 sandbox 专属 FUSE 已启动（懒加载，FUSE_ENABLED 时）
+            self._ensure_sandbox_fuse()
+
+            # 5. 生成 sandbox token 并注册
             sandbox_token = register_sandbox_token(self.agent_hash or "")
 
-            # 5. 构建 VFS bootstrap 注入代码（FUSE 可用时跳过）
+            # 6. 构建 VFS bootstrap 注入代码（FUSE 可用时跳过）
             if settings.FUSE_ENABLED and _check_fuse_cached():
                 # FUSE 模式：沙箱直接通过 bind mount 看到 /workspace，无需 monkey-patch
                 full_code = _SECCOMP_SETUP_CODE + "\n\n# === User Code ===\n" + code
@@ -1355,6 +1358,7 @@ class SandboxManager:
 
         elif command.startswith("/bin/bash -c ") or command.startswith("bash -c "):
             # FUSE 模式：通过 bwrap 执行真实 bash 命令
+            self._ensure_sandbox_fuse()
             import shlex
             bash_cmd = command.split(" -c ", 1)[1] if " -c " in command else ""
             # 用 shlex 正确解析引号包裹的命令
@@ -1421,7 +1425,15 @@ class SandboxManager:
             _global_concurrency_limiter.release(sandbox_id)
 
     def _get_fuse_bind_source(self) -> str:
-        """获取 FUSE bind mount 源路径（Agent 隔离或用户模式回退）"""
+        """获取 FUSE bind mount 源路径
+
+        优先使用 sandbox 专属 FUSE（其根直接包含 workspace/config/public）。
+        回退到全局 FUSE（带完整路径）。
+        """
+        # 优先使用 sandbox 专属 FUSE
+        if hasattr(self, '_fuse_mount_dir') and self._fuse_mount_dir:
+            return self._fuse_mount_dir  # sandbox FUSE 根直接作为 /workspace
+        # 回退：使用全局 FUSE（带了完整路径）
         if self.agent_hash:
             if not re.match(r'^[a-f0-9\-]+$', self.agent_hash):
                 logger.error(f"Invalid agent_hash: {self.agent_hash}")
@@ -1431,9 +1443,57 @@ class SandboxManager:
             safe_uid = re.sub(r'[^a-zA-Z0-9\-_]', '_', str(self.user_id))
             return f"{settings.FUSE_MOUNT_DIR}/user_workspaces/{safe_uid}/workspace"
 
+    def _ensure_sandbox_fuse(self):
+        """为当前 sandbox 创建专属 FUSE 实例（懒加载）"""
+        if not (settings.FUSE_ENABLED and _check_fuse_cached()):
+            return
+        if hasattr(self, '_fuse_mount_dir') and self._fuse_mount_dir:
+            return
+        sandbox_id = uuid.uuid4().hex[:8]
+        self._fuse_mount_dir = f"/tmp/feclaw-sandbox-{sandbox_id}"
+        os.makedirs(self._fuse_mount_dir, exist_ok=True)
+
+        from services.virtual_filesystem import VirtualFileSystem
+        vfs = VirtualFileSystem(user_id=self.user_id, agent_hash=self.agent_hash)
+        from services.vfs_fuse_daemon import VFSFuseDaemon, start_fuse_background as _start_fuse
+        self._fuse_thread = _start_fuse(
+            vfs, self._fuse_mount_dir, 60,
+            cos_prefix="feclaw/", agent_hash=self.agent_hash
+        )
+        time.sleep(0.3)  # 等待 mount 完成
+        logger.info(f"Sandbox FUSE mounted at {self._fuse_mount_dir} "
+                    f"(agent_hash={self.agent_hash})")
+
+    def _cleanup_sandbox_fuse(self):
+        """清理 sandbox 专属 FUSE"""
+        if hasattr(self, '_fuse_mount_dir') and self._fuse_mount_dir:
+            from services.vfs_fuse_daemon import unmount_fuse
+            unmount_fuse(self._fuse_mount_dir)
+            try:
+                os.rmdir(self._fuse_mount_dir)
+            except OSError:
+                pass
+            logger.info(f"Sandbox FUSE cleaned up: {self._fuse_mount_dir}")
+            self._fuse_mount_dir = None
+
+    def cleanup(self):
+        """清理 sandbox 资源（FUSE unmount 等）"""
+        self._cleanup_sandbox_fuse()
+
+    def __del__(self):
+        """安全网：确保 FUSE 被清理"""
+        try:
+            self._cleanup_sandbox_fuse()
+        except Exception:
+            pass
+
     def _build_bwrap_bash_command(self, script_path: str, timeout: int) -> List[str]:
         """构建用于执行 bash 脚本的 bubblewrap 命令（FUSE 模式）"""
         host_path = os.environ.get("PATH", "/usr/bin:/bin")
+
+        # 确保 sandbox 专属 FUSE 已启动
+        if settings.FUSE_ENABLED and _check_fuse_cached():
+            self._ensure_sandbox_fuse()
 
         cmd = [
             "bwrap",
@@ -1449,7 +1509,7 @@ class SandboxManager:
             "--ro-bind", "/lib", "/lib",
             "--ro-bind-try", "/lib64", "/lib64",
             "--ro-bind", "/bin", "/bin",
-            # FUSE mount → /workspace (Agent 隔离)
+            # Sandbox 专属 FUSE → /workspace
             "--bind", self._get_fuse_bind_source(), "/workspace",
             "--setenv", "PATH", host_path,
             "--setenv", "HOME", "/tmp",
@@ -1694,8 +1754,9 @@ class SandboxManager:
         cmd.insert(-3, script_path)
         cmd.insert(-3, script_path)
 
-        # FUSE 模式：绑定 Agent 隔离的 FUSE 挂载点到沙箱内 /workspace
+        # FUSE 模式：绑定 sandbox 专属 FUSE 到沙箱内 /workspace
         if settings.FUSE_ENABLED and _check_fuse_cached():
+            self._ensure_sandbox_fuse()
             cmd.insert(-3, "/workspace")
             cmd.insert(-3, self._get_fuse_bind_source())
             cmd.insert(-3, "--bind")

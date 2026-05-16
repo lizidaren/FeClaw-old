@@ -4,7 +4,7 @@ FeClaw 数据库模型定义
 """
 
 import logging
-from sqlalchemy import create_engine, Column, Integer, String, Text, Boolean, DateTime, Date, ForeignKey, Index, Numeric
+from sqlalchemy import create_engine, Column, Integer, String, Text, Boolean, DateTime, Date, ForeignKey, Index, Numeric, UniqueConstraint
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker, relationship, Session
 from datetime import datetime
@@ -143,13 +143,15 @@ class AgentConfig(Base):
     __table_args__ = (
         Index("idx_agent_config_hash", "agent_hash"),
         Index("idx_agent_config_hash_channel", "agent_hash", "channel"),
+        UniqueConstraint("agent_hash", "key", name="uq_agent_config_key"),
     )
 
     id = Column(Integer, primary_key=True, index=True)
-    key = Column(String(128), nullable=False, unique=True)
+    key = Column(String(128), nullable=False)  # 不再 unique，与 agent_hash 联合唯一
     value = Column(Text, nullable=True)
-    agent_hash = Column(String(16))
-    channel = Column(String(32))
+    agent_hash = Column(String(16), nullable=True)  # NULL = 全局配置
+    channel = Column(String(32), nullable=True)
+    permission = Column(String(16), default="readwrite")  # "none" | "read" | "readwrite"
     description = Column(String(255))
     updated_at = Column(DateTime, nullable=True)
 

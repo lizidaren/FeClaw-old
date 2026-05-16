@@ -86,17 +86,31 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
     """
 
     # ── 根目录虚拟条目（硬编码） ──────────────────────────────────
-    ROOT_DIRS = ["agents", "user_workspaces", "public", "config"]
+    # 全局模式：完整 COS 树 + config 列表
+    ROOT_DIRS_GLOBAL = ["agents", "user_workspaces", "public", "config"]
+    # sandbox 模式：workspace + agent + config + public
+    ROOT_DIRS_SANDBOX = ["workspace", "agent", "config", "public"]
 
-    def __init__(self, vfs, mount_dir: str, cache_ttl: int = 60, cos_prefix: str = "feclaw/"):
+    # 实例级属性，在 __init__ 中设置
+    ROOT_DIRS = ROOT_DIRS_GLOBAL  # 默认全局模式
+
+    def __init__(self, vfs, mount_dir: str, cache_ttl: int = 60, cos_prefix: str = "feclaw/",
+                 agent_hash: str = None):
         # ⚠️ 不调用 super().__init__() — pyfuse3.Operations 的 Cython init
         # 会导致 fuse_session_mount 挂起
         self.vfs = vfs
         self.mount_dir = mount_dir
         self.cache_ttl = cache_ttl
         self.cos_prefix = cos_prefix.rstrip("/") + "/"  # 确保以 / 结尾
+        self.agent_hash = agent_hash
         self.uid = os.getuid()
         self.gid = os.getgid()
+
+        # sandbox 模式：覆盖根目录条目列表
+        if self.agent_hash:
+            self.ROOT_DIRS = self.ROOT_DIRS_SANDBOX
+        else:
+            self.ROOT_DIRS = self.ROOT_DIRS_GLOBAL
 
         # inode ↔ vpath 双向映射
         self._inode_to_path: Dict[int, str] = {ROOT_INODE: "/"}
@@ -120,6 +134,10 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
         if vpath == "/" or vpath == "":
             return self.cos_prefix
         clean = vpath.strip("/")
+        # sandbox 模式：/workspace/xxx → agents/{agent_hash}/workspace/xxx
+        if self.agent_hash:
+            if clean == "workspace" or clean.startswith("workspace/"):
+                clean = f"agents/{self.agent_hash}/{clean}"
         return f"{self.cos_prefix}{clean}/"
 
     def _vpath_to_cos_key(self, vpath: str) -> str:
@@ -127,6 +145,10 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
         if vpath == "/":
             return self.cos_prefix.rstrip("/")
         clean = vpath.strip("/")
+        # sandbox 模式：/workspace/xxx → agents/{agent_hash}/workspace/xxx
+        if self.agent_hash:
+            if clean == "workspace" or clean.startswith("workspace/"):
+                clean = f"agents/{self.agent_hash}/{clean}"
         return f"{self.cos_prefix}{clean}"
 
     def _cos_list_objects(self, prefix: str) -> list:
@@ -192,14 +214,23 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
         return result
 
     def _get_config_entries(self) -> list:
-        """从数据库读取配置项作为虚拟文件列表"""
+        """从数据库读取配置项作为虚拟文件列表
+
+        sandbox 模式（agent_hash 有值）：按 agent_hash 过滤。
+        全局模式（agent_hash 为 None）：显示所有配置。
+        不返回 permission=none 的条目。
+        """
         from services.virtual_filesystem import VirtualDirEntry
         from models.database import AgentConfig, SessionLocal
 
         entries = []
         db = SessionLocal()
         try:
-            configs = db.query(AgentConfig).all()
+            query = db.query(AgentConfig)
+            if self.agent_hash:
+                query = query.filter(AgentConfig.agent_hash == self.agent_hash)
+            query = query.filter(AgentConfig.permission != "none")
+            configs = query.all()
             for cfg in configs:
                 entries.append(VirtualDirEntry(
                     name=cfg.key,
@@ -508,13 +539,17 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
 
         vpath = file_info["path"]
 
-        # /config/ 路径：从数据库读取（虚拟配置）
+        # /config/ 路径：从数据库读取（虚拟配置，按 agent_hash+key 过滤，权限检查）
         if vpath.startswith("/config/"):
             config_key = vpath[len("/config/"):]
             from models.database import AgentConfig, SessionLocal
             db = SessionLocal()
             try:
-                cfg = db.query(AgentConfig).filter(AgentConfig.key == config_key).first()
+                q = db.query(AgentConfig).filter(AgentConfig.key == config_key)
+                if self.agent_hash:
+                    q = q.filter(AgentConfig.agent_hash == self.agent_hash)
+                q = q.filter(AgentConfig.permission != "none")
+                cfg = q.first()
                 content = cfg.value.encode("utf-8") if cfg else b""
             finally:
                 db.close()
@@ -542,19 +577,29 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
 
         vpath = file_info["path"]
 
-        # /config/ 路径：写入数据库（虚拟配置）
+        # /config/ 路径：写入数据库（虚拟配置，按 agent_hash+key 过滤，权限检查）
         if vpath.startswith("/config/"):
             config_key = vpath[len("/config/"):]
             value = buf.decode("utf-8", errors="replace")
             from models.database import AgentConfig, SessionLocal
             db = SessionLocal()
             try:
-                cfg = db.query(AgentConfig).filter(AgentConfig.key == config_key).first()
+                q = db.query(AgentConfig).filter(AgentConfig.key == config_key)
+                if self.agent_hash:
+                    q = q.filter(AgentConfig.agent_hash == self.agent_hash)
+                cfg = q.first()
+                # 权限检查：read 和 none 不允许写入
+                if cfg and cfg.permission in ("read", "none"):
+                    logger.warning(f"FUSE config write denied: {config_key} permission={cfg.permission}")
+                    raise pyfuse3.FUSEError(errno.EACCES)
                 if cfg:
                     cfg.value = value
                 else:
-                    db.add(AgentConfig(key=config_key, value=value))
+                    db.add(AgentConfig(key=config_key, value=value,
+                                       agent_hash=self.agent_hash))
                 db.commit()
+            except pyfuse3.FUSEError:
+                raise
             except Exception as e:
                 logger.error(f"FUSE config write error: {e}")
             finally:
@@ -594,19 +639,28 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
         name_str = name.decode("utf-8", errors="replace")
         vpath = self._vpath_from_parent(parent_inode, name_str)
 
-        # /config/ 路径：在数据库中创建配置项
+        # /config/ 路径：在数据库中创建配置项（按 agent_hash+key 过滤，权限检查）
         if vpath.startswith("/config/"):
             config_key = vpath[len("/config/"):]
             # echo 会触发 create+write，我们在 write 里处理实际写入
             # create 只需返回一个合法的文件句柄
-            # 先检查是否已存在（已存在则不需要创建）
+            # 先检查是否已存在（已存在且权限不允许则拒绝）
             from models.database import AgentConfig, SessionLocal
             db = SessionLocal()
             try:
-                exists = db.query(AgentConfig).filter(AgentConfig.key == config_key).first()
+                q = db.query(AgentConfig).filter(AgentConfig.key == config_key)
+                if self.agent_hash:
+                    q = q.filter(AgentConfig.agent_hash == self.agent_hash)
+                exists = q.first()
+                if exists and exists.permission in ("read", "none"):
+                    logger.warning(f"FUSE config create denied: {config_key} permission={exists.permission}")
+                    raise pyfuse3.FUSEError(errno.EACCES)
                 if not exists:
-                    db.add(AgentConfig(key=config_key, value=""))
+                    db.add(AgentConfig(key=config_key, value="",
+                                       agent_hash=self.agent_hash))
                     db.commit()
+            except pyfuse3.FUSEError:
+                raise
             finally:
                 db.close()
             inode = self._ensure_inode(vpath)
@@ -804,13 +858,20 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
         stats.f_namemax = 255
         return stats
 
+    @classmethod
+    def create_for_sandbox(cls, vfs, mount_dir: str, agent_hash: str):
+        """创建 sandbox 专用的 FUSE 实例"""
+        return cls(vfs, mount_dir, cache_ttl=60, cos_prefix="feclaw/",
+                   agent_hash=agent_hash)
+
 
 # ── 后台启动 / 卸载 ──────────────────────────────────────────────
 
 import trio
 
 
-def start_fuse_background(vfs, mount_dir, cache_ttl=60, cos_prefix="feclaw/"):
+def start_fuse_background(vfs, mount_dir, cache_ttl=60, cos_prefix="feclaw/",
+                          agent_hash=None):
     """在后台线程启动 FUSE 守护进程"""
     import threading
     import subprocess
@@ -823,7 +884,8 @@ def start_fuse_background(vfs, mount_dir, cache_ttl=60, cos_prefix="feclaw/"):
             os.makedirs(mount_dir, exist_ok=True)
 
             async def _fuse_main():
-                ops = VFSFuseDaemon(vfs, mount_dir, cache_ttl, cos_prefix=cos_prefix)
+                ops = VFSFuseDaemon(vfs, mount_dir, cache_ttl,
+                                    cos_prefix=cos_prefix, agent_hash=agent_hash)
                 pyfuse3.init(ops, mount_dir, set())
                 logger.info(f"FUSE daemon mounted at {mount_dir}")
                 await pyfuse3.main()

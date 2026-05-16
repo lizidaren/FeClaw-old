@@ -280,7 +280,10 @@ class AgentInitService:
         db = SessionLocal()
         try:
             key = AgentInitService._config_key(agent_hash, name)
-            config = db.query(AgentConfig).filter(AgentConfig.key == key).first()
+            config = db.query(AgentConfig).filter(
+                AgentConfig.key == key,
+                AgentConfig.agent_hash == agent_hash
+            ).first()
             if config:
                 return config.value
             return None
@@ -296,7 +299,10 @@ class AgentInitService:
         db = SessionLocal()
         try:
             key = AgentInitService._config_key(agent_hash, name)
-            config = db.query(AgentConfig).filter(AgentConfig.key == key).first()
+            config = db.query(AgentConfig).filter(
+                AgentConfig.key == key,
+                AgentConfig.agent_hash == agent_hash
+            ).first()
             if config:
                 config.value = value
                 config.updated_at = datetime.utcnow()
