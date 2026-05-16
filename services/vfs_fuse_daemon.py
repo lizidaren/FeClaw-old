@@ -909,3 +909,63 @@ def unmount_fuse(mount_dir):
         logger.info(f"FUSE unmounted: {mount_dir}")
     except Exception as e:
         logger.warning(f"FUSE unmount warning: {e}")
+
+
+# === Sandbox FUSE 生命周期管理 ===
+
+import time as _time_module
+
+# 模块级注册表: {mount_dir: {agent_hash, last_active, created_at}}
+_SANDBOX_FUSE_REGISTRY = {}
+
+
+def register_sandbox_fuse(mount_dir: str, agent_hash: str = None):
+    """注册 sandbox 专属 FUSE 实例"""
+    _SANDBOX_FUSE_REGISTRY[mount_dir] = {
+        "agent_hash": agent_hash or "",
+        "last_active": _time_module.time(),
+        "created_at": _time_module.time(),
+    }
+
+
+def touch_sandbox_fuse(mount_dir: str):
+    """标记 FUSE 活跃"""
+    entry = _SANDBOX_FUSE_REGISTRY.get(mount_dir)
+    if entry:
+        entry["last_active"] = _time_module.time()
+
+
+def cleanup_stale_fuses(timeout: int = 1800) -> int:
+    """清理超过 timeout 秒未活跃的 FUSE 实例
+
+    Args:
+        timeout: 超时秒数（默认 30 分钟）
+
+    Returns:
+        清理的 FUSE 实例数
+    """
+    now = _time_module.time()
+    stale = [
+        (d, e) for d, e in _SANDBOX_FUSE_REGISTRY.items()
+        if now - e["last_active"] > timeout
+    ]
+
+    count = 0
+    for mount_dir, entry in stale:
+        try:
+            unmount_fuse(mount_dir)
+            import os as _os
+            _os.rmdir(mount_dir)
+        except Exception as e:
+            logger.warning(f"Failed to cleanup FUSE {mount_dir}: {e}")
+        finally:
+            _SANDBOX_FUSE_REGISTRY.pop(mount_dir, None)
+            count += 1
+            logger.info(f"Cleaned stale sandbox FUSE: {mount_dir} (agent={entry['agent_hash']})")
+
+    return count
+
+
+def get_active_fuse_count() -> int:
+    """返回当前活跃的 sandbox FUSE 实例数"""
+    return len(_SANDBOX_FUSE_REGISTRY)

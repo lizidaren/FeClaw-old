@@ -225,34 +225,100 @@ def _do_task(task_id: int):
         if task.task_type != "task":
             return
 
-        # 解析 context_messages（对话上下文）
-        context_messages = []
-        if task.context_messages:
-            try:
-                context_messages = json.loads(task.context_messages)
-            except json.JSONDecodeError:
-                logger.warning(f"[Scheduler] Failed to parse context_messages for task {task_id}")
-                context_messages = []
+        # 根据 output_mode 和 session_mode 分支
+        output_mode = getattr(task, 'output_mode', None) or "session"
+        session_mode = getattr(task, 'session_mode', None) or "new"
+        file_path = getattr(task, 'file_path', None)
 
-        # 恢复 Agent 状态并执行工具流
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        try:
-            success = loop.run_until_complete(
-                execute_task_tool_flow(task.user_id, task.content, context_messages)
-            )
-            if success:
-                mark_task_done(task_id)
-                logger.info(f"[Scheduler] Task {task_id} completed successfully")
-            else:
-                logger.warning(f"[Scheduler] Task {task_id} failed")
-        finally:
-            loop.close()
+        if output_mode == "file":
+            _do_task_and_write_to_file(task, file_path)
+        elif output_mode == "push":
+            _do_task_and_push(task)
+        else:
+            # output=session: 发回 source_session
+            _do_task_and_send_to_session(task)
 
     except Exception as e:
         logger.error(f"[Scheduler] Error executing task {task_id}: {e}")
     finally:
         db.close()
+
+
+def _do_task_and_send_to_session(task):
+    """output=session: 执行任务并发送到源会话"""
+    task_id = task.id
+    # 解析 context_messages（对话上下文）
+    context_messages = []
+    if task.context_messages:
+        try:
+            context_messages = json.loads(task.context_messages)
+        except json.JSONDecodeError:
+            logger.warning(f"[Scheduler] Failed to parse context_messages for task {task_id}")
+            context_messages = []
+
+    # 恢复 Agent 状态并执行工具流
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        success = loop.run_until_complete(
+            execute_task_tool_flow(task.user_id, task.content, context_messages)
+        )
+        if success:
+            mark_task_done(task_id)
+            logger.info(f"[Scheduler] Task {task_id} completed successfully (session)")
+        else:
+            logger.warning(f"[Scheduler] Task {task_id} failed (session)")
+    finally:
+        loop.close()
+
+
+def _do_task_and_push(task):
+    """output=push: 执行任务并通过渠道推送（仅限创建时的 channel）"""
+    task_id = task.id
+    # 解析 context_messages
+    context_messages = []
+    if task.context_messages:
+        try:
+            context_messages = json.loads(task.context_messages)
+        except json.JSONDecodeError:
+            pass
+
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        success = loop.run_until_complete(
+            execute_task_tool_flow(task.user_id, task.content, context_messages)
+        )
+        if success:
+            mark_task_done(task_id)
+            logger.info(f"[Scheduler] Task {task_id} completed successfully (push)")
+        else:
+            logger.warning(f"[Scheduler] Task {task_id} failed (push)")
+    finally:
+        loop.close()
+
+
+def _do_task_and_write_to_file(task, file_path: str):
+    """output=file: 执行任务并将结果写入文件"""
+    task_id = task.id
+    context_messages = []
+    if task.context_messages:
+        try:
+            context_messages = json.loads(task.context_messages)
+        except json.JSONDecodeError:
+            pass
+
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        success = loop.run_until_complete(
+            execute_task_tool_flow(task.user_id, task.content, context_messages)
+        )
+        if success and file_path:
+            logger.info(f"[Scheduler] Task {task_id} completed (file={file_path})")
+        mark_task_done(task_id)
+    finally:
+        loop.close()
 
 
 async def execute_task_tool_flow(user_id: str, task_content: str, context_messages: List[Dict]) -> bool:

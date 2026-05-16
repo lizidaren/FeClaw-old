@@ -16,7 +16,7 @@ class TestHeartbeatTaskSummary:
         """测试没有统计时返回默认消息"""
         service = HeartbeatService()
         summary = service.get_task_summary()
-        assert summary == "No heartbeat stats available"
+        assert summary == "No schtasks stats available"
 
     def test_get_task_summary_with_stats(self):
         """测试有统计时的摘要格式"""

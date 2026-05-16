@@ -1266,6 +1266,11 @@ class SandboxManager:
             # 4. 确保 sandbox 专属 FUSE 已启动（懒加载，FUSE_ENABLED 时）
             self._ensure_sandbox_fuse()
 
+            # 标记 FUSE 活跃（防止被 cleanup 回收）
+            if settings.FUSE_ENABLED and _check_fuse_cached() and hasattr(self, '_fuse_mount_dir') and self._fuse_mount_dir:
+                from services.vfs_fuse_daemon import touch_sandbox_fuse
+                touch_sandbox_fuse(self._fuse_mount_dir)
+
             # 5. 生成 sandbox token 并注册
             sandbox_token = register_sandbox_token(self.agent_hash or "")
 
@@ -1395,6 +1400,11 @@ class SandboxManager:
             )
 
         try:
+            # 标记 FUSE 活跃（防止被 cleanup 回收）
+            if settings.FUSE_ENABLED and _check_fuse_cached() and hasattr(self, '_fuse_mount_dir') and self._fuse_mount_dir:
+                from services.vfs_fuse_daemon import touch_sandbox_fuse
+                touch_sandbox_fuse(self._fuse_mount_dir)
+
             script_path = f"/tmp/sandbox_bash_{sandbox_id}.sh"
             os.makedirs(os.path.dirname(script_path), exist_ok=True)
             with open(script_path, "w", encoding="utf-8") as f:
@@ -1461,6 +1471,11 @@ class SandboxManager:
             cos_prefix="feclaw/", agent_hash=self.agent_hash
         )
         time.sleep(0.3)  # 等待 mount 完成
+
+        # 注册到全局注册表
+        from services.vfs_fuse_daemon import register_sandbox_fuse
+        register_sandbox_fuse(self._fuse_mount_dir, agent_hash=self.agent_hash)
+
         logger.info(f"Sandbox FUSE mounted at {self._fuse_mount_dir} "
                     f"(agent_hash={self.agent_hash})")
 

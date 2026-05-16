@@ -206,17 +206,25 @@ class ScheduledTask(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(String(32), nullable=False, index=True)  # 所属用户（从 AgentProfile 获取）
-    agent_hash = Column(String(4), nullable=False, index=True)  # Agent hash
-    task_type = Column(String(32), nullable=False)
-    content = Column(Text, nullable=False)
-    scheduled_at = Column(DateTime, nullable=False)
-    status = Column(String(16), nullable=True)
-    created_at = Column(DateTime, nullable=True)
+    agent_hash = Column(String(16), default="")
+    task_type = Column(String(16))  # "reminder" | "task"
+    content = Column(Text)
+    scheduled_at = Column(DateTime)
+    status = Column(String(16), default="pending")  # pending | done | cancelled
+    context_messages = Column(Text, nullable=True)  # JSON
+    cron_expression = Column(String(64), nullable=True)
+    pre_status = Column(String(16), default="pending")  # pending | pre_generated | failed
     pre_generated_content = Column(Text, nullable=True)
     pre_generate_at = Column(DateTime, nullable=True)
-    pre_status = Column(Text, nullable=True)
-    context_messages = Column(Text, nullable=True)
-    cron_expression = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.now)
+
+    # === 新增字段 ===
+    output_mode = Column(String(16), default="session")   # "session" | "push" | "file"
+    session_mode = Column(String(16), default="new")      # "current" | "new"
+    pre_generate = Column(String(8), default="none")      # "none" | "1min" | "3min"
+    source_session_id = Column(String(64), nullable=True)
+    file_path = Column(String(512), nullable=True)
+    channel = Column(String(32), nullable=True)           # 创建时自动记录
 
 
 class UserPoints(Base):

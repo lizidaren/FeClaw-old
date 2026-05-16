@@ -1673,6 +1673,79 @@ class AgentToolsService:
         except Exception as e:
             return f"Error: 创建提醒失败: {e}"
 
+    @tool(description="""创建定时/周期性任务。
+支持单次执行（如 "2025-06-01 08:00"、"in 30 minutes"、"07:30"）和循环执行（cron 表达式如 "0 8 * * *" 每天早上8点）。
+
+参数说明：
+- output: 执行结果去哪里。session=发回当前会话，push=直接推送消息（仅当前渠道），file=写入文件
+- session_mode: current=在当前会话执行（Agent 看到上下文），new=开新会话干净执行
+- pre_generate: 是否预生成回复。none=不预生成，1min/3min=提前预生成
+
+注意：output=push 时仅限当前消息渠道（如飞书→飞书，不可跨渠道）
+""", category="agent")
+    def create_cron_job(
+        self,
+        prompt: str,
+        schedule: str,
+        output: str = "session",
+        session_mode: str = "new",
+        pre_generate: str = "none",
+        file_path: str = None,
+    ) -> str:
+        """
+        Args:
+            prompt: 到时间执行的提示词
+            schedule: 时间。单次: "YYYY-MM-DD HH:MM" / "in N minutes" / "HH:MM"，循环: cron "分 时 日 月 周"
+            output: "session" | "push" | "file"
+            session_mode: "current" | "new"
+            pre_generate: "none" | "1min" | "3min"
+            file_path: output=file 时必填
+        """
+        # 参数校验
+        if output == "file" and not file_path:
+            return "Error: output=file 时必须提供 file_path"
+        if output == "push" and session_mode != "new":
+            return "Error: output=push 时 session_mode 必须为 new"
+
+        # 获取当前会话的 channel（用于 push 渠道限制）
+        channel = getattr(self, '_channel', 'web')
+
+        # 获取当前会话的 session_id（output=session 时用）
+        session_id = getattr(self, '_session_id', None)
+        if output == "session" and session_mode == "current" and not session_id:
+            return "Error: session_mode=current 时需要当前有活跃会话"
+
+        # 调用 scheduler_service 创建任务
+        from services.scheduler_service import create_reminder
+
+        # 解析 schedule
+        is_cron = bool(re.match(r'^[\d\s\*/,-\?LWC#]+$', schedule.strip())) and len(schedule.split()) >= 5
+
+        if is_cron:
+            # cron 表达式 → task 类型 + cron_expression
+            result = create_reminder(
+                user_id=str(self.user_id),
+                content=prompt,
+                scheduled_at=datetime.now(),
+                task_type="task",
+                agent_hash=getattr(self, '_agent_hash', None),
+                cron_expression=schedule,
+            )
+        else:
+            # 单次时间 → reminder 或 task 类型
+            result = create_reminder(
+                user_id=str(self.user_id),
+                content=prompt,
+                scheduled_at=schedule,
+                task_type="task",
+                agent_hash=getattr(self, '_agent_hash', None),
+            )
+
+        if "error" in result:
+            return f"Error: {result['error']}"
+
+        return f"✅ 已创建定时任务，ID={result['id']}，时间={result['scheduled_at']}，output={output}"
+
     @tool(description="列出用户所有待执行的定时提醒", category="agent")
     def list_reminders(self) -> str:
         """

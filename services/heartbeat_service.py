@@ -492,3 +492,7 @@ def _cleanup_task() -> bool:
     except Exception as e:
         logger.error(f"[Heartbeat] cleanup error: {e}")
         return False
+
+
+# 向后兼容别名
+from services.schtasks_service import SchtasksService as HeartbeatService
