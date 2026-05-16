@@ -86,7 +86,7 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
     """
 
     # ── 根目录虚拟条目（硬编码） ──────────────────────────────────
-    ROOT_DIRS = ["agents", "user_workspaces", "public"]
+    ROOT_DIRS = ["agents", "user_workspaces", "public", "config"]
 
     def __init__(self, vfs, mount_dir: str, cache_ttl: int = 60, cos_prefix: str = "feclaw/"):
         # ⚠️ 不调用 super().__init__() — pyfuse3.Operations 的 Cython init
@@ -190,6 +190,32 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
         result = list(entries.values())
         result.sort(key=lambda e: (e.type != "directory", e.name))
         return result
+
+    def _get_config_entries(self) -> list:
+        """从数据库读取配置项作为虚拟文件列表"""
+        from services.virtual_filesystem import VirtualDirEntry
+        from models.database import AgentConfig, SessionLocal
+
+        entries = []
+        db = SessionLocal()
+        try:
+            configs = db.query(AgentConfig).all()
+            for cfg in configs:
+                entries.append(VirtualDirEntry(
+                    name=cfg.key,
+                    path=f"/config/{cfg.key}",
+                    type="file",
+                    size=len(cfg.value or ""),
+                    mtime=0,
+                    mode="-rw-r--r--",
+                    inode=self._get_inode(f"/config/{cfg.key}"),
+                    is_hidden=cfg.key.startswith("."),
+                    nlink=1,
+                ))
+        finally:
+            db.close()
+        entries.sort(key=lambda e: e.name)
+        return entries
 
     def _get_root_entries(self) -> list:
         """返回根目录的硬编码虚拟条目列表"""
@@ -297,6 +323,13 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
                     return (child_path, entry)
             return None
 
+        # /config/ 下的文件：从数据库查询
+        if parent_path == "/config":
+            for entry in self._get_config_entries():
+                if entry.name == name:
+                    return (child_path, entry)
+            return None
+
         # 子路径：直接查询 COS
         cos_prefix = self._cos_prefix_for(parent_path)
         try:
@@ -316,8 +349,11 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
 
         parent_path = self._resolve_path(parent_inode)
 
+        # /config/ 目录：从数据库读取配置键列表
+        if parent_path == "/config":
+            entries = self._get_config_entries()
         # 根目录：返回硬编码虚拟条目
-        if parent_path == "/":
+        elif parent_path == "/":
             entries = self._get_root_entries()
         else:
             # 子路径：直接查询 COS
@@ -471,6 +507,22 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
             raise pyfuse3.FUSEError(errno.EBADF)
 
         vpath = file_info["path"]
+
+        # /config/ 路径：从数据库读取（虚拟配置）
+        if vpath.startswith("/config/"):
+            config_key = vpath[len("/config/"):]
+            from models.database import AgentConfig, SessionLocal
+            db = SessionLocal()
+            try:
+                cfg = db.query(AgentConfig).filter(AgentConfig.key == config_key).first()
+                content = cfg.value.encode("utf-8") if cfg else b""
+            finally:
+                db.close()
+            if offset >= len(content):
+                return b""
+            return content[offset:offset + size]
+
+        # 普通 COS 文件
         cos_key = self._vpath_to_cos_key(vpath)
         content_bytes = self._cos_get_content(cos_key)
         if content_bytes is None:
@@ -489,6 +541,26 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
             raise pyfuse3.FUSEError(errno.EBADF)
 
         vpath = file_info["path"]
+
+        # /config/ 路径：写入数据库（虚拟配置）
+        if vpath.startswith("/config/"):
+            config_key = vpath[len("/config/"):]
+            value = buf.decode("utf-8", errors="replace")
+            from models.database import AgentConfig, SessionLocal
+            db = SessionLocal()
+            try:
+                cfg = db.query(AgentConfig).filter(AgentConfig.key == config_key).first()
+                if cfg:
+                    cfg.value = value
+                else:
+                    db.add(AgentConfig(key=config_key, value=value))
+                db.commit()
+            except Exception as e:
+                logger.error(f"FUSE config write error: {e}")
+            finally:
+                db.close()
+            return len(buf)
+
         cos_key = self._vpath_to_cos_key(vpath)
         self._check_not_public(cos_key)
         logger.info(f"FUSE write: fh={fh}, path={vpath}, offset={offset}, size={len(buf)}")
@@ -518,9 +590,35 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
 
     async def create(self, parent_inode: int, name: bytes, mode: int, flags: int,
                      ctx: pyfuse3.RequestContext) -> Tuple[pyfuse3.FileInfo, pyfuse3.EntryAttributes]:
-        """创建新文件（直接 COS 操作）"""
+        """创建新文件（COS 或 Config 数据库）"""
         name_str = name.decode("utf-8", errors="replace")
         vpath = self._vpath_from_parent(parent_inode, name_str)
+
+        # /config/ 路径：在数据库中创建配置项
+        if vpath.startswith("/config/"):
+            config_key = vpath[len("/config/"):]
+            # echo 会触发 create+write，我们在 write 里处理实际写入
+            # create 只需返回一个合法的文件句柄
+            # 先检查是否已存在（已存在则不需要创建）
+            from models.database import AgentConfig, SessionLocal
+            db = SessionLocal()
+            try:
+                exists = db.query(AgentConfig).filter(AgentConfig.key == config_key).first()
+                if not exists:
+                    db.add(AgentConfig(key=config_key, value=""))
+                    db.commit()
+            finally:
+                db.close()
+            inode = self._ensure_inode(vpath)
+            fh = self._next_fh
+            self._next_fh += 1
+            self._open_files[fh] = {"inode": inode, "path": vpath}
+            attr = _make_attr(
+                inode=inode, entry_type="file", size=0, mtime=0,
+                nlink=1, uid=self.uid, gid=self.gid, cache_ttl=self.cache_ttl,
+            )
+            return (pyfuse3.FileInfo(fh=fh), attr)
+
         cos_key = self._vpath_to_cos_key(vpath)
         self._check_not_public(cos_key)
         self.vfs.storage.put_object(cos_key, b"")
