@@ -500,14 +500,12 @@ class VFSFuseDaemon(pyfuse3.Operations):
 
     async def create(self, parent_inode: int, name: bytes, mode: int, flags: int,
                      ctx: pyfuse3.RequestContext) -> Tuple[pyfuse3.FileInfo, pyfuse3.EntryAttributes]:
-        """创建新文件"""
+        """创建新文件（直接 COS 操作）"""
         name_str = name.decode("utf-8", errors="replace")
         vpath = self._vpath_from_parent(parent_inode, name_str)
-
-        result = self.vfs.touch(vpath)
-        logger.info(f"FUSE create: touch result={result}")
-        if not result.startswith("OK"):
-            raise pyfuse3.FUSEError(errno.EIO)
+        cos_key = self._vpath_to_cos_key(vpath)
+        self.vfs.storage.put_object(cos_key, b"")
+        logger.info(f"FUSE create: {cos_key}")
 
         # 清除父目录缓存
         self._invalidate_dir_cache(vpath)
@@ -525,14 +523,12 @@ class VFSFuseDaemon(pyfuse3.Operations):
 
     async def mknod(self, parent_inode: int, name: bytes, mode: int, rdev: int,
                     ctx: pyfuse3.RequestContext) -> pyfuse3.EntryAttributes:
-        """创建文件节点（某些内核路径的创建入口）"""
+        """创建文件节点（某些内核路径的创建入口，直接 COS 操作）"""
         name_str = name.decode("utf-8", errors="replace")
         vpath = self._vpath_from_parent(parent_inode, name_str)
-        logger.info(f"FUSE mknod: path={vpath}")
-
-        result = self.vfs.touch(vpath)
-        if not result.startswith("OK"):
-            raise pyfuse3.FUSEError(errno.EIO)
+        cos_key = self._vpath_to_cos_key(vpath)
+        self.vfs.storage.put_object(cos_key, b"")
+        logger.info(f"FUSE mknod: {cos_key}")
 
         inode = self._ensure_inode(vpath)
         self._invalidate_dir_cache(vpath)
@@ -543,13 +539,12 @@ class VFSFuseDaemon(pyfuse3.Operations):
 
     async def mkdir(self, parent_inode: int, name: bytes, mode: int,
                     ctx: pyfuse3.RequestContext) -> pyfuse3.EntryAttributes:
-        """创建目录"""
+        """创建目录（直接 COS 操作，用 .placeholder 标记空目录）"""
         name_str = name.decode("utf-8", errors="replace")
         vpath = self._vpath_from_parent(parent_inode, name_str)
-
-        result = self.vfs.mkdir(vpath)
-        if not result.startswith("OK"):
-            raise pyfuse3.FUSEError(errno.EIO)
+        cos_key = self._vpath_to_cos_key(vpath)
+        self.vfs.storage.put_object(cos_key.rstrip("/") + "/.placeholder", b"")
+        logger.info(f"FUSE mkdir: {cos_key}")
 
         inode = self._ensure_inode(vpath)
         self._invalidate_dir_cache(vpath)
@@ -560,7 +555,7 @@ class VFSFuseDaemon(pyfuse3.Operations):
 
     async def unlink(self, parent_inode: int, name: bytes,
                      ctx: pyfuse3.RequestContext) -> None:
-        """删除文件"""
+        """删除文件（直接 COS 操作）"""
         name_str = name.decode("utf-8", errors="replace")
         vpath = self._vpath_from_parent(parent_inode, name_str)
 
@@ -572,35 +567,66 @@ class VFSFuseDaemon(pyfuse3.Operations):
         if entry.type == "directory":
             raise pyfuse3.FUSEError(errno.EISDIR)
 
-        rm_result = self.vfs.rm(vpath, recursive=False, force=True)
-        if not rm_result.startswith("OK"):
-            raise pyfuse3.FUSEError(errno.EIO)
+        cos_key = self._vpath_to_cos_key(vpath)
+        self.vfs.storage.delete_file_by_key(cos_key)
+        logger.info(f"FUSE unlink: {cos_key}")
         self._invalidate_dir_cache(vpath)
 
     async def rmdir(self, parent_inode: int, name: bytes,
                     ctx: pyfuse3.RequestContext) -> None:
-        """删除目录"""
+        """删除目录（直接 COS 操作，检查非空）"""
         name_str = name.decode("utf-8", errors="replace")
         vpath = self._vpath_from_parent(parent_inode, name_str)
-
-        rm_result = self.vfs.rmdir(vpath)
-        if not rm_result.startswith("OK"):
-            # rmdir 可能因为非空失败
+        cos_prefix = self._cos_prefix_for(vpath)
+        objects = self._cos_list_objects(cos_prefix)
+        # 过滤 COS 目录标记文件（.placeholder / .directory），剩下的才是实际内容
+        actual = [o for o in objects
+                  if o['Key'] != cos_prefix + ".placeholder"
+                  and o['Key'] != cos_prefix + ".directory"
+                  and not o['Key'].endswith('/')]
+        if actual:
             raise pyfuse3.FUSEError(errno.ENOTEMPTY)
+        # 删除该 prefix 下所有对象（包括目录标记文件）
+        for obj in objects:
+            self.vfs.storage.delete_file_by_key(obj['Key'])
+        logger.info(f"FUSE rmdir: {cos_prefix} ({len(objects)} objects)")
         self._invalidate_dir_cache(vpath)
 
     async def rename(self, old_parent_inode: int, old_name: bytes,
                      new_parent_inode: int, new_name: bytes, flags: int,
                      ctx: pyfuse3.RequestContext) -> None:
-        """重命名/移动文件或目录"""
+        """重命名/移动文件或目录（直接 COS copy + delete）"""
         old_name_str = old_name.decode("utf-8", errors="replace")
         new_name_str = new_name.decode("utf-8", errors="replace")
         src = self._vpath_from_parent(old_parent_inode, old_name_str)
         dst = self._vpath_from_parent(new_parent_inode, new_name_str)
+        src_key = self._vpath_to_cos_key(src)
+        dst_key = self._vpath_to_cos_key(dst)
 
-        result = self.vfs.mv(src, dst)
-        if not result.startswith("OK"):
-            raise pyfuse3.FUSEError(errno.EIO)
+        # 判断是文件还是目录：检查 COS prefix 下是否有子对象
+        src_prefix = self._cos_prefix_for(src)
+        objects = self._cos_list_objects(src_prefix)
+        is_dir = len(objects) > 0
+
+        if is_dir:
+            # 目录：递归复制所有子对象
+            for obj in objects:
+                src_obj_key = obj['Key']
+                rel = src_obj_key[len(src_prefix):]
+                dst_obj_key = dst_key.rstrip("/") + "/" + rel
+                # 获取内容并写入新位置
+                content = self._cos_get_content(src_obj_key)
+                if content is not None:
+                    self.vfs.storage.put_object(dst_obj_key, content)
+                self.vfs.storage.delete_file_by_key(src_obj_key)
+        else:
+            # 文件：获取内容 → 写入新位置 → 删除旧位置
+            content = self._cos_get_content(src_key)
+            if content is not None:
+                self.vfs.storage.put_object(dst_key, content)
+            self.vfs.storage.delete_file_by_key(src_key)
+
+        logger.info(f"FUSE rename: {src_key} -> {dst_key} (is_dir={is_dir})")
 
         # 更新 inode 映射（受锁保护）
         async with self._inode_lock:

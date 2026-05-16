@@ -13,16 +13,18 @@ from services.vfs_fuse_daemon import start_fuse_background, unmount_fuse
 from services.virtual_filesystem import VirtualFileSystem
 
 # 使用用户目录下的路径（避免 /mnt 权限问题）
+FUSE_USER = "fuse-test"
 TMP_DIR = "/tmp/feclaw-fuse-test"
 MOUNT_DIR = f"{TMP_DIR}/mnt"
-TEST_DIR = f"{MOUNT_DIR}/workspace"
+# 新 FUSE 结构：根显示 agents/user_workspaces/public
+TEST_DIR = f"{MOUNT_DIR}/user_workspaces/{FUSE_USER}/workspace"
 
 
 def main():
     print("FUSE test starting...")
 
     # 使用明确的 user_id，避免 COS 路径拼接出错
-    vfs = VirtualFileSystem(user_id="fuse-test")
+    vfs = VirtualFileSystem(user_id=FUSE_USER)
 
     # 清理旧的挂载（可能残留 /dev/fuse 占用）
     import subprocess
