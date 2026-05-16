@@ -1133,6 +1133,22 @@ _shutil.rmtree = _vfs_shutil_rmtree
 
 
 # ============================================================================
+# FUSE availability cache (module-level, checked once)
+# ============================================================================
+
+_FUSE_AVAILABLE_CACHE = None
+
+
+def _check_fuse_cached() -> bool:
+    """缓存 check_fuse_available() 结果，避免每次 exec_code 都检查"""
+    global _FUSE_AVAILABLE_CACHE
+    if _FUSE_AVAILABLE_CACHE is None:
+        from services.vfs_fuse_daemon import check_fuse_available
+        _FUSE_AVAILABLE_CACHE = check_fuse_available()
+    return _FUSE_AVAILABLE_CACHE
+
+
+# ============================================================================
 # SandboxManager
 # ============================================================================
 
@@ -1251,8 +1267,7 @@ class SandboxManager:
             sandbox_token = register_sandbox_token(self.agent_hash or "")
 
             # 5. 构建 VFS bootstrap 注入代码（FUSE 可用时跳过）
-            from services.vfs_fuse_daemon import check_fuse_available
-            if settings.FUSE_ENABLED and check_fuse_available():
+            if settings.FUSE_ENABLED and _check_fuse_cached():
                 # FUSE 模式：沙箱直接通过 bind mount 看到 /workspace，无需 monkey-patch
                 full_code = _SECCOMP_SETUP_CODE + "\n\n# === User Code ===\n" + code
             else:
@@ -1349,7 +1364,11 @@ class SandboxManager:
                 if len(tokens) >= 3:
                     bash_cmd = tokens[2]
             except ValueError:
-                pass
+                # shlex 失败时的回退：strip 引号
+                if bash_cmd.startswith("'") and bash_cmd.endswith("'"):
+                    bash_cmd = bash_cmd[1:-1]
+                elif bash_cmd.startswith('"') and bash_cmd.endswith('"'):
+                    bash_cmd = bash_cmd[1:-1]
             return self._exec_bash_via_sandbox(bash_cmd, timeout)
 
         else:
@@ -1404,9 +1423,13 @@ class SandboxManager:
     def _get_fuse_bind_source(self) -> str:
         """获取 FUSE bind mount 源路径（Agent 隔离或用户模式回退）"""
         if self.agent_hash:
+            if not re.match(r'^[a-f0-9\-]+$', self.agent_hash):
+                logger.error(f"Invalid agent_hash: {self.agent_hash}")
+                return settings.FUSE_MOUNT_DIR  # fallback to safe path
             return f"{settings.FUSE_MOUNT_DIR}/agents/{self.agent_hash}/workspace"
         else:
-            return f"{settings.FUSE_MOUNT_DIR}/user_workspaces/{self.user_id}/workspace"
+            safe_uid = re.sub(r'[^a-zA-Z0-9\-_]', '_', str(self.user_id))
+            return f"{settings.FUSE_MOUNT_DIR}/user_workspaces/{safe_uid}/workspace"
 
     def _build_bwrap_bash_command(self, script_path: str, timeout: int) -> List[str]:
         """构建用于执行 bash 脚本的 bubblewrap 命令（FUSE 模式）"""
@@ -1672,15 +1695,13 @@ class SandboxManager:
         cmd.insert(-3, script_path)
 
         # FUSE 模式：绑定 Agent 隔离的 FUSE 挂载点到沙箱内 /workspace
-        if settings.FUSE_ENABLED:
-            from services.vfs_fuse_daemon import check_fuse_available
-            if check_fuse_available():
-                cmd.insert(-3, "/workspace")
-                cmd.insert(-3, self._get_fuse_bind_source())
-                cmd.insert(-3, "--bind")
-                cmd.insert(-3, "1")
-                cmd.insert(-3, "FECLAW_USE_FUSE")
-                cmd.insert(-3, "--setenv")
+        if settings.FUSE_ENABLED and _check_fuse_cached():
+            cmd.insert(-3, "/workspace")
+            cmd.insert(-3, self._get_fuse_bind_source())
+            cmd.insert(-3, "--bind")
+            cmd.insert(-3, "1")
+            cmd.insert(-3, "FECLAW_USE_FUSE")
+            cmd.insert(-3, "--setenv")
 
         return cmd
 

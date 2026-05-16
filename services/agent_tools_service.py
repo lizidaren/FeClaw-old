@@ -663,6 +663,7 @@ class AgentToolsService:
         if not hasattr(self, "_sandbox"):
             from services.sandbox_manager import SandboxManager
             self._sandbox = SandboxManager(self._vfs, self.user_id)
+            self._sandbox.agent_hash = getattr(self._vfs, 'agent_id', None) or ''
 
         result = self._sandbox.exec_command(
             f"/bin/bash -c {shlex.quote(command)}",
@@ -672,7 +673,7 @@ class AgentToolsService:
         if result.stdout:
             output += result.stdout
         if result.stderr:
-            output += ("\n" if output else "") + result.stderr
+            output += ("\n" if output else "") + f"[stderr] {result.stderr}"
         if result.timed_out:
             output += "\n[执行超时]"
         return output if output else "(no output)"

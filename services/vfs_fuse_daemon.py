@@ -98,6 +98,10 @@ class VFSFuseDaemon(pyfuse3.Operations):
         self._dir_handles: Dict[int, list] = {}
         self._next_fh = FH_START
 
+        # 并发保护
+        self._inode_lock = trio.Lock()  # 保护 inode 映射写操作
+        self._file_locks: Dict[str, trio.Lock] = {}  # per-file RMW 锁
+
     # ── COS 路径转换辅助方法 ─────────────────────────────────────
 
     def _cos_prefix_for(self, vpath: str) -> str:
@@ -258,8 +262,11 @@ class VFSFuseDaemon(pyfuse3.Operations):
         parent = vpath.rsplit("/", 1)[0] if "/" in vpath else "/"
         if not parent:
             parent = "/"
-        cos_prefix = self._cos_prefix_for(parent)
-        self.vfs._dir_cache.pop(cos_prefix, None)
+        if parent == "/":
+            self.vfs._dir_cache.pop(self.cos_prefix, None)
+        else:
+            cos_prefix = self._cos_prefix_for(parent)
+            self.vfs._dir_cache.pop(cos_prefix, None)
 
     def _find_entry(self, parent_inode: int, name: str) -> Optional[Tuple[str, "VirtualDirEntry"]]:
         """在父目录中查找名为 name 的子条目，返回 (vpath, entry) 或 None"""
@@ -315,7 +322,8 @@ class VFSFuseDaemon(pyfuse3.Operations):
         if parent_path == "/":
             parent_of_parent = "/"
         else:
-            parent_of_parent = "/" + "/".join(parent_path.split("/")[:-1]) if "/" in parent_path[1:] else "/"
+            parent_path_clean = parent_path.rstrip("/")
+            parent_of_parent = parent_path_clean.rsplit("/", 1)[0] if "/" in parent_path_clean else "/"
         parent_inode_id = self._get_inode(parent_of_parent)
         dotdot = VirtualDirEntry(
             name="..", path="", type="directory", size=4096,
@@ -380,7 +388,8 @@ class VFSFuseDaemon(pyfuse3.Operations):
                 path_for_attr = "/"
                 entry_inode = inode
             elif entry.name == "..":
-                parent = "/" + "/".join(self._resolve_path(inode).split("/")[:-1]) if "/" in self._resolve_path(inode)[1:] else "/"
+                parent_path = self._resolve_path(inode).rstrip("/")
+                parent = parent_path.rsplit("/", 1)[0] if "/" in parent_path else "/"
                 path_for_attr = parent
                 entry_inode = self._get_inode(parent)
             else:
@@ -456,7 +465,7 @@ class VFSFuseDaemon(pyfuse3.Operations):
         return data[offset:offset + size]
 
     async def write(self, fh: int, offset: int, buf: bytes) -> int:
-        """写入文件内容（直接 COS 访问）"""
+        """写入文件内容（直接 COS 访问，per-file 锁防止 RMW 竞态）"""
         file_info = self._open_files.get(fh)
         if file_info is None:
             logger.warning(f"FUSE write: invalid fh={fh}")
@@ -464,23 +473,27 @@ class VFSFuseDaemon(pyfuse3.Operations):
 
         vpath = file_info["path"]
         cos_key = self._vpath_to_cos_key(vpath)
-        content_to_write = buf.decode("utf-8", errors="replace")
         logger.info(f"FUSE write: fh={fh}, path={vpath}, offset={offset}, size={len(buf)}")
 
-        if offset > 0:
-            # 非 offset=0 写入：需要先读后写
-            existing_bytes = self._cos_get_content(cos_key)
-            if existing_bytes is None:
-                existing = ""
+        # per-file 锁，只对同一个 cos_key 互斥
+        if cos_key not in self._file_locks:
+            self._file_locks[cos_key] = trio.Lock()
+        async with self._file_locks[cos_key]:
+            if offset > 0:
+                # 非 offset=0 写入：需要先读后写
+                existing_bytes = self._cos_get_content(cos_key)
+                if existing_bytes is None:
+                    existing_bytes = b""
+                if len(existing_bytes) < offset:
+                    existing_bytes += b"\0" * (offset - len(existing_bytes))
+                full = existing_bytes[:offset] + buf
             else:
-                existing = existing_bytes.decode("utf-8", errors="replace")
-            if len(existing) < offset:
-                existing = existing + "\0" * (offset - len(existing))
-            content_to_write = existing[:offset] + content_to_write
+                full = buf
 
-        # 直接写入 COS
-        self.vfs.storage.put_object(cos_key, content_to_write.encode("utf-8", errors="replace"))
-        logger.info(f"FUSE write: OK {len(buf)} bytes to {cos_key}")
+            # 直接写入 COS（buf 保持 bytes，不做编解码）
+            self.vfs.storage.put_object(cos_key, full)
+            logger.info(f"FUSE write: OK {len(buf)} bytes to {cos_key}")
+
         # 写操作后清除父目录缓存
         self._invalidate_dir_cache(vpath)
         return len(buf)
@@ -589,22 +602,24 @@ class VFSFuseDaemon(pyfuse3.Operations):
         if not result.startswith("OK"):
             raise pyfuse3.FUSEError(errno.EIO)
 
-        # 更新 inode 映射
-        if src in self._path_to_inode:
-            inode = self._path_to_inode.pop(src)
-            self._path_to_inode[dst] = inode
-            self._inode_to_path[inode] = dst
+        # 更新 inode 映射（受锁保护）
+        async with self._inode_lock:
+            if src in self._path_to_inode:
+                inode = self._path_to_inode.pop(src)
+                self._path_to_inode[dst] = inode
+                self._inode_to_path[inode] = dst
         self._invalidate_dir_cache(src)
         self._invalidate_dir_cache(dst)
 
     async def forget(self, inode_list) -> None:
         """忘记 inode（内核缓存清理）"""
-        for inode, n in inode_list:
-            self._inode_to_path.pop(inode, None)
-        # 清理 path 映射中已删除的 inode
-        for path, i in list(self._path_to_inode.items()):
-            if i not in self._inode_to_path:
-                self._path_to_inode.pop(path, None)
+        async with self._inode_lock:
+            for inode, n in inode_list:
+                self._inode_to_path.pop(inode, None)
+            # 清理 path 映射中已删除的 inode
+            for path, i in list(self._path_to_inode.items()):
+                if i not in self._inode_to_path:
+                    self._path_to_inode.pop(path, None)
 
     async def setattr(self, inode: int, attr: pyfuse3.EntryAttributes,
                       fields: pyfuse3.SetattrFields, fh: Optional[int],
