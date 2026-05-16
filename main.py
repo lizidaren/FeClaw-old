@@ -129,7 +129,10 @@ async def lifespan(app: FastAPI):
                 from services.virtual_filesystem import VirtualFileSystem
 
                 vfs = VirtualFileSystem()
-                fuse_thread = start_fuse_background(vfs, settings.FUSE_MOUNT_DIR, settings.FUSE_CACHE_TTL)
+                fuse_thread = start_fuse_background(
+                    vfs, settings.FUSE_MOUNT_DIR, settings.FUSE_CACHE_TTL,
+                    cos_prefix="feclaw/"
+                )
                 logger.info(f"FUSE daemon started: {settings.FUSE_MOUNT_DIR}")
             except Exception as e:
                 logger.warning(f"FUSE daemon failed to start: {e}")

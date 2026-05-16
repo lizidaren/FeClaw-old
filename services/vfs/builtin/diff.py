@@ -18,11 +18,11 @@ class DiffCommand(BuiltinCommand):
 
         file1, file2 = args[0], args[1]
 
-        content1 = self.vfs._read_file(file1)
+        content1 = self.vfs.read_file(file1)
         if content1.startswith("Error:"):
             return CommandResult(stdout="", stderr=content1, exit_code=1)
 
-        content2 = self.vfs._read_file(file2)
+        content2 = self.vfs.read_file(file2)
         if content2.startswith("Error:"):
             return CommandResult(stdout="", stderr=content2, exit_code=1)
 

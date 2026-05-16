@@ -24,7 +24,7 @@ class CatCommand(BuiltinCommand):
         errors = []
 
         for p in args:
-            content = self.vfs._read_file(p)
+            content = self.vfs.read_file(p)
             if content.startswith("Error:"):
                 errors.append(content)
             else:

@@ -1401,6 +1401,13 @@ class SandboxManager:
         finally:
             _global_concurrency_limiter.release(sandbox_id)
 
+    def _get_fuse_bind_source(self) -> str:
+        """获取 FUSE bind mount 源路径（Agent 隔离或用户模式回退）"""
+        if self.agent_hash:
+            return f"{settings.FUSE_MOUNT_DIR}/agents/{self.agent_hash}/workspace"
+        else:
+            return f"{settings.FUSE_MOUNT_DIR}/user_workspaces/{self.user_id}/workspace"
+
     def _build_bwrap_bash_command(self, script_path: str, timeout: int) -> List[str]:
         """构建用于执行 bash 脚本的 bubblewrap 命令（FUSE 模式）"""
         host_path = os.environ.get("PATH", "/usr/bin:/bin")
@@ -1419,8 +1426,8 @@ class SandboxManager:
             "--ro-bind", "/lib", "/lib",
             "--ro-bind-try", "/lib64", "/lib64",
             "--ro-bind", "/bin", "/bin",
-            # FUSE mount → /workspace
-            "--bind", settings.FUSE_MOUNT_DIR, "/workspace",
+            # FUSE mount → /workspace (Agent 隔离)
+            "--bind", self._get_fuse_bind_source(), "/workspace",
             "--setenv", "PATH", host_path,
             "--setenv", "HOME", "/tmp",
             "--setenv", "FECLAW_USE_FUSE", "1",
@@ -1664,12 +1671,12 @@ class SandboxManager:
         cmd.insert(-3, script_path)
         cmd.insert(-3, script_path)
 
-        # FUSE 模式：绑定 FUSE 挂载点到沙箱内 /workspace
+        # FUSE 模式：绑定 Agent 隔离的 FUSE 挂载点到沙箱内 /workspace
         if settings.FUSE_ENABLED:
             from services.vfs_fuse_daemon import check_fuse_available
             if check_fuse_available():
                 cmd.insert(-3, "/workspace")
-                cmd.insert(-3, settings.FUSE_MOUNT_DIR)
+                cmd.insert(-3, self._get_fuse_bind_source())
                 cmd.insert(-3, "--bind")
                 cmd.insert(-3, "1")
                 cmd.insert(-3, "FECLAW_USE_FUSE")

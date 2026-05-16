@@ -74,12 +74,16 @@ class VFSFuseDaemon(pyfuse3.Operations):
     所有回调方法均为 async def，路径参数为 bytes 类型。
     """
 
-    def __init__(self, vfs, mount_dir: str, cache_ttl: int = 60):
+    # ── 根目录虚拟条目（硬编码） ──────────────────────────────────
+    ROOT_DIRS = ["agents", "user_workspaces", "public"]
+
+    def __init__(self, vfs, mount_dir: str, cache_ttl: int = 60, cos_prefix: str = "feclaw/"):
         # ⚠️ 不调用 super().__init__() — pyfuse3.Operations 的 Cython init
         # 会导致 fuse_session_mount 挂起
         self.vfs = vfs
         self.mount_dir = mount_dir
         self.cache_ttl = cache_ttl
+        self.cos_prefix = cos_prefix.rstrip("/") + "/"  # 确保以 / 结尾
         self.uid = os.getuid()
         self.gid = os.getgid()
 
@@ -93,6 +97,102 @@ class VFSFuseDaemon(pyfuse3.Operations):
         # 目录句柄管理: fh -> [(name, attr, entry_id), ...]
         self._dir_handles: Dict[int, list] = {}
         self._next_fh = FH_START
+
+    # ── COS 路径转换辅助方法 ─────────────────────────────────────
+
+    def _cos_prefix_for(self, vpath: str) -> str:
+        """将 FUSE 虚拟路径转换为 COS 前缀（以 / 结尾）"""
+        if vpath == "/" or vpath == "":
+            return self.cos_prefix
+        clean = vpath.strip("/")
+        return f"{self.cos_prefix}{clean}/"
+
+    def _vpath_to_cos_key(self, vpath: str) -> str:
+        """将 FUSE 虚拟路径转换为 COS key（文件用，不以 / 结尾）"""
+        if vpath == "/":
+            return self.cos_prefix.rstrip("/")
+        clean = vpath.strip("/")
+        return f"{self.cos_prefix}{clean}"
+
+    def _cos_list_objects(self, prefix: str) -> list:
+        """用 StorageService 直接列出 COS 对象（不需要锁）"""
+        result = self.vfs.storage.list_objects(prefix=prefix)
+        return result if result else []
+
+    def _cos_get_content(self, key: str) -> bytes:
+        """用 StorageService 直接读取 COS 对象（不需要锁，COS 原子操作）"""
+        return self.vfs.storage.get_file_content(key)
+
+    def _cos_parse_dir(self, cos_prefix: str) -> list:
+        """解析 COS prefix 下的直接子项，返回 VirtualDirEntry 列表"""
+        from services.virtual_filesystem import VirtualDirEntry
+
+        objects = self._cos_list_objects(cos_prefix)
+        entries: Dict[str, VirtualDirEntry] = {}
+        base_len = len(cos_prefix)
+
+        for obj in objects:
+            key = obj["Key"]
+            rel_path = key[base_len:].lstrip("/")
+
+            if "/" in rel_path:
+                # 子目录
+                dir_name = rel_path.split("/")[0]
+                if dir_name not in entries:
+                    entries[dir_name] = VirtualDirEntry(
+                        name=dir_name,
+                        path=dir_name,
+                        type="directory",
+                        size=4096,
+                        mtime=0,
+                        mode="drwxr-xr-x",
+                        inode=self.vfs._gen_inode(cos_prefix + dir_name),
+                        is_hidden=dir_name.startswith("."),
+                        nlink=2,
+                    )
+            else:
+                # 文件
+                name = rel_path
+                if name not in entries:
+                    size = int(obj.get("Size", 0) or 0)
+                    mtime = 0.0
+                    last_mod = obj.get("LastModified", "")
+                    if last_mod:
+                        from services.virtual_filesystem import FileEntry
+                        mtime = FileEntry._parse_cos_date(last_mod)
+                    entries[name] = VirtualDirEntry(
+                        name=name,
+                        path=rel_path,
+                        type="file",
+                        size=size,
+                        mtime=mtime,
+                        mode="-rw-r--r--",
+                        inode=self.vfs._gen_inode(key),
+                        is_hidden=name.startswith("."),
+                        nlink=1,
+                    )
+
+        result = list(entries.values())
+        result.sort(key=lambda e: (e.type != "directory", e.name))
+        return result
+
+    def _get_root_entries(self) -> list:
+        """返回根目录的硬编码虚拟条目列表"""
+        from services.virtual_filesystem import VirtualDirEntry
+        entries = []
+        for name in self.ROOT_DIRS:
+            entries.append(VirtualDirEntry(
+                name=name,
+                path=name,
+                type="directory",
+                size=4096,
+                mtime=0,
+                mode="drwxr-xr-x",
+                inode=self._get_inode(f"/{name}"),
+                is_hidden=False,
+                nlink=2,
+            ))
+        return entries
 
     # ── 内部辅助方法 ──────────────────────────────────────────────
 
@@ -119,8 +219,8 @@ class VFSFuseDaemon(pyfuse3.Operations):
         vpath = vpath.rstrip("/") or "/"
         if vpath in self._path_to_inode:
             return self._path_to_inode[vpath]
-        # 使用 VFS 的 inode 生成
-        cos_key, _ = self.vfs._resolve_path(vpath)
+        # 使用我们自己的 COS key 映射 + VFS 的 inode 生成
+        cos_key = self._vpath_to_cos_key(vpath)
         inode = self.vfs._gen_inode(cos_key)
         # 确保 inode 不冲突且 > 0
         while inode in self._inode_to_path or inode == 0:
@@ -154,27 +254,29 @@ class VFSFuseDaemon(pyfuse3.Operations):
 
     def _invalidate_dir_cache(self, vpath: str):
         """使父目录的 VFS 目录缓存失效"""
-        # 获取父目录路径
         vpath = vpath.rstrip("/")
         parent = vpath.rsplit("/", 1)[0] if "/" in vpath else "/"
         if not parent:
             parent = "/"
-        cos_prefix, err = self.vfs._resolve_to_dir_prefix(parent)
-        if not err:
-            self.vfs._dir_cache.pop(cos_prefix, None)
+        cos_prefix = self._cos_prefix_for(parent)
+        self.vfs._dir_cache.pop(cos_prefix, None)
 
     def _find_entry(self, parent_inode: int, name: str) -> Optional[Tuple[str, "VirtualDirEntry"]]:
         """在父目录中查找名为 name 的子条目，返回 (vpath, entry) 或 None"""
         parent_path = self._resolve_path(parent_inode)
         child_path = self._vpath_from_parent(parent_inode, name)
 
-        # 获取父目录的 COS 前缀
-        cos_prefix, err = self.vfs._resolve_to_dir_prefix(parent_path)
-        if err:
+        # 根目录：检查硬编码虚拟条目
+        if parent_path == "/":
+            for entry in self._get_root_entries():
+                if entry.name == name:
+                    return (child_path, entry)
             return None
 
+        # 子路径：直接查询 COS
+        cos_prefix = self._cos_prefix_for(parent_path)
         try:
-            entries = self.vfs._parse_dir_contents(cos_prefix)
+            entries = self._cos_parse_dir(cos_prefix)
         except Exception as e:
             logger.warning(f"FUSE _find_entry error: {e}")
             return None
@@ -189,16 +291,18 @@ class VFSFuseDaemon(pyfuse3.Operations):
         from services.virtual_filesystem import VirtualDirEntry
 
         parent_path = self._resolve_path(parent_inode)
-        cos_prefix, err = self.vfs._resolve_to_dir_prefix(parent_path)
-        if err:
-            logger.warning(f"FUSE _get_dir_entries: cannot resolve {parent_path}")
-            return []
 
-        try:
-            entries = list(self.vfs._parse_dir_contents(cos_prefix))
-        except Exception as e:
-            logger.warning(f"FUSE _get_dir_entries error: {e}")
-            entries = []
+        # 根目录：返回硬编码虚拟条目
+        if parent_path == "/":
+            entries = self._get_root_entries()
+        else:
+            # 子路径：直接查询 COS
+            cos_prefix = self._cos_prefix_for(parent_path)
+            try:
+                entries = self._cos_parse_dir(cos_prefix)
+            except Exception as e:
+                logger.warning(f"FUSE _get_dir_entries error: {e}")
+                entries = []
 
         # 过滤 VFS 内部标记文件 .directory
         entries = [e for e in entries if e.name != ".directory"]
@@ -335,45 +439,48 @@ class VFSFuseDaemon(pyfuse3.Operations):
         return pyfuse3.FileInfo(fh=fh)
 
     async def read(self, fh: int, offset: int, size: int) -> bytes:
-        """读取文件内容"""
+        """读取文件内容（直接 COS 访问，COS 自身保证原子性）"""
         file_info = self._open_files.get(fh)
         if file_info is None:
             raise pyfuse3.FUSEError(errno.EBADF)
 
         vpath = file_info["path"]
-        content = self.vfs._read_file(vpath)
-        if content.startswith("Error:"):
+        cos_key = self._vpath_to_cos_key(vpath)
+        content_bytes = self._cos_get_content(cos_key)
+        if content_bytes is None:
             raise pyfuse3.FUSEError(errno.EIO)
 
-        data = content.encode("utf-8", errors="replace")
+        data = content_bytes
         if offset >= len(data):
             return b""
         return data[offset:offset + size]
 
     async def write(self, fh: int, offset: int, buf: bytes) -> int:
-        """写入文件内容"""
+        """写入文件内容（直接 COS 访问）"""
         file_info = self._open_files.get(fh)
         if file_info is None:
             logger.warning(f"FUSE write: invalid fh={fh}")
             raise pyfuse3.FUSEError(errno.EBADF)
 
         vpath = file_info["path"]
+        cos_key = self._vpath_to_cos_key(vpath)
         content_to_write = buf.decode("utf-8", errors="replace")
         logger.info(f"FUSE write: fh={fh}, path={vpath}, offset={offset}, size={len(buf)}")
 
         if offset > 0:
             # 非 offset=0 写入：需要先读后写
-            existing = self.vfs._read_file(vpath)
-            if existing.startswith("Error:"):
+            existing_bytes = self._cos_get_content(cos_key)
+            if existing_bytes is None:
                 existing = ""
+            else:
+                existing = existing_bytes.decode("utf-8", errors="replace")
             if len(existing) < offset:
                 existing = existing + "\0" * (offset - len(existing))
             content_to_write = existing[:offset] + content_to_write
 
-        result = self.vfs.echo(content_to_write, vpath)
-        logger.info(f"FUSE write result: {result}")
-        if not (result.startswith("OK") or "已写入" in result):
-            raise pyfuse3.FUSEError(errno.EIO)
+        # 直接写入 COS
+        self.vfs.storage.put_object(cos_key, content_to_write.encode("utf-8", errors="replace"))
+        logger.info(f"FUSE write: OK {len(buf)} bytes to {cos_key}")
         # 写操作后清除父目录缓存
         self._invalidate_dir_cache(vpath)
         return len(buf)
@@ -536,7 +643,7 @@ class VFSFuseDaemon(pyfuse3.Operations):
 import trio
 
 
-def start_fuse_background(vfs, mount_dir, cache_ttl=60):
+def start_fuse_background(vfs, mount_dir, cache_ttl=60, cos_prefix="feclaw/"):
     """在后台线程启动 FUSE 守护进程"""
     import threading
     import subprocess
@@ -549,7 +656,7 @@ def start_fuse_background(vfs, mount_dir, cache_ttl=60):
             os.makedirs(mount_dir, exist_ok=True)
 
             async def _fuse_main():
-                ops = VFSFuseDaemon(vfs, mount_dir, cache_ttl)
+                ops = VFSFuseDaemon(vfs, mount_dir, cache_ttl, cos_prefix=cos_prefix)
                 pyfuse3.init(ops, mount_dir, set())
                 logger.info(f"FUSE daemon mounted at {mount_dir}")
                 await pyfuse3.main()

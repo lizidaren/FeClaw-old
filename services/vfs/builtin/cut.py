@@ -86,7 +86,7 @@ class CutCommand(BuiltinCommand):
             return CommandResult(stdout="", stderr="Error: 用法: cut <文件>", exit_code=1)
 
         if not stdin:
-            content = self.vfs._read_file(path)
+            content = self.vfs.read_file(path)
             if content.startswith("Error:"):
                 return CommandResult(stdout="", stderr=content, exit_code=1)
         else:
