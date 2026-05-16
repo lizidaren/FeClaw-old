@@ -268,6 +268,12 @@ class VFSFuseDaemon(pyfuse3.Operations):
             cos_prefix = self._cos_prefix_for(parent)
             self.vfs._dir_cache.pop(cos_prefix, None)
 
+    def _check_not_public(self, cos_key: str):
+        """检查 COS key 是否在 public 路径下（public 是只读的）"""
+        public_prefix = f"{self.cos_prefix}public/"
+        if cos_key.startswith(public_prefix):
+            raise pyfuse3.FUSEError(errno.EACCES)
+
     def _find_entry(self, parent_inode: int, name: str) -> Optional[Tuple[str, "VirtualDirEntry"]]:
         """在父目录中查找名为 name 的子条目，返回 (vpath, entry) 或 None"""
         parent_path = self._resolve_path(parent_inode)
@@ -473,6 +479,7 @@ class VFSFuseDaemon(pyfuse3.Operations):
 
         vpath = file_info["path"]
         cos_key = self._vpath_to_cos_key(vpath)
+        self._check_not_public(cos_key)
         logger.info(f"FUSE write: fh={fh}, path={vpath}, offset={offset}, size={len(buf)}")
 
         # per-file 锁，只对同一个 cos_key 互斥
@@ -504,6 +511,7 @@ class VFSFuseDaemon(pyfuse3.Operations):
         name_str = name.decode("utf-8", errors="replace")
         vpath = self._vpath_from_parent(parent_inode, name_str)
         cos_key = self._vpath_to_cos_key(vpath)
+        self._check_not_public(cos_key)
         self.vfs.storage.put_object(cos_key, b"")
         logger.info(f"FUSE create: {cos_key}")
 
@@ -527,6 +535,7 @@ class VFSFuseDaemon(pyfuse3.Operations):
         name_str = name.decode("utf-8", errors="replace")
         vpath = self._vpath_from_parent(parent_inode, name_str)
         cos_key = self._vpath_to_cos_key(vpath)
+        self._check_not_public(cos_key)
         self.vfs.storage.put_object(cos_key, b"")
         logger.info(f"FUSE mknod: {cos_key}")
 
@@ -543,6 +552,7 @@ class VFSFuseDaemon(pyfuse3.Operations):
         name_str = name.decode("utf-8", errors="replace")
         vpath = self._vpath_from_parent(parent_inode, name_str)
         cos_key = self._vpath_to_cos_key(vpath)
+        self._check_not_public(cos_key)
         self.vfs.storage.put_object(cos_key.rstrip("/") + "/.placeholder", b"")
         logger.info(f"FUSE mkdir: {cos_key}")
 
@@ -568,6 +578,7 @@ class VFSFuseDaemon(pyfuse3.Operations):
             raise pyfuse3.FUSEError(errno.EISDIR)
 
         cos_key = self._vpath_to_cos_key(vpath)
+        self._check_not_public(cos_key)
         self.vfs.storage.delete_file_by_key(cos_key)
         logger.info(f"FUSE unlink: {cos_key}")
         self._invalidate_dir_cache(vpath)
@@ -578,6 +589,9 @@ class VFSFuseDaemon(pyfuse3.Operations):
         name_str = name.decode("utf-8", errors="replace")
         vpath = self._vpath_from_parent(parent_inode, name_str)
         cos_prefix = self._cos_prefix_for(vpath)
+        # 检查是否在 public 路径下（只读保护）
+        if cos_prefix.startswith(f"{self.cos_prefix}public/"):
+            raise pyfuse3.FUSEError(errno.EACCES)
         objects = self._cos_list_objects(cos_prefix)
         # 过滤 COS 目录标记文件（.placeholder / .directory），剩下的才是实际内容
         actual = [o for o in objects
@@ -602,6 +616,9 @@ class VFSFuseDaemon(pyfuse3.Operations):
         dst = self._vpath_from_parent(new_parent_inode, new_name_str)
         src_key = self._vpath_to_cos_key(src)
         dst_key = self._vpath_to_cos_key(dst)
+        # public 是只读的，禁止 rename 进出
+        self._check_not_public(src_key)
+        self._check_not_public(dst_key)
 
         # 判断是文件还是目录：检查 COS prefix 下是否有子对象
         src_prefix = self._cos_prefix_for(src)
