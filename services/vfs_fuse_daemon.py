@@ -216,8 +216,8 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
     def _get_config_entries(self) -> list:
         """从数据库读取配置项作为虚拟文件列表
 
-        sandbox 模式（agent_hash 有值）：按 agent_hash 过滤。
-        全局模式（agent_hash 为 None）：显示所有配置。
+        sandbox 模式（agent_hash 有值）：按 agent_hash 过滤，可读写。
+        全局模式（agent_hash 为 None）：显示所有配置，只读。
         不返回 permission=none 的条目。
         """
         from services.virtual_filesystem import VirtualDirEntry
@@ -238,7 +238,7 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
                     type="file",
                     size=len(cfg.value or ""),
                     mtime=0,
-                    mode="-rw-r--r--",
+                    mode="-r--r--r--" if not self.agent_hash else "-rw-r--r--",
                     inode=self._get_inode(f"/config/{cfg.key}"),
                     is_hidden=cfg.key.startswith("."),
                     nlink=1,
@@ -579,6 +579,9 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
 
         # /config/ 路径：写入数据库（虚拟配置，按 agent_hash+key 过滤，权限检查）
         if vpath.startswith("/config/"):
+            if not self.agent_hash:
+                # 全局 FUSE 下的 /config/ 只读
+                raise pyfuse3.FUSEError(errno.EACCES)
             config_key = vpath[len("/config/"):]
             value = buf.decode("utf-8", errors="replace")
             from models.database import AgentConfig, SessionLocal
@@ -641,6 +644,9 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
 
         # /config/ 路径：在数据库中创建配置项（按 agent_hash+key 过滤，权限检查）
         if vpath.startswith("/config/"):
+            if not self.agent_hash:
+                # 全局 FUSE 下的 /config/ 只读
+                raise pyfuse3.FUSEError(errno.EACCES)
             config_key = vpath[len("/config/"):]
             # echo 会触发 create+write，我们在 write 里处理实际写入
             # create 只需返回一个合法的文件句柄
