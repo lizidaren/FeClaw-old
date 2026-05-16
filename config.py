@@ -135,6 +135,7 @@ class Settings(BaseSettings):
     FUSE_ENABLED: bool = True
     FUSE_MOUNT_DIR: str = "/tmp/feclaw-fuse"  # 开发环境用 tmp，生产改 /mnt/feclaw
     FUSE_CACHE_TTL: int = 60  # FUSE 属性缓存 TTL（秒）
+    FUSE_AUTO_FALLBACK: bool = True  # FUSE 不可用时自动回退到仿真模式
 
     class Config:
         env_file = ".env"

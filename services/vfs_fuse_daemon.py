@@ -23,6 +23,24 @@ ROOT_INODE = 1
 FH_START = 2
 
 
+def check_fuse_available() -> bool:
+    """检查 FUSE 是否可用"""
+    import shutil
+    import importlib
+    try:
+        # 1. 检查 /dev/fuse
+        if not os.path.exists("/dev/fuse"):
+            return False
+        # 2. 检查 fusermount3
+        if shutil.which("fusermount3") is None:
+            return False
+        # 3. 检查 pyfuse3 导入
+        importlib.import_module("pyfuse3")
+        return True
+    except Exception:
+        return False
+
+
 def _make_attr(inode: int, entry_type: str, size: int, mtime: float,
                nlink: int, uid: int, gid: int, cache_ttl: float) -> pyfuse3.EntryAttributes:
     """创建 pyfuse3 EntryAttributes"""

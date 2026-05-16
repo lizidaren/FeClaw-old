@@ -511,6 +511,11 @@ class AgentToolsService:
         if " python3 " in stripped or " python " in stripped or stripped.endswith(" python3") or stripped.endswith(" python"):
             return self._exec_python_compound(stripped)
 
+        # FUSE 模式：用 sandbox 的真实 bash 执行
+        from services.vfs_fuse_daemon import check_fuse_available
+        if check_fuse_available() and self._has_active_sandbox():
+            return self._exec_bash_in_sandbox(stripped)
+
         # 有活跃 sandbox 且是文件操作时，失效 MetadataCache 确保缓存与 sandbox 一致
         if self._has_active_sandbox() and self._is_file_operation(stripped):
             from services.cache_manager import MetadataCache
@@ -650,6 +655,27 @@ class AgentToolsService:
             self._sandbox._sync_local_to_vfs()
 
         return output if output else "(无输出)"
+
+    def _exec_bash_in_sandbox(self, command: str) -> str:
+        """在沙箱中使用真实 bash 执行命令（FUSE 模式）"""
+        import shlex
+
+        if not hasattr(self, "_sandbox"):
+            from services.sandbox_manager import SandboxManager
+            self._sandbox = SandboxManager(self._vfs, self.user_id)
+
+        result = self._sandbox.exec_command(
+            f"/bin/bash -c {shlex.quote(command)}",
+            timeout=30,
+        )
+        output = ""
+        if result.stdout:
+            output += result.stdout
+        if result.stderr:
+            output += ("\n" if output else "") + result.stderr
+        if result.timed_out:
+            output += "\n[执行超时]"
+        return output if output else "(no output)"
 
     @tool(description="在后台持续运行 Python 代码，返回 task_id", category="code")
     def python_background(self, code: str, name: str = None, port: int = None) -> str:

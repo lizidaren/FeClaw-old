@@ -122,15 +122,22 @@ async def lifespan(app: FastAPI):
 
     # 启动 FUSE 守护进程
     if settings.FUSE_ENABLED:
-        try:
-            from services.vfs_fuse_daemon import start_fuse_background, unmount_fuse
-            from services.virtual_filesystem import VirtualFileSystem
+        from services.vfs_fuse_daemon import check_fuse_available
+        if check_fuse_available():
+            try:
+                from services.vfs_fuse_daemon import start_fuse_background, unmount_fuse
+                from services.virtual_filesystem import VirtualFileSystem
 
-            vfs = VirtualFileSystem()
-            fuse_thread = start_fuse_background(vfs, settings.FUSE_MOUNT_DIR, settings.FUSE_CACHE_TTL)
-            logger.info(f"FUSE daemon started: {settings.FUSE_MOUNT_DIR}")
-        except Exception as e:
-            logger.warning(f"FUSE daemon failed to start: {e}")
+                vfs = VirtualFileSystem()
+                fuse_thread = start_fuse_background(vfs, settings.FUSE_MOUNT_DIR, settings.FUSE_CACHE_TTL)
+                logger.info(f"FUSE daemon started: {settings.FUSE_MOUNT_DIR}")
+            except Exception as e:
+                logger.warning(f"FUSE daemon failed to start: {e}")
+        elif settings.FUSE_AUTO_FALLBACK:
+            logger.warning("FUSE 不可用，回退到仿真模式")
+        else:
+            logger.error("FUSE 不可用，请检查环境（/dev/fuse, fusermount3, pyfuse3）")
+            raise RuntimeError("FUSE is required but not available")
 
     yield
 

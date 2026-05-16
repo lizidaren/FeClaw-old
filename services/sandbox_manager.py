@@ -1250,16 +1250,20 @@ class SandboxManager:
             # 4. 生成 sandbox token 并注册
             sandbox_token = register_sandbox_token(self.agent_hash or "")
 
-            # 5. 构建 VFS bootstrap 注入代码
-            bootstrap = VFSBootstrap.build(
-                user_id=self.user_id,
-                agent_hash=self.agent_hash,
-                max_file_size=settings.SANDBOX_MAX_FILE_SIZE,
-                sandbox_token=sandbox_token
-            )
-
-            # 合并 bootstrap + seccomp 设置 + 用户代码
-            full_code = bootstrap + "\n\n" + _SECCOMP_SETUP_CODE + "\n\n# === User Code ===\n" + code
+            # 5. 构建 VFS bootstrap 注入代码（FUSE 可用时跳过）
+            from services.vfs_fuse_daemon import check_fuse_available
+            if settings.FUSE_ENABLED and check_fuse_available():
+                # FUSE 模式：沙箱直接通过 bind mount 看到 /workspace，无需 monkey-patch
+                full_code = _SECCOMP_SETUP_CODE + "\n\n# === User Code ===\n" + code
+            else:
+                # 回退模式：注入 VFSBootstrap monkey-patch
+                bootstrap = VFSBootstrap.build(
+                    user_id=self.user_id,
+                    agent_hash=self.agent_hash,
+                    max_file_size=settings.SANDBOX_MAX_FILE_SIZE,
+                    sandbox_token=sandbox_token
+                )
+                full_code = bootstrap + "\n\n" + _SECCOMP_SETUP_CODE + "\n\n# === User Code ===\n" + code
 
             # 6. 检查文件冲突锁
             locked_violations = self._check_file_locks(refs, sandbox_id, lock_behavior)
@@ -1286,12 +1290,11 @@ class SandboxManager:
                      parallel_sandbox: bool = False,
                      lock_behavior: str = "wait_3s") -> ExecResult:
         """
-        支持 python3 -c, python3 script.py 格式
+        支持 python3 -c, python3 script.py, /bin/bash -c 格式
 
         Args:
             command: 命令字符串
             timeout: 超时秒数
-            cwd: 工作目录（保留接口兼容，不使用）
 
         Returns:
             ExecResult 对象
@@ -1335,12 +1338,107 @@ class SandboxManager:
             except Exception as e:
                 return ExecResult(stdout="", stderr=f"Error reading script: {e}", exit_code=1)
 
+        elif command.startswith("/bin/bash -c ") or command.startswith("bash -c "):
+            # FUSE 模式：通过 bwrap 执行真实 bash 命令
+            import shlex
+            bash_cmd = command.split(" -c ", 1)[1] if " -c " in command else ""
+            # 用 shlex 正确解析引号包裹的命令
+            try:
+                tokens = shlex.split(command)
+                # tokens = ['/bin/bash', '-c', 'actual command']
+                if len(tokens) >= 3:
+                    bash_cmd = tokens[2]
+            except ValueError:
+                pass
+            return self._exec_bash_via_sandbox(bash_cmd, timeout)
+
         else:
             return ExecResult(
                 stdout="",
-                stderr="Error: Unsupported command format. Use python3 -c 'code' or python3 script.py",
+                stderr="Error: Unsupported command format. Use python3 -c 'code', python3 script.py, or /bin/bash -c 'command'",
                 exit_code=1
             )
+
+    def _exec_bash_via_sandbox(self, bash_command: str, timeout: int = None) -> ExecResult:
+        """在 bwrap 沙箱中执行真实 bash 命令（FUSE 模式）"""
+        sandbox_id = uuid.uuid4().hex[:12]
+        if timeout is None:
+            timeout = 30
+
+        if not _global_concurrency_limiter.acquire(sandbox_id):
+            return ExecResult(
+                stdout="", stderr="Error: sandbox concurrency limit reached",
+                exit_code=1, sandbox_id=sandbox_id
+            )
+
+        try:
+            script_path = f"/tmp/sandbox_bash_{sandbox_id}.sh"
+            os.makedirs(os.path.dirname(script_path), exist_ok=True)
+            with open(script_path, "w", encoding="utf-8") as f:
+                f.write("#!/bin/bash\nset -e\n" + bash_command)
+            os.chmod(script_path, 0o755)
+
+            bwrap_cmd = self._build_bwrap_bash_command(script_path, timeout)
+
+            result = subprocess.run(
+                bwrap_cmd, capture_output=True, text=True, timeout=timeout,
+            )
+
+            return self._make_result(
+                stdout=result.stdout, stderr=result.stderr,
+                returncode=result.returncode, sandbox_id=sandbox_id
+            )
+        except subprocess.TimeoutExpired:
+            return ExecResult(
+                stdout="", stderr="执行超时", exit_code=124,
+                timed_out=True, sandbox_id=sandbox_id
+            )
+        except Exception as e:
+            return ExecResult(
+                stdout="", stderr=f"Error: {e}", exit_code=1,
+                sandbox_id=sandbox_id
+            )
+        finally:
+            _global_concurrency_limiter.release(sandbox_id)
+
+    def _build_bwrap_bash_command(self, script_path: str, timeout: int) -> List[str]:
+        """构建用于执行 bash 脚本的 bubblewrap 命令（FUSE 模式）"""
+        host_path = os.environ.get("PATH", "/usr/bin:/bin")
+
+        cmd = [
+            "bwrap",
+            "--unshare-pid",
+            "--unshare-ipc",
+            "--unshare-uts",
+            "--unshare-cgroup",
+            "--share-net",
+            "--dev", "/dev",
+            "--proc", "/proc",
+            "--tmpfs", "/tmp",
+            "--ro-bind", "/usr", "/usr",
+            "--ro-bind", "/lib", "/lib",
+            "--ro-bind-try", "/lib64", "/lib64",
+            "--ro-bind", "/bin", "/bin",
+            # FUSE mount → /workspace
+            "--bind", settings.FUSE_MOUNT_DIR, "/workspace",
+            "--setenv", "PATH", host_path,
+            "--setenv", "HOME", "/tmp",
+            "--setenv", "FECLAW_USE_FUSE", "1",
+        ]
+
+        # 绑定脚本文件
+        cmd.extend(["--bind", script_path, script_path])
+
+        # 可选路径
+        if os.path.exists("/etc/ld.so.cache"):
+            cmd.extend(["--ro-bind", "/etc/ld.so.cache", "/etc/ld.so.cache"])
+
+        user_site = os.path.expanduser("~/.local/lib/python3.12/site-packages")
+        if os.path.exists(user_site):
+            cmd.extend(["--ro-bind-try", user_site, user_site])
+
+        cmd.extend(["--", "/bin/bash", script_path])
+        return cmd
 
     # ========================================================================
     # 友好错误转译
@@ -1565,6 +1663,17 @@ class SandboxManager:
         cmd.insert(-3, "--bind")
         cmd.insert(-3, script_path)
         cmd.insert(-3, script_path)
+
+        # FUSE 模式：绑定 FUSE 挂载点到沙箱内 /workspace
+        if settings.FUSE_ENABLED:
+            from services.vfs_fuse_daemon import check_fuse_available
+            if check_fuse_available():
+                cmd.insert(-3, "/workspace")
+                cmd.insert(-3, settings.FUSE_MOUNT_DIR)
+                cmd.insert(-3, "--bind")
+                cmd.insert(-3, "1")
+                cmd.insert(-3, "FECLAW_USE_FUSE")
+                cmd.insert(-3, "--setenv")
 
         return cmd
 
