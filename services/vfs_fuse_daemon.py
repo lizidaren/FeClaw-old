@@ -6,6 +6,7 @@ VFS FUSE 守护进程 - 将 VirtualFileSystem 挂载为本地目录
 
 所有 FUSE 回调均为 async def（pyfuse3 要求）。
 """
+from __future__ import annotations
 
 import os
 import stat
@@ -13,7 +14,13 @@ import errno
 import logging
 from typing import Dict, Optional, Tuple
 
-import pyfuse3
+# pyfuse3 延迟导入：允许 check_fuse_available() 在 import 失败时返回 False
+try:
+    import pyfuse3
+    _PYFUSE3_AVAILABLE = True
+except ImportError:
+    _PYFUSE3_AVAILABLE = False
+    pyfuse3 = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
 
@@ -26,16 +33,13 @@ FH_START = 2
 def check_fuse_available() -> bool:
     """检查 FUSE 是否可用"""
     import shutil
-    import importlib
     try:
-        # 1. 检查 /dev/fuse
+        if not _PYFUSE3_AVAILABLE:
+            return False
         if not os.path.exists("/dev/fuse"):
             return False
-        # 2. 检查 fusermount3
         if shutil.which("fusermount3") is None:
             return False
-        # 3. 检查 pyfuse3 导入
-        importlib.import_module("pyfuse3")
         return True
     except Exception:
         return False
@@ -67,7 +71,14 @@ def _make_attr(inode: int, entry_type: str, size: int, mtime: float,
     return attr
 
 
-class VFSFuseDaemon(pyfuse3.Operations):
+# FUSE 基类：pyfuse3 不可用时用 object 作为 fallback
+if _PYFUSE3_AVAILABLE:
+    _FUSE_BASE = pyfuse3.Operations
+else:
+    _FUSE_BASE = object
+
+
+class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
     """
     pyfuse3 Operations 实现，将 VFS 操作代理到 VirtualFileSystem。
 
