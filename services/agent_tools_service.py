@@ -1858,15 +1858,15 @@ class AgentToolsService:
             search_keys.append(f"agents/{self.agent_hash}/{key}")
         # 2. 直接 key
         search_keys.append(key)
-        # 3. 全局配置
-        search_keys.append(f"global/{key}")
-        # 4. 渠道配置
+        # 3. 渠道配置（优先于全局，让渠道可覆盖全局默认）
         if channel:
             search_keys.append(f"channels/{channel}/{key}")
+        # 4. 全局配置
+        search_keys.append(f"global/{key}")
         # 5-6. 旧格式兜底
-        search_keys.append(f"config.global.{key}")
         if channel:
             search_keys.append(f"config.{channel}.{key}")
+        search_keys.append(f"config.global.{key}")
 
         db = SessionLocal()
         try:
@@ -1879,6 +1879,9 @@ class AgentToolsService:
                     return self._parse_config_value(cfg.value, key)
 
             # 返回默认值
+            return DEFAULT_CONFIG.get(key)
+        except Exception as e:
+            logger.error(f"get_config DB error: {e}")
             return DEFAULT_CONFIG.get(key)
         finally:
             db.close()
@@ -2000,6 +2003,9 @@ class AgentToolsService:
                         result[original_key] = self._parse_config_value(cfg.value, original_key)
 
             return result
+        except Exception as e:
+            logger.error(f"get_effective_config DB error: {e}")
+            return dict(DEFAULT_CONFIG)
         finally:
             db.close()
 

@@ -50,6 +50,7 @@ def migrate(db_path: str):
         print(f"Migrated config.global.* → global/* : {global_count} rows")
 
         # 2. config.{channel}.xxx → channels/{channel}/xxx
+        channel_count = 0
         for channel in ("feishu", "wechat", "web"):
             prefix = f"config.{channel}."
             c.execute("""
@@ -58,6 +59,7 @@ def migrate(db_path: str):
                 WHERE key LIKE '""" + prefix + """%'
             """)
             count = c.rowcount
+            channel_count += count
             if count:
                 print(f"Migrated config.{channel}.* → channels/{channel}/* : {count} rows")
 
@@ -72,7 +74,7 @@ def migrate(db_path: str):
         print(f"Migrated {{hash}}:{{name}} → agents/{{hash}}/{{name}} : {agent_count} rows")
 
         conn.commit()
-        print(f"\nMigration complete. Total rows updated: {global_count + agent_count}")
+        print(f"\nMigration complete. Total rows updated: {global_count + channel_count + agent_count}")
 
         # 显示迁移后的快照
         c.execute("SELECT key FROM agent_config ORDER BY key")

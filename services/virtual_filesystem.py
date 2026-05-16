@@ -872,13 +872,20 @@ class VirtualFileSystem:
                 if config:
                     return config.value
                 # 回退：尝试旧格式 key
-                old_key = f"config.global.{config_key}"
-                config = db.query(AgentConfig).filter(
-                    AgentConfig.key == old_key,
-                    AgentConfig.permission != "none"
-                ).first()
-                if config:
-                    return config.value
+                old_keys = []
+                # 如果 config_key 是 channels/{channel}/{name} 格式，也尝试 config.{channel}.{name}
+                if config_key.startswith("channels/"):
+                    parts = config_key.split("/", 2)
+                    if len(parts) >= 3:
+                        old_keys.append(f"config.{parts[1]}.{parts[2]}")
+                old_keys.append(f"config.global.{config_key}")
+                for old_key in old_keys:
+                    config = db.query(AgentConfig).filter(
+                        AgentConfig.key == old_key,
+                        AgentConfig.permission != "none"
+                    ).first()
+                    if config:
+                        return config.value
                 return f"Error: 配置不存在: {config_key}"
             finally:
                 db.close()

@@ -711,6 +711,7 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
                 raise
             except Exception as e:
                 logger.error(f"FUSE config write error: {e}")
+                raise pyfuse3.FUSEError(errno.EIO)
             finally:
                 db.close()
             return len(buf)
@@ -774,6 +775,9 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
                     db.commit()
             except pyfuse3.FUSEError:
                 raise
+            except Exception as e:
+                logger.error(f"FUSE config create error: {e}")
+                raise pyfuse3.FUSEError(errno.EIO)
             finally:
                 db.close()
             inode = self._ensure_inode(vpath)
@@ -810,6 +814,8 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
         """创建文件节点（某些内核路径的创建入口，直接 COS 操作）"""
         name_str = name.decode("utf-8", errors="replace")
         vpath = self._vpath_from_parent(parent_inode, name_str)
+        if vpath.startswith("/config/"):
+            raise pyfuse3.FUSEError(errno.EACCES)
         cos_key = self._vpath_to_cos_key(vpath)
         self._check_not_public(cos_key)
         self.vfs.storage.put_object(cos_key, b"")
