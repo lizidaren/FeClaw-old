@@ -1831,70 +1831,69 @@ class AgentToolsService:
 
     def get_config(self, key: str, channel: str = None) -> Any:
         """
-        获取配置值，优先级：agent_hash+渠道 > agent_hash+global > 全局渠道 > 全局默认 > 默认值
+        读取配置。支持层级 key 如 "global/streaming" 或简单 key "streaming"。
+
+        查询优先级（sandbox 模式下）：
+        1. agents/{agent_hash}/{key}    （Agent 私有）
+        2. {key}                        （直接 key）
+        3. global/{key}                 （全局）
+        4. channels/{channel}/{key}     （渠道，如果有 channel 参数）
+        5. config.global.{key}          （旧格式兜底）
+        6. config.{channel}.{key}       （旧格式渠道兜底）
+        7. DEFAULT_CONFIG               （代码 fallback）
 
         Args:
-            key: 配置键名，如 "heartbeat.interval"
-            channel: 渠道标识（'web' | 'wechat'），None 表示获取全局配置
+            key: 配置键名，如 "streaming" 或 "heartbeat.interval"
+            channel: 渠道标识（'web' | 'feishu' | 'wechat'），None 表示获取全局配置
 
         Returns:
             配置值（类型根据配置项而定），如果不存在返回默认值
         """
         from models.database import AgentConfig, SessionLocal
 
+        search_keys = []
+
+        # 1. Agent 私有配置
+        if self.agent_hash:
+            search_keys.append(f"agents/{self.agent_hash}/{key}")
+        # 2. 直接 key
+        search_keys.append(key)
+        # 3. 全局配置
+        search_keys.append(f"global/{key}")
+        # 4. 渠道配置
+        if channel:
+            search_keys.append(f"channels/{channel}/{key}")
+        # 5-6. 旧格式兜底
+        search_keys.append(f"config.global.{key}")
+        if channel:
+            search_keys.append(f"config.{channel}.{key}")
+
         db = SessionLocal()
         try:
-            # 1. agent_hash + channel（最精确）
-            if channel:
-                channel_key = f"config.{channel}.{key}"
-                config = db.query(AgentConfig).filter(
-                    AgentConfig.key == channel_key,
-                    AgentConfig.agent_hash == self.agent_hash
+            for search_key in search_keys:
+                cfg = db.query(AgentConfig).filter(
+                    AgentConfig.key == search_key,
+                    AgentConfig.permission != "none",
                 ).first()
-                if config and config.value:
-                    return self._parse_config_value(config.value, key)
+                if cfg and cfg.value:
+                    return self._parse_config_value(cfg.value, key)
 
-            # 2. agent_hash + global
-            global_key = f"config.global.{key}"
-            config = db.query(AgentConfig).filter(
-                AgentConfig.key == global_key,
-                AgentConfig.agent_hash == self.agent_hash
-            ).first()
-            if config and config.value:
-                return self._parse_config_value(config.value, key)
-
-            # 3. NULL + channel（全局渠道配置）
-            if channel:
-                channel_key = f"config.{channel}.{key}"
-                config = db.query(AgentConfig).filter(
-                    AgentConfig.key == channel_key,
-                    AgentConfig.agent_hash == None
-                ).first()
-                if config and config.value:
-                    return self._parse_config_value(config.value, key)
-
-            # 4. NULL + global（全局默认配置）
-            global_key = f"config.global.{key}"
-            config = db.query(AgentConfig).filter(
-                AgentConfig.key == global_key,
-                AgentConfig.agent_hash == None
-            ).first()
-            if config and config.value:
-                return self._parse_config_value(config.value, key)
-
-            # 5. 返回默认值
+            # 返回默认值
             return DEFAULT_CONFIG.get(key)
         finally:
             db.close()
 
     def set_config(self, key: str, value: Any, channel: str = None, description: str = None) -> str:
         """
-        设置配置值
+        写入配置。
+
+        简单 key → 写入 agents/{hash}/{key}（sandbox）或 global/{key}（全局）
+        带渠道 → 写入 channels/{channel}/{key}
 
         Args:
-            key: 配置键名，如 "heartbeat.interval"
+            key: 配置键名，如 "streaming" 或 "heartbeat.interval"
             value: 配置值
-            channel: 渠道标识（'web' | 'wechat'），None 表示设置全局配置
+            channel: 渠道标识（'web' | 'feishu' | 'wechat'），None 表示全局配置
             description: 配置说明
 
         Returns:
@@ -1902,18 +1901,19 @@ class AgentToolsService:
         """
         from models.database import AgentConfig, SessionLocal
 
-        # 构建配置 key：统一为 config.global.{key} 或 config.{channel}.{key} 格式
+        # 构建配置 key
         if channel:
-            config_key = f"config.{channel}.{key}"
+            config_key = f"channels/{channel}/{key}"
+        elif self.agent_hash:
+            config_key = f"agents/{self.agent_hash}/{key}"
         else:
-            config_key = f"config.global.{key}"
+            config_key = f"global/{key}"
 
         # 将值转为字符串存储
         value_str = str(value) if not isinstance(value, str) else value
 
         db = SessionLocal()
         try:
-            # 按 (agent_hash, key) 联合唯一查找
             config = db.query(AgentConfig).filter(
                 AgentConfig.key == config_key,
                 AgentConfig.agent_hash == self.agent_hash
@@ -1942,10 +1942,10 @@ class AgentToolsService:
 
     def get_effective_config(self, channel: str = None) -> dict:
         """
-        获取有效配置（合并全局 + 渠道 + agent 配置）
+        获取有效配置（合并默认值 + 全局 + agent + 渠道配置）
 
         Args:
-            channel: 渠道标识（'web' | 'wechat'），None 表示仅获取全局配置
+            channel: 渠道标识（'web' | 'feishu' | 'wechat'），None 表示仅获取全局配置
 
         Returns:
             合并后的配置字典
@@ -1956,47 +1956,48 @@ class AgentToolsService:
 
         db = SessionLocal()
         try:
-            # 1. 获取 NULL agent_hash 的全局配置（最低优先级）
+            # 1. global/ 配置（NULL agent_hash，最低优先级）
             null_global = db.query(AgentConfig).filter(
+                AgentConfig.key.like("global/%"),
+                AgentConfig.agent_hash == None
+            ).all()
+            for cfg in null_global:
+                original_key = cfg.key.replace("global/", "")
+                if cfg.value:
+                    result[original_key] = self._parse_config_value(cfg.value, original_key)
+
+            # 旧格式兜底：config.global.% (NULL agent_hash)
+            old_global = db.query(AgentConfig).filter(
                 AgentConfig.key.like("config.global.%"),
                 AgentConfig.agent_hash == None
             ).all()
-            for config in null_global:
-                original_key = config.key.replace("config.global.", "")
-                if config.value:
-                    result[original_key] = self._parse_config_value(config.value, original_key)
+            for cfg in old_global:
+                original_key = cfg.key.replace("config.global.", "")
+                if cfg.value and original_key not in result:
+                    result[original_key] = self._parse_config_value(cfg.value, original_key)
 
-            # 2. agent_hash 的全局配置覆盖
-            agent_global = db.query(AgentConfig).filter(
-                AgentConfig.key.like("config.global.%"),
-                AgentConfig.agent_hash == self.agent_hash
-            ).all()
-            for config in agent_global:
-                original_key = config.key.replace("config.global.", "")
-                if config.value:
-                    result[original_key] = self._parse_config_value(config.value, original_key)
-
-            # 3. 如果指定渠道，NULL agent_hash 的渠道配置覆盖
-            if channel:
-                null_channel = db.query(AgentConfig).filter(
-                    AgentConfig.key.like(f"config.{channel}.%"),
-                    AgentConfig.agent_hash == None
-                ).all()
-                for config in null_channel:
-                    original_key = config.key.replace(f"config.{channel}.", "")
-                    if config.value:
-                        result[original_key] = self._parse_config_value(config.value, original_key)
-
-            # 4. 如果指定渠道，agent_hash 的渠道配置覆盖（最高优先级）
-            if channel:
-                agent_channel = db.query(AgentConfig).filter(
-                    AgentConfig.key.like(f"config.{channel}.%"),
+            # 2. agents/{hash}/ 配置覆盖
+            if self.agent_hash:
+                prefix = f"agents/{self.agent_hash}/"
+                agent_configs = db.query(AgentConfig).filter(
+                    AgentConfig.key.like(f"{prefix}%"),
                     AgentConfig.agent_hash == self.agent_hash
                 ).all()
-                for config in agent_channel:
-                    original_key = config.key.replace(f"config.{channel}.", "")
-                    if config.value:
-                        result[original_key] = self._parse_config_value(config.value, original_key)
+                for cfg in agent_configs:
+                    original_key = cfg.key.replace(prefix, "")
+                    if cfg.value:
+                        result[original_key] = self._parse_config_value(cfg.value, original_key)
+
+            # 3. channels/{channel}/ 配置覆盖
+            if channel:
+                channel_prefix = f"channels/{channel}/"
+                channel_configs = db.query(AgentConfig).filter(
+                    AgentConfig.key.like(f"{channel_prefix}%"),
+                ).all()
+                for cfg in channel_configs:
+                    original_key = cfg.key.replace(channel_prefix, "")
+                    if cfg.value:
+                        result[original_key] = self._parse_config_value(cfg.value, original_key)
 
             return result
         finally:
@@ -2039,76 +2040,33 @@ class AgentToolsService:
 
     def config_read(self, path: str) -> str:
         """
-        读取配置项
+        读取配置项（使用新的分层配置系统）
 
         Args:
-            path: 配置路径，如 "heartbeat.interval" 或 "heartbeat/interval"
+            path: 配置键名，如 "streaming" 或 "heartbeat.interval"
 
         Returns:
             配置值
         """
-        # 标准化路径（将 / 转换为 .）
         key = path.strip("/").replace("/", ".")
-
-        try:
-            from models.database import AgentConfig, SessionLocal
-
-            db = SessionLocal()
-            try:
-                q = db.query(AgentConfig).filter(
-                    AgentConfig.key == key,
-                    AgentConfig.permission != "none"
-                )
-                if self.agent_hash:
-                    q = q.filter(AgentConfig.agent_hash == self.agent_hash)
-                config = q.first()
-                if config:
-                    return config.value or ""
-                else:
-                    return f"Error: 配置项不存在: {key}"
-            finally:
-                db.close()
-        except Exception as e:
-            return f"Error: 读取配置失败: {e}"
+        result = self.get_config(key)
+        if result is not None:
+            return str(result)
+        return f"Error: 配置项不存在: {key}"
 
     def config_write(self, path: str, value: str) -> str:
         """
-        写入配置项
+        写入配置项（使用新的分层配置系统）
 
         Args:
-            path: 配置路径，如 "heartbeat.interval" 或 "heartbeat/interval"
+            path: 配置键名，如 "streaming" 或 "heartbeat.interval"
             value: 配置值
 
         Returns:
             写入结果
         """
-        # 标准化路径（将 / 转换为 .）
         key = path.strip("/").replace("/", ".")
-
-        try:
-            from models.database import AgentConfig, SessionLocal
-            from datetime import datetime
-
-            db = SessionLocal()
-            try:
-                q = db.query(AgentConfig).filter(AgentConfig.key == key)
-                if self.agent_hash:
-                    q = q.filter(AgentConfig.agent_hash == self.agent_hash)
-                config = q.first()
-                if config and config.permission in ("read", "none"):
-                    return f"Error: 配置项 {key} 不可写 (permission={config.permission})"
-                if config:
-                    config.value = value
-                    config.updated_at = datetime.utcnow()
-                else:
-                    config = AgentConfig(key=key, value=value, agent_hash=self.agent_hash)
-                    db.add(config)
-                db.commit()
-                return f"OK: 已写入配置 {key}={value}"
-            finally:
-                db.close()
-        except Exception as e:
-            return f"Error: 写入配置失败: {e}"
+        return self.set_config(key, value)
 
     def config_list(self) -> str:
         """

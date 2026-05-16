@@ -170,3 +170,177 @@ Phase A ████████████████████░░░░
 Phase B ████████████░░░░░░░░░░░░  (与 A 关联，一起做)
 Phase C ██████░░░░░░░░░░░░░░░░░░  (收尾，可延后)
 ```
+
+### C5. Agent 初始化时预填默认配置
+
+**问题**：`DEFAULT_CONFIG` 里的配置项是代码硬编码的，只在 `get_config()` 找不到 DB 记录时回退。
+但 `set_config()` 需要先写入才能生效，且 FUSE 读 `/config/xxx` 时**不会回退到 DEFAULT_CONFIG**，
+只在 AgentConfig 表中查询。所以默认配置实际上无法通过 FUSE 读到。
+
+**修复**：在 `agent_init_service.py` 中，Agent 初始化时遍历 `DEFAULT_CONFIG`，
+将每个配置项写入 `AgentConfig` 表：
+
+```python
+def initialize_agent(self, db, agent):
+    # 现有初始化逻辑...
+    
+    # 预填默认配置
+    from services.agent_tools_service import DEFAULT_CONFIG
+    for key, value in DEFAULT_CONFIG.items():
+        config_key = f"config.global.{key}"
+        existing = db.query(AgentConfig).filter(
+            AgentConfig.key == config_key,
+            AgentConfig.agent_hash == agent.hash,
+        ).first()
+        if not existing:
+            db.add(AgentConfig(
+                key=config_key,
+                value=str(value),
+                agent_hash=agent.hash,
+                permission="readwrite",
+                description=f"默认配置: {key}",
+            ))
+```
+
+这样新初始化的 Agent 就能通过 FUSE `cat /config/config.global.heartbeat.interval` 看到默认值了。
+
+### C6. Config 路径扁平化
+
+**问题**：当前配置 key 有两种格式（VFS 扁平 key 和 ATS 前缀 key），且 channel 通过 DB 字段表达，
+不直观、易混淆。
+
+**方案**：路径即身份，用 FUSE 路径结构直接表达配置的 scope。
+
+```
+新 FUSE 路径结构：
+/config/global/{key}              →  全局配置
+/config/channels/{name}/{key}     →  渠道配置（name: feishu/wechat/web）
+/config/agents/{hash}/{key}       →  Agent 级配置（per-sandbox FUSE 使用）
+```
+
+AgentConfig 表去掉 `channel` 字段（冗余），key 直接从 `/config/` 之后开始：
+
+```python
+# DBC key 示例
+"global/streaming"                          # 全局
+"channels/feishu/streaming"                 # 飞书渠道
+"channels/wechat/api_key"                   # 微信渠道
+"agents/5178/memory_sync.interval"          # Agent 级
+```
+
+**好处**：
+1. 所见即所得 —— cat /config/channels/feishu/streaming 就是飞书渠道的 streaming 配置
+2. 不需要隐晦的 channel 字段
+3. FUSE 路径直接映射 DB key，不需要做前缀转换
+4. ATS 的 get_config/set_config 和 VFS 的 /config/ 路径统一成一套逻辑
+
+**待实现范围**：
+- models/database.py: AgentConfig 去掉 channel 字段（或标记 deprecated）
+- services/agent_tools_service.py: get_config/set_config/list_configs 重写
+- services/virtual_filesystem.py: _read/_write/_list/_ls_config 适配新路径
+- services/vfs_fuse_daemon.py: /config/ 路径处理适配
+- 数据迁移：现有 config.global.xxx → global/xxx, config.feishu.xxx → channels/feishu/xxx
+
+### C6（修正版）: Config 路径扁平化 + 目录结构落地
+
+**设计原则**：路径即身份。sandbox 专属 FUSE 已经知道 agent_hash，路径中不重复。
+
+**FUSE 中看到的 /config/ 目录结构**：
+```
+/config/
+├── persona                        # Agent 级（隐式 scope 到当前 agent_hash）
+├── tools                          # Agent 级
+├── memory_sync.interval           # Agent 级
+├── config                         # Agent 级（合并配置 JSON）
+│
+├── global/                        # 全局（agent_hash=NULL）
+│   ├── streaming
+│   ├── show_tool_calls
+│   ├── heartbeat.interval
+│   ├── session.auto_load
+│   ├── session.summary_trigger_count
+│   └── deep_thinking
+│
+├── channels/                      # 渠道（通过路径分段表示，不再用 channel 字段）
+│   ├── feishu/
+│   │   └── streaming
+│   ├── wechat/
+│   │   └── streaming
+│   └── web/
+│       └── streaming
+│
+├── tasks/
+│   ├── default.output
+│   ├── default.session_mode
+│   └── default.pre_generate
+│
+└── platform/                      # 系统级，Agent 只读
+    ├── fuse.timeout
+    ├── cleanup.interval
+    └── health_check.interval
+```
+
+**DB key 映射**：
+```
+FUSE 路径                          DB key
+───────────────────────────────    ─────────────────
+/config/persona                    agents/{hash}/persona
+/config/global/streaming           global/streaming
+/config/channels/feishu/streaming  channels/feishu/streaming
+/config/tasks/default.output       tasks/default.output
+/config/platform/fuse.timeout      platform/fuse.timeout
+```
+
+**改动范围**：
+1. models/database.py: AgentConfig `channel` 字段标记 deprecated
+2. services/agent_tools_service.py: get_config/set_config 完全重写（路径即 key）
+3. services/virtual_filesystem.py: _read/_write/_list_config 适配
+4. services/vfs_fuse_daemon.py: /config/ 路径硬编码目录树 + 读写适配
+5. 数据迁移: 现有 config.global.xxx → global/xxx 等
+
+### C5 + C6: Config 路径扁平化 + 默认配置预填
+
+**设计原则**：路径即身份。sandbox 专属 FUSE 已自带 agent_hash，路径中不重复。
+
+**FUSE /config/ 目录结构**：
+```
+/config/
+├── persona                       # Agent 级（隐式带 agent_hash）
+├── tools                         
+├── memory_sync.interval          
+├── config                        
+│
+├── global/                       # 全局（agent_hash=NULL）
+│   ├── streaming
+│   ├── show_tool_calls
+│   ├── heartbeat.interval
+│   ├── session.auto_load
+│   ├── session.summary_trigger_count
+│   └── deep_thinking
+│
+├── channels/                     # 渠道（不再用 channel 字段）
+│   ├── feishu/streaming
+│   ├── wechat/streaming
+│   └── web/streaming
+│
+├── tasks/
+│   ├── default.output
+│   ├── default.session_mode
+│   └── default.pre_generate
+│
+└── platform/                     # 系统级，只读
+    ├── fuse.timeout
+    ├── cleanup.interval
+    └── health_check.interval
+```
+
+**DB key 映射**：
+```
+FUSE /config/persona              → DB key = agents/{hash}/persona
+FUSE /config/global/streaming     → DB key = global/streaming
+FUSE /config/channels/feishu/x    → DB key = channels/feishu/x
+```
+
+**改动文件**：
+vfs_fuse_daemon.py, agent_tools_service.py, virtual_filesystem.py,
+agent_init_service.py, 数据迁移脚本

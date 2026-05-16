@@ -91,6 +91,34 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
     # sandbox 模式：workspace + agent + config + public
     ROOT_DIRS_SANDBOX = ["workspace", "agent", "config", "public"]
 
+    # ── /config/ 目录树（硬编码） ─────────────────────────────────
+    _CONFIG_DIR_TREE = {
+        "": {  # /config/ 根
+            "dirs": ["global", "channels", "tasks", "platform"],
+            "files": ["persona", "tools", "memory_sync.interval", "config"],
+        },
+        "global": {
+            "dirs": [],
+            "files": ["streaming", "show_tool_calls", "heartbeat.interval",
+                       "session.auto_load", "session.summary_trigger_count", "deep_thinking"],
+        },
+        "channels": {
+            "dirs": ["feishu", "wechat", "web"],
+            "files": [],
+        },
+        "channels/feishu": {"dirs": [], "files": ["streaming"]},
+        "channels/wechat": {"dirs": [], "files": ["streaming"]},
+        "channels/web":    {"dirs": [], "files": ["streaming"]},
+        "tasks": {
+            "dirs": [],
+            "files": ["default.output", "default.session_mode", "default.pre_generate"],
+        },
+        "platform": {
+            "dirs": [],
+            "files": ["fuse.timeout", "cleanup.interval", "health_check.interval"],
+        },
+    }
+
     # 实例级属性，在 __init__ 中设置
     ROOT_DIRS = ROOT_DIRS_GLOBAL  # 默认全局模式
 
@@ -213,39 +241,98 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
         result.sort(key=lambda e: (e.type != "directory", e.name))
         return result
 
-    def _get_config_entries(self) -> list:
-        """从数据库读取配置项作为虚拟文件列表
+    def _vpath_to_config_key(self, vpath: str) -> str:
+        """将 FUSE 相对路径转为 DB config key
 
-        sandbox 模式（agent_hash 有值）：按 agent_hash 过滤，可读写。
-        全局模式（agent_hash 为 None）：显示所有配置，只读。
-        不返回 permission=none 的条目。
+        sandbox 模式下根级文件（persona, tools 等）→ agents/{hash}/{key}
+        其他路径（global/xxx, channels/feishu/xxx 等）直接返回
+        """
+        if self.agent_hash and "/" not in vpath:
+            return f"agents/{self.agent_hash}/{vpath}"
+        return vpath
+
+    def _config_key_to_vpath(self, db_key: str) -> str:
+        """将 DB config key 转为 FUSE 相对路径
+
+        agents/{hash}/xxx → xxx（sandbox 模式下隐去 agent_hash 前缀）
+        其他直接返回
+        """
+        if db_key.startswith("agents/"):
+            parts = db_key.split("/", 2)
+            if len(parts) >= 3:
+                return parts[2]
+        return db_key
+
+    def _get_config_dir_entries(self, rel_path: str) -> list:
+        """从 _CONFIG_DIR_TREE 获取指定路径下的虚拟条目
+
+        Args:
+            rel_path: 相对于 /config/ 的路径，"" 表示 /config/ 根目录
+
+        Returns:
+            VirtualDirEntry 列表
         """
         from services.virtual_filesystem import VirtualDirEntry
         from models.database import AgentConfig, SessionLocal
 
+        node = self._CONFIG_DIR_TREE.get(rel_path)
+        if not node:
+            return []
+
         entries = []
-        db = SessionLocal()
-        try:
-            query = db.query(AgentConfig)
-            if self.agent_hash:
-                query = query.filter(AgentConfig.agent_hash == self.agent_hash)
-            query = query.filter(AgentConfig.permission != "none")
-            configs = query.all()
-            for cfg in configs:
-                entries.append(VirtualDirEntry(
-                    name=cfg.key,
-                    path=f"/config/{cfg.key}",
-                    type="file",
-                    size=len(cfg.value or ""),
-                    mtime=0,
-                    mode="-r--r--r--" if not self.agent_hash else "-rw-r--r--",
-                    inode=self._get_inode(f"/config/{cfg.key}"),
-                    is_hidden=cfg.key.startswith("."),
-                    nlink=1,
-                ))
-        finally:
-            db.close()
-        entries.sort(key=lambda e: e.name)
+
+        # 子目录
+        for dir_name in node.get("dirs", []):
+            full_rel = f"{rel_path}/{dir_name}" if rel_path else dir_name
+            entries.append(VirtualDirEntry(
+                name=dir_name,
+                path=f"/config/{full_rel}",
+                type="directory",
+                size=4096,
+                mtime=0,
+                mode="drwxr-xr-x",
+                inode=self._get_inode(f"/config/{full_rel}"),
+                is_hidden=False,
+                nlink=2,
+            ))
+
+        # 文件
+        for file_name in node.get("files", []):
+            full_rel = f"{rel_path}/{file_name}" if rel_path else file_name
+            db_key = self._vpath_to_config_key(full_rel)
+
+            # 从 DB 查询实际内容大小和修改时间
+            size = 0
+            mtime = 0.0
+            is_writable = bool(self.agent_hash)  # sandbox 模式可写
+            if rel_path.startswith("platform"):
+                is_writable = False  # platform 始终只读
+
+            db = SessionLocal()
+            try:
+                q = db.query(AgentConfig).filter(AgentConfig.key == db_key)
+                if self.agent_hash and db_key.startswith("agents/"):
+                    q = q.filter(AgentConfig.agent_hash == self.agent_hash)
+                q = q.filter(AgentConfig.permission != "none")
+                cfg = q.first()
+                if cfg and cfg.value:
+                    size = len(cfg.value.encode("utf-8") if isinstance(cfg.value, str) else cfg.value)
+            finally:
+                db.close()
+
+            entries.append(VirtualDirEntry(
+                name=file_name,
+                path=f"/config/{full_rel}",
+                type="file",
+                size=size,
+                mtime=mtime,
+                mode="-rw-r--r--" if is_writable else "-r--r--r--",
+                inode=self._get_inode(f"/config/{full_rel}"),
+                is_hidden=False,
+                nlink=1,
+            ))
+
+        entries.sort(key=lambda e: (e.type != "directory", e.name))
         return entries
 
     def _get_root_entries(self) -> list:
@@ -291,6 +378,9 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
         vpath = vpath.rstrip("/") or "/"
         if vpath in self._path_to_inode:
             return self._path_to_inode[vpath]
+        # /config/ 路径没有 COS key，用简单递增 inode
+        if vpath.startswith("/config"):
+            return self._get_inode(vpath)
         # 使用我们自己的 COS key 映射 + VFS 的 inode 生成
         cos_key = self._vpath_to_cos_key(vpath)
         inode = self.vfs._gen_inode(cos_key)
@@ -354,9 +444,17 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
                     return (child_path, entry)
             return None
 
-        # /config/ 下的文件：从数据库查询
+        # /config/ 下的文件或目录：从树结构查询
         if parent_path == "/config":
-            for entry in self._get_config_entries():
+            entries = self._get_config_dir_entries("")
+        elif parent_path.startswith("/config/"):
+            rel_path = parent_path[len("/config/"):]
+            entries = self._get_config_dir_entries(rel_path)
+        else:
+            entries = None
+
+        if entries is not None:
+            for entry in entries:
                 if entry.name == name:
                     return (child_path, entry)
             return None
@@ -380,9 +478,12 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
 
         parent_path = self._resolve_path(parent_inode)
 
-        # /config/ 目录：从数据库读取配置键列表
+        # /config/ 目录：从树结构获取虚拟条目
         if parent_path == "/config":
-            entries = self._get_config_entries()
+            entries = self._get_config_dir_entries("")
+        elif parent_path.startswith("/config/"):
+            rel_path = parent_path[len("/config/"):]
+            entries = self._get_config_dir_entries(rel_path)
         # 根目录：返回硬编码虚拟条目
         elif parent_path == "/":
             entries = self._get_root_entries()
@@ -541,12 +642,13 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
 
         # /config/ 路径：从数据库读取（虚拟配置，按 agent_hash+key 过滤，权限检查）
         if vpath.startswith("/config/"):
-            config_key = vpath[len("/config/"):]
+            rel_path = vpath[len("/config/"):].lstrip("/")
+            config_key = self._vpath_to_config_key(rel_path)
             from models.database import AgentConfig, SessionLocal
             db = SessionLocal()
             try:
                 q = db.query(AgentConfig).filter(AgentConfig.key == config_key)
-                if self.agent_hash:
+                if self.agent_hash and config_key.startswith("agents/"):
                     q = q.filter(AgentConfig.agent_hash == self.agent_hash)
                 q = q.filter(AgentConfig.permission != "none")
                 cfg = q.first()
@@ -579,16 +681,20 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
 
         # /config/ 路径：写入数据库（虚拟配置，按 agent_hash+key 过滤，权限检查）
         if vpath.startswith("/config/"):
-            if not self.agent_hash:
-                # 全局 FUSE 下的 /config/ 只读
+            rel_path = vpath[len("/config/"):].lstrip("/")
+            # platform 始终只读
+            if rel_path.startswith("platform/"):
                 raise pyfuse3.FUSEError(errno.EACCES)
-            config_key = vpath[len("/config/"):]
+            config_key = self._vpath_to_config_key(rel_path)
+            # 全局 FUSE 下的 /config/ 只读（除了 agent 级路径在 sandbox 模式下可写）
+            if not self.agent_hash:
+                raise pyfuse3.FUSEError(errno.EACCES)
             value = buf.decode("utf-8", errors="replace")
             from models.database import AgentConfig, SessionLocal
             db = SessionLocal()
             try:
                 q = db.query(AgentConfig).filter(AgentConfig.key == config_key)
-                if self.agent_hash:
+                if config_key.startswith("agents/"):
                     q = q.filter(AgentConfig.agent_hash == self.agent_hash)
                 cfg = q.first()
                 # 权限检查：read 和 none 不允许写入
@@ -599,7 +705,7 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
                     cfg.value = value
                 else:
                     db.add(AgentConfig(key=config_key, value=value,
-                                       agent_hash=self.agent_hash))
+                                       agent_hash=self.agent_hash if config_key.startswith("agents/") else None))
                 db.commit()
             except pyfuse3.FUSEError:
                 raise
@@ -644,18 +750,19 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
 
         # /config/ 路径：在数据库中创建配置项（按 agent_hash+key 过滤，权限检查）
         if vpath.startswith("/config/"):
-            if not self.agent_hash:
-                # 全局 FUSE 下的 /config/ 只读
+            rel_path = vpath[len("/config/"):].lstrip("/")
+            # platform 始终只读
+            if rel_path.startswith("platform/"):
                 raise pyfuse3.FUSEError(errno.EACCES)
-            config_key = vpath[len("/config/"):]
-            # echo 会触发 create+write，我们在 write 里处理实际写入
-            # create 只需返回一个合法的文件句柄
-            # 先检查是否已存在（已存在且权限不允许则拒绝）
+            config_key = self._vpath_to_config_key(rel_path)
+            # 全局 FUSE 下的 /config/ 只读
+            if not self.agent_hash:
+                raise pyfuse3.FUSEError(errno.EACCES)
             from models.database import AgentConfig, SessionLocal
             db = SessionLocal()
             try:
                 q = db.query(AgentConfig).filter(AgentConfig.key == config_key)
-                if self.agent_hash:
+                if config_key.startswith("agents/"):
                     q = q.filter(AgentConfig.agent_hash == self.agent_hash)
                 exists = q.first()
                 if exists and exists.permission in ("read", "none"):
@@ -663,7 +770,7 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
                     raise pyfuse3.FUSEError(errno.EACCES)
                 if not exists:
                     db.add(AgentConfig(key=config_key, value="",
-                                       agent_hash=self.agent_hash))
+                                       agent_hash=self.agent_hash if config_key.startswith("agents/") else None))
                     db.commit()
             except pyfuse3.FUSEError:
                 raise

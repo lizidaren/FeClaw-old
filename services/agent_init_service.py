@@ -271,8 +271,8 @@ class AgentInitService:
 
     @staticmethod
     def _config_key(agent_hash: str, name: str) -> str:
-        """构建 AgentConfig 表中的唯一 key"""
-        return f"{agent_hash}:{name}"
+        """构建 AgentConfig 表中的唯一 key（新格式：agents/{hash}/{name}）"""
+        return f"agents/{agent_hash}/{name}"
 
     @staticmethod
     def _read_config_db(agent_hash: str, name: str) -> Optional[str]:
@@ -454,6 +454,23 @@ class AgentInitService:
         }
         config_content = agent_config or default_config
         self._write_config_db(agent_hash, "config", json.dumps(config_content))
+
+        # 3.5 预填默认配置
+        from services.agent_tools_service import DEFAULT_CONFIG
+        for key, value in DEFAULT_CONFIG.items():
+            config_key = f"agents/{agent_hash}/{key}"
+            existing = db.query(AgentConfig).filter(
+                AgentConfig.key == config_key,
+            ).first()
+            if not existing:
+                db.add(AgentConfig(
+                    key=config_key,
+                    value=str(value),
+                    agent_hash=agent_hash,
+                    permission="readwrite",
+                    description=f"{key}",
+                ))
+        db.commit()
 
         # 4. 创建 VFS 目录结构（在 COS 上）
         vfs_base = self._get_vfs_base_path(user_id, agent_hash)

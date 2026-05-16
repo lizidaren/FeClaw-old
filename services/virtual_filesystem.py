@@ -842,21 +842,41 @@ class VirtualFileSystem:
         except Exception as e:
             return f"Error: 读取失败: {e}"
 
+    def _vpath_to_config_key(self, vpath: str) -> str:
+        """将 VFS 相对路径转为 DB config key
+
+        sandbox 模式下根级文件（persona, tools 等）→ agents/{hash}/{key}
+        其他路径（global/xxx, channels/xxx/xxx 等）直接返回
+        """
+        if self.agent_id and "/" not in vpath:
+            return f"agents/{self.agent_id}/{vpath}"
+        return vpath
+
     def _read_config(self, key: str) -> str:
         """从数据库读取配置（按 agent_hash+key 过滤，跳过 permission=none）"""
         # 去掉 config/ 前缀
         config_key = key.replace("config/", "") if key.startswith("config/") else key
+        # 映射新格式 DB key
+        db_key = self._vpath_to_config_key(config_key)
         try:
             from models.database import AgentConfig, SessionLocal
             db = SessionLocal()
             try:
                 q = db.query(AgentConfig).filter(
-                    AgentConfig.key == config_key,
+                    AgentConfig.key == db_key,
                     AgentConfig.permission != "none"
                 )
-                if self.agent_id:
+                if self.agent_id and db_key.startswith("agents/"):
                     q = q.filter(AgentConfig.agent_hash == self.agent_id)
                 config = q.first()
+                if config:
+                    return config.value
+                # 回退：尝试旧格式 key
+                old_key = f"config.global.{config_key}"
+                config = db.query(AgentConfig).filter(
+                    AgentConfig.key == old_key,
+                    AgentConfig.permission != "none"
+                ).first()
                 if config:
                     return config.value
                 return f"Error: 配置不存在: {config_key}"
@@ -869,23 +889,26 @@ class VirtualFileSystem:
         """写入配置到数据库（按 agent_hash+key 过滤，检查权限）"""
         # 去掉 config/ 前缀
         config_key = key.replace("config/", "") if key.startswith("config/") else key
+        # 映射新格式 DB key
+        db_key = self._vpath_to_config_key(config_key)
         try:
             from models.database import AgentConfig, SessionLocal
             db = SessionLocal()
             try:
-                q = db.query(AgentConfig).filter(AgentConfig.key == config_key)
-                if self.agent_id:
+                q = db.query(AgentConfig).filter(AgentConfig.key == db_key)
+                if self.agent_id and db_key.startswith("agents/"):
                     q = q.filter(AgentConfig.agent_hash == self.agent_id)
                 config = q.first()
                 # 权限检查：read 和 none 不允许写入
                 if config and config.permission in ("read", "none"):
-                    logger.warning(f"[VFS] _write_config denied: {config_key} permission={config.permission}")
+                    logger.warning(f"[VFS] _write_config denied: {db_key} permission={config.permission}")
                     return False
                 if config:
                     config.value = value
                 else:
-                    config = AgentConfig(key=config_key, value=value,
-                                         agent_hash=self.agent_id)
+                    agent_hash = self.agent_id if db_key.startswith("agents/") else None
+                    config = AgentConfig(key=db_key, value=value,
+                                         agent_hash=agent_hash)
                     db.add(config)
                 db.commit()
                 return True
@@ -903,9 +926,21 @@ class VirtualFileSystem:
             try:
                 q = db.query(AgentConfig).filter(AgentConfig.permission != "none")
                 if self.agent_id:
-                    q = q.filter(AgentConfig.agent_hash == self.agent_id)
+                    # sandbox 模式：获取 agent 私有 + 全局 + 渠道配置
+                    from sqlalchemy import or_
+                    q = q.filter(or_(
+                        AgentConfig.agent_hash == self.agent_id,
+                        AgentConfig.agent_hash == None,
+                    ))
                 configs = q.all()
-                return [c.key for c in configs]
+                # 显示格式：将 agents/{hash}/xxx → xxx，保持简洁
+                keys = []
+                for c in configs:
+                    k = c.key
+                    if k.startswith(f"agents/{self.agent_id}/"):
+                        k = k[len(f"agents/{self.agent_id}/"):]
+                    keys.append(k)
+                return keys
             finally:
                 db.close()
         except Exception as e:
@@ -916,19 +951,17 @@ class VirtualFileSystem:
         """列出配置目录内容（按 agent_hash 过滤）"""
         configs = self._list_config()
 
-        # 去掉 config/ 前缀用于显示
-        display_configs = [c.replace("config/", "") for c in configs]
-
         # 如果是 ls /config/xxx（具体配置），检查是否存在
         if path and path != "config" and path != "config/":
             config_key = path.replace("config/", "")
-            if config_key in display_configs:
-                # 返回配置项的长格式
+            # 对于无 / 的 key（agent 级），映射到 agents/{hash}/{key}
+            db_key = self._vpath_to_config_key(config_key)
+            if config_key in configs:
                 from models.database import AgentConfig, SessionLocal
                 db = SessionLocal()
                 try:
-                    q = db.query(AgentConfig).filter(AgentConfig.key == config_key)
-                    if self.agent_id:
+                    q = db.query(AgentConfig).filter(AgentConfig.key == db_key)
+                    if self.agent_id and db_key.startswith("agents/"):
                         q = q.filter(AgentConfig.agent_hash == self.agent_id)
                     config = q.first()
                     if config:
@@ -937,11 +970,11 @@ class VirtualFileSystem:
                     db.close()
 
         # 列出所有配置
-        if not display_configs:
+        if not configs:
             return ""
 
         result = []
-        for name in sorted(display_configs):
+        for name in sorted(configs):
             result.append(f"drwxr-xr-x 1 user user 4096 {name}/")
 
         if len(result) == 1:
