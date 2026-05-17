@@ -160,6 +160,7 @@ class VirtualFileSystem:
             self.base_path = f"{settings.TENCENT_COS_PREFIX}agents/{self.agent_id}/"
         else:
             # 用户模式：路径格式为 user_workspaces/{user_id}/
+            logger.warning("[DEPRECATED] VirtualFileSystem initialized without agent_id, using user_workspaces/ path. This path is deprecated, use agents/{hash}/ instead.")
             self.base_path = f"feclaw/user_workspaces/{self.user_id}/"
 
         self._cwd = ""  # 默认工作目录设为根目录（/），包含 agent/ 和 workspace/

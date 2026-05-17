@@ -77,13 +77,6 @@ def migrate(db_path: str):
         conn.commit()
         print(f"\nMigration complete. Total rows updated: {global_count + channel_count + agent_count}")
 
-        # 显示迁移后的快照
-        c.execute("SELECT key FROM agent_config ORDER BY key")
-        rows = c.fetchall()
-        print(f"\nCurrent config keys ({len(rows)} total):")
-        for row in rows:
-            print(f"  {row[0]}")
-
     except Exception as e:
         conn.rollback()
         print(f"Migration failed: {e}")
@@ -91,6 +84,57 @@ def migrate(db_path: str):
         sys.exit(1)
     finally:
         conn.close()
+
+    # 默认配置预填：为所有已有 Agent 补填默认配置
+    _backfill_default_configs(db_path)
+
+
+def _backfill_default_configs(db_path: str):
+    """为所有已有 Agent 补填默认配置"""
+    # 添加项目根目录到 path 以便导入
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from services.agent_tools_service import DEFAULT_CONFIG
+    from models.database import SessionLocal, AgentConfig, AgentProfile
+
+    db = SessionLocal()
+    try:
+        agents = db.query(AgentProfile).all()
+        count = 0
+        for agent in agents:
+            for key, value in DEFAULT_CONFIG.items():
+                config_key = f"agents/{agent.hash}/{key}"
+                existing = db.query(AgentConfig).filter(
+                    AgentConfig.key == config_key,
+                ).first()
+                if not existing:
+                    db.add(AgentConfig(
+                        key=config_key,
+                        value=str(value),
+                        agent_hash=agent.hash,
+                        permission="readwrite",
+                        description=f"{key}",
+                    ))
+                    count += 1
+        db.commit()
+        print(f"\nDefault config backfill: filled {count} default configs for {len(agents)} agents")
+
+        # 显示迁移+回填后的快照
+        conn = sqlite3.connect(db_path)
+        try:
+            c = conn.cursor()
+            c.execute("SELECT key FROM agent_config ORDER BY key")
+            rows = c.fetchall()
+            print(f"\nCurrent config keys ({len(rows)} total):")
+            for row in rows:
+                print(f"  {row[0]}")
+        finally:
+            conn.close()
+
+    except Exception as e:
+        db.rollback()
+        print(f"Default config backfill failed: {e}")
+    finally:
+        db.close()
 
 
 if __name__ == "__main__":
