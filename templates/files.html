@@ -115,177 +115,8 @@
                                 <th class="p-md text-left text-muted" style="font-size: var(--text-sm);">操作</th>
                             </tr>
                         </thead>
-                        <tbody>
-                            <!-- 文件夹 -->
-                            <tr class="hover-bg" style="cursor: pointer;">
-                                <td class="p-md">
-                                    <div class="flex items-center gap-md">
-                                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent-blue)" stroke-width="2">
-                                            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
-                                        </svg>
-                                        <span class="text-primary">components</span>
-                                    </div>
-                                </td>
-                                <td class="p-md text-muted">-</td>
-                                <td class="p-md text-muted">2024-05-10 14:30</td>
-                                <td class="p-md">
-                                    <div class="flex gap-sm">
-                                        <button class="glass-button btn-icon btn-icon-sm">
-                                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                                <circle cx="12" cy="12" r="1"/>
-                                                <circle cx="19" cy="12" r="1"/>
-                                                <circle cx="5" cy="12" r="1"/>
-                                            </svg>
-                                        </button>
-                                    </div>
-                                </td>
-                            </tr>
-
-                            <tr class="hover-bg" style="cursor: pointer;">
-                                <td class="p-md">
-                                    <div class="flex items-center gap-md">
-                                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent-blue)" stroke-width="2">
-                                            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
-                                        </svg>
-                                        <span class="text-primary">utils</span>
-                                    </div>
-                                </td>
-                                <td class="p-md text-muted">-</td>
-                                <td class="p-md text-muted">2024-05-10 12:15</td>
-                                <td class="p-md">
-                                    <div class="flex gap-sm">
-                                        <button class="glass-button btn-icon btn-icon-sm">
-                                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                                <circle cx="12" cy="12" r="1"/>
-                                                <circle cx="19" cy="12" r="1"/>
-                                                <circle cx="5" cy="12" r="1"/>
-                                            </svg>
-                                        </button>
-                                    </div>
-                                </td>
-                            </tr>
-
-                            <!-- Python 文件 -->
-                            <tr class="hover-bg" style="cursor: pointer;">
-                                <td class="p-md">
-                                    <div class="flex items-center gap-md">
-                                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent-green)" stroke-width="2">
-                                            <polyline points="16 18 22 12 16 6"/>
-                                            <polyline points="8 6 2 12 8 18"/>
-                                        </svg>
-                                        <span class="text-primary">main.py</span>
-                                    </div>
-                                </td>
-                                <td class="p-md text-muted">2.4 KB</td>
-                                <td class="p-md text-muted">2024-05-10 16:45</td>
-                                <td class="p-md">
-                                    <div class="flex gap-sm">
-                                        <button class="glass-button btn-icon btn-icon-sm" title="编辑">
-                                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
-                                                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
-                                            </svg>
-                                        </button>
-                                        <button class="glass-button btn-icon btn-icon-sm" title="删除">
-                                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                                <polyline points="3 6 5 6 21 6"/>
-                                                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
-                                            </svg>
-                                        </button>
-                                    </div>
-                                </td>
-                            </tr>
-
-                            <!-- JavaScript 文件 -->
-                            <tr class="hover-bg" style="cursor: pointer;">
-                                <td class="p-md">
-                                    <div class="flex items-center gap-md">
-                                        <svg width="20" height="20" viewBox="0 0 24 24" fill="var(--accent-yellow)" stroke="none">
-                                            <rect x="3" y="3" width="18" height="18" rx="2"/>
-                                        </svg>
-                                        <span class="text-primary">app.js</span>
-                                    </div>
-                                </td>
-                                <td class="p-md text-muted">5.1 KB</td>
-                                <td class="p-md text-muted">2024-05-10 15:20</td>
-                                <td class="p-md">
-                                    <div class="flex gap-sm">
-                                        <button class="glass-button btn-icon btn-icon-sm" title="编辑">
-                                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
-                                                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
-                                            </svg>
-                                        </button>
-                                        <button class="glass-button btn-icon btn-icon-sm" title="删除">
-                                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                                <polyline points="3 6 5 6 21 6"/>
-                                                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
-                                            </svg>
-                                        </button>
-                                    </div>
-                                </td>
-                            </tr>
-
-                            <!-- CSS 文件 -->
-                            <tr class="hover-bg" style="cursor: pointer;">
-                                <td class="p-md">
-                                    <div class="flex items-center gap-md">
-                                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent-purple)" stroke-width="2">
-                                            <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/>
-                                        </svg>
-                                        <span class="text-primary">styles.css</span>
-                                    </div>
-                                </td>
-                                <td class="p-md text-muted">3.8 KB</td>
-                                <td class="p-md text-muted">2024-05-10 14:00</td>
-                                <td class="p-md">
-                                    <div class="flex gap-sm">
-                                        <button class="glass-button btn-icon btn-icon-sm" title="编辑">
-                                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
-                                                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
-                                            </svg>
-                                        </button>
-                                        <button class="glass-button btn-icon btn-icon-sm" title="删除">
-                                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                                <polyline points="3 6 5 6 21 6"/>
-                                                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
-                                            </svg>
-                                        </button>
-                                    </div>
-                                </td>
-                            </tr>
-
-                            <!-- 配置文件 -->
-                            <tr class="hover-bg" style="cursor: pointer;">
-                                <td class="p-md">
-                                    <div class="flex items-center gap-md">
-                                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" stroke-width="2">
-                                            <circle cx="12" cy="12" r="3"/>
-                                            <path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2"/>
-                                        </svg>
-                                        <span class="text-primary">config.json</span>
-                                    </div>
-                                </td>
-                                <td class="p-md text-muted">1.2 KB</td>
-                                <td class="p-md text-muted">2024-05-10 10:30</td>
-                                <td class="p-md">
-                                    <div class="flex gap-sm">
-                                        <button class="glass-button btn-icon btn-icon-sm" title="编辑">
-                                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
-                                                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
-                                            </svg>
-                                        </button>
-                                        <button class="glass-button btn-icon btn-icon-sm" title="删除">
-                                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                                <polyline points="3 6 5 6 21 6"/>
-                                                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
-                                            </svg>
-                                        </button>
-                                    </div>
-                                </td>
-                            </tr>
+                        <tbody id="file-list-body">
+                            <tr><td colspan="4" class="p-md text-center text-muted">加载中...</td></tr>
                         </tbody>
                     </table>
                 </div>
@@ -337,5 +168,97 @@
             </div>
         </section>
     </div>
+
+    <script>
+        var currentPath = '';
+
+        function formatSize(bytes) {
+            if (!bytes || bytes === 0) return '-';
+            var k = 1024;
+            var sizes = ['B', 'KB', 'MB', 'GB'];
+            var i = Math.floor(Math.log(bytes) / Math.log(k));
+            return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+        }
+
+        function formatDate(dateStr) {
+            if (!dateStr) return '-';
+            return dateStr.replace('T', ' ').substring(0, 16);
+        }
+
+        function getFileIcon(type, name) {
+            if (type === 'dir') {
+                return '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent-blue)" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>';
+            }
+            var ext = (name || '').split('.').pop().toLowerCase();
+            var colors = { py: 'var(--accent-green)', js: 'var(--accent-yellow)', css: 'var(--accent-purple)', json: 'var(--text-muted)' };
+            var color = colors[ext] || 'var(--text-muted)';
+            return '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="' + color + '" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>';
+        }
+
+        async function loadFiles() {
+            var token = localStorage.getItem('feclaw_jwt');
+            var tbody = document.getElementById('file-list-body');
+
+            try {
+                var resp = await fetch('/api/files?path=' + encodeURIComponent(currentPath), {
+                    headers: { 'Authorization': 'Bearer ' + token }
+                });
+
+                if (!resp.ok) {
+                    tbody.innerHTML = '<tr><td colspan="4" class="p-md text-center text-muted">加载失败</td></tr>';
+                    return;
+                }
+
+                var data = await resp.json();
+                var files = data.files || [];
+
+                if (files.length === 0) {
+                    tbody.innerHTML = '<tr><td colspan="4" class="p-md text-center text-muted">空文件夹</td></tr>';
+                    return;
+                }
+
+                tbody.innerHTML = files.map(function(f) {
+                    return '<tr class="hover-bg" style="cursor: pointer;">' +
+                        '<td class="p-md" onclick="' + (f.type === 'dir' ? "navigateTo('" + f.path + "')" : '') + '">' +
+                            '<div class="flex items-center gap-md">' +
+                                getFileIcon(f.type, f.name) +
+                                '<span class="text-primary">' + f.name + '</span>' +
+                            '</div>' +
+                        '</td>' +
+                        '<td class="p-md text-muted">' + formatSize(f.size) + '</td>' +
+                        '<td class="p-md text-muted">' + formatDate(f.updated_at) + '</td>' +
+                        '<td class="p-md">' +
+                            '<div class="flex gap-sm">' +
+                                (f.type !== 'dir' ? '<button class="glass-button btn-icon btn-icon-sm" title="编辑"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg></button>' : '') +
+                                '<button class="glass-button btn-icon btn-icon-sm" title="删除"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>' +
+                            '</div>' +
+                        '</td>' +
+                    '</tr>';
+                }).join('');
+
+                // Update stats
+                var fileCount = files.filter(function(f) { return f.type === 'file'; }).length;
+                var dirCount = files.filter(function(f) { return f.type === 'dir'; }).length;
+                var totalSize = files.reduce(function(acc, f) { return acc + (f.size || 0); }, 0);
+
+                var statsCards = document.querySelectorAll('.grid.grid-cols-3 .text-primary');
+                if (statsCards.length >= 3) {
+                    statsCards[0].textContent = formatSize(totalSize);
+                    statsCards[1].textContent = fileCount + ' 个';
+                    statsCards[2].textContent = dirCount + ' 个';
+                }
+            } catch(e) {
+                tbody.innerHTML = '<tr><td colspan="4" class="p-md text-center text-muted">加载失败: ' + e.message + '</td></tr>';
+            }
+        }
+
+        function navigateTo(path) {
+            currentPath = path;
+            loadFiles();
+        }
+
+        // Page load
+        loadFiles();
+    </script>
 </body>
 </html>

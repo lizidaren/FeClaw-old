@@ -391,7 +391,11 @@ async def home(request: Request):
 @router.get("/login", response_class=HTMLResponse)
 async def login_page(request: Request):
     """登录页面（新 UI）"""
-    return templates.TemplateResponse("login.html", {"request": request})
+    return templates.TemplateResponse("login.html", {
+        "request": request,
+        "oauth_login_url": "/api/oauth/login",
+        "oauth_register_url": "https://platform.firstentrance.net/register",
+    })
 
 
 @router.get("/initialize", response_class=HTMLResponse)

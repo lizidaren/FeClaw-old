@@ -236,6 +236,11 @@ def process_data(items):
     </div>
 
     <script>
+        // 从域名提取 agent hash
+        const host = window.location.host;
+        const hashMatch = host.match(/^([a-f0-9]{4})\./);
+        const currentAgentHash = hashMatch ? hashMatch[1] : null;
+
         // 自动调整输入框高度
         const input = document.getElementById('message-input');
         input.addEventListener('input', function() {
@@ -243,26 +248,140 @@ def process_data(items):
             this.style.height = Math.min(this.scrollHeight, 120) + 'px';
         });
 
-        // 发送消息
-        document.getElementById('send-button').addEventListener('click', function() {
-            const message = input.value.trim();
-            if (message) {
-                // 显示加载状态
-                document.getElementById('loading-message').style.display = 'flex';
-                // 这里应该发送消息到后端
-                console.log('发送消息:', message);
-                input.value = '';
-                input.style.height = 'auto';
+        // 加载 Agent 列表
+        async function loadAgents() {
+            const token = localStorage.getItem('feclaw_jwt');
+            const select = document.querySelector('#chat-container').closest('.sidebar-layout')
+                ?.querySelector('select');
+            if (!select) return;
+
+            try {
+                const resp = await fetch('/api/agent/status', {
+                    headers: { 'Authorization': `Bearer ${token}` }
+                });
+                if (resp.ok) {
+                    const data = await resp.json();
+                    select.innerHTML = `<option value="${data.agent_hash}">${data.name || 'Agent ' + data.agent_hash}</option>`;
+                }
+            } catch(e) {
+                console.error('Failed to load agents:', e);
             }
-        });
+        }
+
+        // 添加消息到对话区
+        function addMessage(role, content) {
+            const container = document.querySelector('#chat-container .flex.flex-col');
+            const msgDiv = document.createElement('div');
+            const isUser = role === 'user';
+            const isSystem = role === 'system';
+
+            msgDiv.className = isUser ? 'flex justify-end' : 'flex justify-start';
+
+            let innerHTML;
+            if (isSystem) {
+                innerHTML = `<div class="glass-card glass-card-sm"><p class="text-muted">${content}</p></div>`;
+            } else if (isUser) {
+                innerHTML = `<div class="glass-card glass-card-sm max-w-70"><p class="text-primary">${content}</p></div>`;
+            } else {
+                innerHTML = `<div class="glass-card glass-card-sm max-w-70" id="ai-msg-last"><p class="text-secondary">${content}</p></div>`;
+            }
+
+            msgDiv.innerHTML = innerHTML;
+            container.appendChild(msgDiv);
+            container.scrollTop = container.scrollHeight;
+        }
+
+        // 更新最后一条AI消息
+        function updateLastMessage(content) {
+            const el = document.getElementById('ai-msg-last');
+            if (el) {
+                el.querySelector('p').textContent = content;
+                const container = document.querySelector('#chat-container .flex.flex-col');
+                container.scrollTop = container.scrollHeight;
+            }
+        }
+
+        function showLoading() {
+            document.getElementById('loading-message').style.display = 'flex';
+        }
+
+        function hideLoading() {
+            document.getElementById('loading-message').style.display = 'none';
+        }
+
+        // 发送消息（SSE 流式）
+        async function sendMessage() {
+            const message = input.value.trim();
+            if (!message) return;
+
+            addMessage('user', message);
+            input.value = '';
+            input.style.height = 'auto';
+            showLoading();
+
+            const token = localStorage.getItem('feclaw_jwt');
+            try {
+                const response = await fetch('/api/chat/stream', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${token}`
+                    },
+                    body: JSON.stringify({
+                        agent_hash: currentAgentHash,
+                        content: message
+                    })
+                });
+
+                if (!response.ok) {
+                    hideLoading();
+                    addMessage('system', '发送失败，请重试');
+                    return;
+                }
+
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+                let aiMessage = '';
+
+                // 预先创建 AI 消息占位
+                addMessage('ai', '');
+
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    const text = decoder.decode(value, { stream: true });
+                    const lines = text.split('\n');
+                    for (const line of lines) {
+                        if (line.startsWith('data: ')) {
+                            try {
+                                const data = JSON.parse(line.slice(6));
+                                const content = data.content || '';
+                                aiMessage += content;
+                                updateLastMessage(aiMessage);
+                            } catch(e) {}
+                        }
+                    }
+                }
+                hideLoading();
+            } catch(e) {
+                hideLoading();
+                addMessage('system', '发送失败，请重试');
+            }
+        }
+
+        // 发送按钮
+        document.getElementById('send-button').addEventListener('click', sendMessage);
 
         // Enter 发送（Shift+Enter 换行）
         input.addEventListener('keydown', function(e) {
             if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
-                document.getElementById('send-button').click();
+                sendMessage();
             }
         });
+
+        // 页面加载时初始化
+        loadAgents();
     </script>
 </body>
 </html>

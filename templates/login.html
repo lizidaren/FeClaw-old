@@ -269,7 +269,7 @@
                 <p>FeClaw 使用 <a href="https://platform.firstentrance.net" target="_blank">FirstEntrance Platform</a> 统一认证</p>
             </div>
             
-            <a href="/api/oauth/login" class="glass-button glass-button-primary login-button">
+            <a href="{{ oauth_login_url }}" class="glass-button glass-button-primary login-button">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/>
                     <polyline points="10 17 15 12 10 7"/>
@@ -281,7 +281,7 @@
             <div class="glass-divider"></div>
             
             <div class="footer-text">
-                <p>还没有账号？<a href="https://platform.firstentrance.net/register" target="_blank">前往 Platform 注册</a></p>
+                <p>还没有账号？<a href="{{ oauth_register_url }}" target="_blank">前往 Platform 注册</a></p>
             </div>
         </div>
     </div>
@@ -297,7 +297,7 @@
         
         if (token) {
             // 保存 token
-            localStorage.setItem('access_token', token);
+            localStorage.setItem('feclaw_jwt', token);
             
             // 清理 URL
             window.history.replaceState({}, document.title, window.location.pathname);
@@ -307,7 +307,7 @@
         }
         
         // 检查是否已登录
-        const savedToken = localStorage.getItem('access_token');
+        const savedToken = localStorage.getItem('feclaw_jwt');
         if (savedToken) {
             // 验证 token 有效性
             fetch('/api/oauth/me', {
