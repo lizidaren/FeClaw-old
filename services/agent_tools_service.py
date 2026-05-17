@@ -1272,6 +1272,7 @@ class AgentToolsService:
 
         try:
             _ensure_nest_asyncio()
+            # TODO: 同步方法中创建临时事件循环是 workaround，应改为 async 或使用 trio.to_thread
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             try:
@@ -1350,6 +1351,7 @@ class AgentToolsService:
 
         try:
             _ensure_nest_asyncio()
+            # TODO: 同步方法中创建临时事件循环是 workaround，应改为 async 或使用 trio.to_thread
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             try:
@@ -1396,6 +1398,7 @@ class AgentToolsService:
 
         try:
             _ensure_nest_asyncio()
+            # TODO: 同步方法中创建临时事件循环是 workaround，应改为 async 或使用 trio.to_thread
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             try:
@@ -1418,6 +1421,7 @@ class AgentToolsService:
         
         try:
             _ensure_nest_asyncio()
+            # TODO: 同步方法中创建临时事件循环是 workaround，应改为 async 或使用 trio.to_thread
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             try:
@@ -1477,7 +1481,9 @@ class AgentToolsService:
     def _parse_bing_results(self, html: str) -> list:
         """
         解析 Bing 搜索结果页面
-        
+
+        TODO: HTML 正则解析脆弱，Bing 页面结构变更将破坏结果提取。建议改用 Bing Web Search API。
+
         Returns:
             [{"title": ..., "url": ..., "snippet": ..., "source": ...}, ...]
         """
@@ -1730,6 +1736,10 @@ class AgentToolsService:
                 task_type="task",
                 agent_hash=getattr(self, '_agent_hash', None),
                 cron_expression=schedule,
+                output=output,
+                session_mode=session_mode,
+                pre_generate=pre_generate,
+                file_path=file_path,
             )
         else:
             # 单次时间 → reminder 或 task 类型
@@ -1739,6 +1749,10 @@ class AgentToolsService:
                 scheduled_at=schedule,
                 task_type="task",
                 agent_hash=getattr(self, '_agent_hash', None),
+                output=output,
+                session_mode=session_mode,
+                pre_generate=pre_generate,
+                file_path=file_path,
             )
 
         if "error" in result:

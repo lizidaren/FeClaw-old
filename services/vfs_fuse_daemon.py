@@ -152,7 +152,8 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
         self._next_fh = FH_START
 
         # 并发保护
-        self._inode_lock = trio.Lock()  # 保护 inode 映射写操作
+        import threading
+        self._inode_lock = threading.RLock()  # 保护 inode 映射写操作（trio 单线程，RLock 安全；_ensure_inode 可能递归调用 _get_inode）
         self._file_locks: Dict[str, trio.Lock] = {}  # per-file RMW 锁
 
     # ── COS 路径转换辅助方法 ─────────────────────────────────────
@@ -316,7 +317,7 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
                 q = q.filter(AgentConfig.permission != "none")
                 cfg = q.first()
                 if cfg and cfg.value:
-                    size = len(cfg.value.encode("utf-8") if isinstance(cfg.value, str) else cfg.value)
+                    size = len((cfg.value or "").encode("utf-8") if isinstance(cfg.value, str) else (cfg.value or b""))
             finally:
                 db.close()
 
@@ -365,33 +366,40 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
     def _get_inode(self, vpath: str) -> int:
         """获取虚拟路径的 inode，不存在则分配新 inode"""
         vpath = vpath.rstrip("/") or "/"
-        if vpath in self._path_to_inode:
-            return self._path_to_inode[vpath]
-        inode = self._next_inode
-        self._next_inode += 1
-        self._path_to_inode[vpath] = inode
-        self._inode_to_path[inode] = vpath
-        return inode
+        with self._inode_lock:
+            if vpath in self._path_to_inode:
+                return self._path_to_inode[vpath]
+            inode = self._next_inode
+            self._next_inode += 1
+            self._path_to_inode[vpath] = inode
+            self._inode_to_path[inode] = vpath
+            return inode
 
     def _ensure_inode(self, vpath: str) -> int:
         """确保路径有 inode（仅注册已存在的）"""
         vpath = vpath.rstrip("/") or "/"
-        if vpath in self._path_to_inode:
-            return self._path_to_inode[vpath]
-        # /config/ 路径没有 COS key，用简单递增 inode
-        if vpath.startswith("/config"):
-            return self._get_inode(vpath)
-        # 使用我们自己的 COS key 映射 + VFS 的 inode 生成
-        cos_key = self._vpath_to_cos_key(vpath)
-        inode = self.vfs._gen_inode(cos_key)
-        # 确保 inode 不冲突且 > 0
-        while inode in self._inode_to_path or inode == 0:
-            inode = (inode + 1) % (10 ** 8)
-            if inode == 0:
-                inode = 1
-        self._path_to_inode[vpath] = inode
-        self._inode_to_path[inode] = vpath
-        return inode
+        with self._inode_lock:
+            if vpath in self._path_to_inode:
+                return self._path_to_inode[vpath]
+            # /config/ 路径没有 COS key，用简单递增 inode
+            if vpath.startswith("/config"):
+                return self._get_inode(vpath)
+            # 使用我们自己的 COS key 映射 + VFS 的 inode 生成
+            cos_key = self._vpath_to_cos_key(vpath)
+            inode = self.vfs._gen_inode(cos_key)
+            # 确保 inode 不冲突且 > 0（带最大重试限制，防止无限循环）
+            max_retries = 10000
+            retries = 0
+            while (inode in self._inode_to_path or inode == 0) and retries < max_retries:
+                inode = (inode + 1) % (10 ** 8)
+                if inode == 0:
+                    inode = 1
+                retries += 1
+            if retries >= max_retries:
+                raise RuntimeError("Inode exhaustion")
+            self._path_to_inode[vpath] = inode
+            self._inode_to_path[inode] = vpath
+            return inode
 
     def _vpath_from_parent(self, parent_inode: int, name: str) -> str:
         """从父 inode 和子名拼接虚拟路径"""
@@ -431,6 +439,18 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
         public_prefix = f"{self.cos_prefix}public/"
         if cos_key.startswith(public_prefix):
             raise pyfuse3.FUSEError(errno.EACCES)
+
+    def _check_agents_path(self, config_key: str):
+        """验证 config_key 中的 agent_hash 是否匹配当前实例
+
+        防止 sandbox 模式下通过 /config/agents/{other_hash}/ 路径遍历到其他 Agent。
+        """
+        if config_key.startswith("agents/") and self.agent_hash:
+            parts = config_key.split("/")
+            if len(parts) >= 2:
+                key_hash = parts[1]
+                if key_hash != self.agent_hash:
+                    raise pyfuse3.FUSEError(errno.EACCES)
 
     def _find_entry(self, parent_inode: int, name: str) -> Optional[Tuple[str, "VirtualDirEntry"]]:
         """在父目录中查找名为 name 的子条目，返回 (vpath, entry) 或 None"""
@@ -641,6 +661,7 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
         vpath = file_info["path"]
 
         # /config/ 路径：从数据库读取（虚拟配置，按 agent_hash+key 过滤，权限检查）
+        # 注意：同步 DB 查询会阻塞 Trio 事件循环。这是架构性限制，短期内需接受。
         if vpath.startswith("/config/"):
             rel_path = vpath[len("/config/"):].lstrip("/")
             config_key = self._vpath_to_config_key(rel_path)
@@ -652,7 +673,7 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
                     q = q.filter(AgentConfig.agent_hash == self.agent_hash)
                 q = q.filter(AgentConfig.permission != "none")
                 cfg = q.first()
-                content = cfg.value.encode("utf-8") if cfg else b""
+                content = (cfg.value or "").encode("utf-8") if cfg else b""
             finally:
                 db.close()
             if offset >= len(content):
@@ -686,6 +707,7 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
             if rel_path.startswith("platform/"):
                 raise pyfuse3.FUSEError(errno.EACCES)
             config_key = self._vpath_to_config_key(rel_path)
+            self._check_agents_path(config_key)
             # 全局 FUSE 下的 /config/ 只读（除了 agent 级路径在 sandbox 模式下可写）
             if not self.agent_hash:
                 raise pyfuse3.FUSEError(errno.EACCES)
@@ -756,6 +778,7 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
             if rel_path.startswith("platform/"):
                 raise pyfuse3.FUSEError(errno.EACCES)
             config_key = self._vpath_to_config_key(rel_path)
+            self._check_agents_path(config_key)
             # 全局 FUSE 下的 /config/ 只读
             if not self.agent_hash:
                 raise pyfuse3.FUSEError(errno.EACCES)
@@ -870,10 +893,9 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
         """删除目录（直接 COS 操作，检查非空）"""
         name_str = name.decode("utf-8", errors="replace")
         vpath = self._vpath_from_parent(parent_inode, name_str)
+        cos_key = self._vpath_to_cos_key(vpath)
+        self._check_not_public(cos_key)
         cos_prefix = self._cos_prefix_for(vpath)
-        # 检查是否在 public 路径下（只读保护）
-        if cos_prefix.startswith(f"{self.cos_prefix}public/"):
-            raise pyfuse3.FUSEError(errno.EACCES)
         objects = self._cos_list_objects(cos_prefix)
         # 过滤 COS 目录标记文件（.placeholder / .directory），剩下的才是实际内容
         actual = [o for o in objects
@@ -928,7 +950,7 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
         logger.info(f"FUSE rename: {src_key} -> {dst_key} (is_dir={is_dir})")
 
         # 更新 inode 映射（受锁保护）
-        async with self._inode_lock:
+        with self._inode_lock:
             if src in self._path_to_inode:
                 inode = self._path_to_inode.pop(src)
                 self._path_to_inode[dst] = inode
@@ -938,7 +960,7 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
 
     async def forget(self, inode_list) -> None:
         """忘记 inode（内核缓存清理）"""
-        async with self._inode_lock:
+        with self._inode_lock:
             for inode, n in inode_list:
                 self._inode_to_path.pop(inode, None)
             # 清理 path 映射中已删除的 inode
@@ -963,7 +985,7 @@ class VFSFuseDaemon(_FUSE_BASE):  # type: ignore[valid-type,misc]
         self._open_files.pop(fh, None)
 
     async def statfs(self, ctx: pyfuse3.RequestContext) -> pyfuse3.StatvfsData:
-        """文件系统统计信息"""
+        """文件系统统计信息（静态占位符，非真实 COS 容量）"""
         stats = pyfuse3.StatvfsData()
         stats.f_bsize = 512
         stats.f_frsize = 512

@@ -752,6 +752,8 @@ def ensure_default_agent_5178():
     """
     确保默认 Agent 5178 存在
     在应用启动时调用
+
+    TODO: "5178" 硬编码，建议移到 settings.DEFAULT_AGENT_HASH
     """
     db = SessionLocal()
     try:

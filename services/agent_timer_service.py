@@ -82,16 +82,22 @@ def stop_agent_timer(agent_hash: str) -> bool:
 
 
 def _execute_agent_sync_memory(agent_hash: str):
-    """执行 Agent 记忆同步"""
-    from services.heartbeat_service import _sync_memory_task
+    """执行 Agent 记忆同步（仅同步当前 Agent 对应用户的记忆，而非遍历所有用户）"""
+    from services.workspace_service import sync_daily_memory_to_memory
+    from models.database import SessionLocal, AgentProfile
+    db = SessionLocal()
     try:
-        result = _sync_memory_task()
-        if result:
-            logger.info(f"[AgentTimer] Memory synced for agent {agent_hash}")
-        else:
-            logger.warning(f"[AgentTimer] Memory sync for {agent_hash} returned False")
+        agent = db.query(AgentProfile).filter(AgentProfile.hash == agent_hash).first()
+        if not agent:
+            logger.warning(f"[AgentTimer] Agent {agent_hash} not found, skipping memory sync")
+            return
+        user_id = str(agent.user_id)
+        result = sync_daily_memory_to_memory(user_id, db)
+        logger.info(f"[AgentTimer] Memory synced for agent {agent_hash} (user {user_id}): {result.get('status')}")
     except Exception as e:
         logger.error(f"[AgentTimer] Error syncing memory for {agent_hash}: {e}")
+    finally:
+        db.close()
 
 
 def stop_all_agent_timers():

@@ -64,6 +64,7 @@ def migrate(db_path: str):
                 print(f"Migrated config.{channel}.* → channels/{channel}/* : {count} rows")
 
         # 3. {hash}:{name} → agents/{hash}/{name}
+        #    agent_hash 固定为 8 字符十六进制字符串（secrets.token_hex(4)）
         #    匹配 8 位 hex hash 后跟冒号的格式
         c.execute("""
             UPDATE agent_config

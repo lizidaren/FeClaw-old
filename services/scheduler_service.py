@@ -417,7 +417,12 @@ def parse_time_string(time_str: str) -> Optional[datetime]:
 def create_reminder(user_id: str, content: str, scheduled_at, task_type: str = "reminder",
                     agent_hash: str = None,
                     context_messages: Optional[List[Dict]] = None,
-                    cron_expression: Optional[str] = None) -> Dict:
+                    cron_expression: Optional[str] = None,
+                    output: str = "session",
+                    session_mode: str = "new",
+                    pre_generate: str = "none",
+                    file_path: str = None,
+                    channel: str = None) -> Dict:
     """
     创建提醒任务或 task 类型任务
 
@@ -428,6 +433,11 @@ def create_reminder(user_id: str, content: str, scheduled_at, task_type: str = "
         task_type: 任务类型 "reminder" 或 "task"
         context_messages: 对话上下文（task 类型需要）
         cron_expression: 周期表达式（可选）
+        output: 输出模式 "session" | "push" | "file"
+        session_mode: 会话模式 "current" | "new"
+        pre_generate: 预生成模式 "none" | "1min" | "3min"
+        file_path: output=file 时的目标路径
+        channel: 创建时的渠道
 
     Returns:
         创建的任务信息字典
@@ -454,7 +464,12 @@ def create_reminder(user_id: str, content: str, scheduled_at, task_type: str = "
             status="pending",
             context_messages=json.dumps(context_messages) if context_messages else None,
             cron_expression=cron_expression,
-            pre_status="pending"
+            pre_status="pending",
+            output_mode=output,
+            session_mode=session_mode,
+            pre_generate=pre_generate,
+            file_path=file_path,
+            channel=channel,
         )
 
         # 如果是 reminder 类型，计算预生成时间
@@ -490,6 +505,11 @@ def create_reminder(user_id: str, content: str, scheduled_at, task_type: str = "
             "pre_generate_at": task.pre_generate_at.isoformat() if task.pre_generate_at else None,
             "context_messages": context_messages,
             "cron_expression": cron_expression,
+            "output_mode": output,
+            "session_mode": session_mode,
+            "pre_generate": pre_generate,
+            "file_path": file_path,
+            "channel": channel,
             "status": task.status,
             "pre_status": task.pre_status,
             "created_at": task.created_at.isoformat()

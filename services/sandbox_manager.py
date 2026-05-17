@@ -492,6 +492,7 @@ _TOKEN_DB_PATH = "/tmp/feclaw_sandbox_tokens.db"
 def _ensure_token_db():
     """确保 token 数据库表存在"""
     conn = sqlite3.connect(_TOKEN_DB_PATH)
+    conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("CREATE TABLE IF NOT EXISTS sandbox_tokens (token TEXT PRIMARY KEY, agent_hash TEXT)")
     conn.commit()
     conn.close()
@@ -1262,6 +1263,7 @@ class SandboxManager:
                 sandbox_id=sandbox_id
             )
 
+        sandbox_token = None
         try:
             # 4. 确保 sandbox 专属 FUSE 已启动（懒加载，FUSE_ENABLED 时）
             self._ensure_sandbox_fuse()
@@ -1307,7 +1309,8 @@ class SandboxManager:
             if refs:
                 self._release_file_locks(refs, sandbox_id)
             _global_concurrency_limiter.release(sandbox_id)
-            unregister_sandbox_token(sandbox_token)
+            if sandbox_token:
+                unregister_sandbox_token(sandbox_token)
 
     def exec_command(self, command: str, timeout: int = None,
                      parallel_sandbox: bool = False,
@@ -1463,11 +1466,9 @@ class SandboxManager:
         self._fuse_mount_dir = f"/tmp/feclaw-sandbox-{sandbox_id}"
         os.makedirs(self._fuse_mount_dir, exist_ok=True)
 
-        from services.virtual_filesystem import VirtualFileSystem
-        vfs = VirtualFileSystem(user_id=self.user_id, agent_hash=self.agent_hash)
-        from services.vfs_fuse_daemon import VFSFuseDaemon, start_fuse_background as _start_fuse
+        from services.vfs_fuse_daemon import start_fuse_background as _start_fuse
         self._fuse_thread = _start_fuse(
-            vfs, self._fuse_mount_dir, 60,
+            self.vfs, self._fuse_mount_dir, 60,
             cos_prefix="feclaw/", agent_hash=self.agent_hash
         )
         time.sleep(0.3)  # 等待 mount 完成
@@ -1983,6 +1984,7 @@ class SandboxManager:
                 # 回滚所有已获取的锁
                 for acq in acquired:
                     self._file_lock_manager.release(self.user_id, acq, owner)
+                acquired.clear()  # 避免 _release_file_locks 重复释放
                 return locked  # 提前返回，不继续拿了
         
         return []  # 全部成功，返回空列表
