@@ -11,6 +11,8 @@ from fastapi.responses import RedirectResponse, JSONResponse
 from typing import Dict, Any
 import logging
 
+from sqlalchemy import or_
+
 from config import settings
 
 from services.oauth_service import oauth_service
@@ -21,7 +23,10 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/oauth", tags=["OAuth"])
 
 # 存储 state -> session 的临时映射（生产环境应使用 Redis）
+# TODO: 进程内存存储，多 worker 部署需迁移到 Redis/DB
 oauth_states: Dict[str, Dict[str, Any]] = {}
+
+# TODO: 授权码同样存在内存，多 worker 部署需迁移到 DB
 
 STATE_MAX_AGE_SECONDS = 600
 
@@ -93,21 +98,31 @@ async def oauth_callback(
     oauth_states.pop(state, None)
 
     # 用授权码换取 token
-    token_data = await oauth_service.exchange_code_for_token(code)
+    try:
+        token_data = await oauth_service.exchange_code_for_token(code)
+    except Exception as e:
+        logger.error(f"Platform token exchange failed: {e}")
+        raise HTTPException(status_code=502, detail="Platform 认证服务暂时不可用，请稍后重试")
+
     if token_data is None:
         raise HTTPException(status_code=400, detail="Failed to exchange code for token")
 
     # 验证 id_token
     id_token = token_data.get("id_token")
     if id_token:
-        id_payload = oauth_service.verify_platform_jwt(id_token)
+        id_payload = await oauth_service.verify_platform_jwt(id_token)
         if not id_payload:
             raise HTTPException(status_code=400, detail="Invalid id_token signature")
 
     access_token = token_data.get("access_token")
 
     # 获取用户信息
-    user_info = await oauth_service.get_userinfo(access_token)
+    try:
+        user_info = await oauth_service.get_userinfo(access_token)
+    except Exception as e:
+        logger.error(f"Platform userinfo fetch failed: {e}")
+        raise HTTPException(status_code=502, detail="Platform 用户信息服务暂时不可用，请稍后重试")
+
     if user_info is None:
         raise HTTPException(status_code=400, detail="Failed to get user info")
 
@@ -117,22 +132,34 @@ async def oauth_callback(
         platform_user_id = user_info.get("sub") or user_info.get("user_id")
         username = user_info.get("username") or user_info.get("name") or f"platform_{platform_user_id}"
 
-        # 查找是否已有该 Platform 用户
-        # 这里我们用一个简单的方式：username 存储为 platform_user_id
-        user = db.query(User).filter(User.username == username).first()
+        # 优先按 platform_user_id 匹配，再按 username 匹配
+        existing = db.query(User).filter(
+            or_(User.platform_user_id == platform_user_id, User.username == username)
+        ).first()
 
-        if user is None:
+        if existing:
+            # 更新现有用户信息
+            existing.platform_user_id = platform_user_id
+            existing.email = user_info.get("email", existing.email)
+            existing.is_admin = user_info.get("is_admin", False) or username == "admin"
+            db.commit()
+            db.refresh(existing)
+            user = existing
+            logger.info(f"Updated existing user from OAuth: {username}")
+        else:
             # 创建新用户
             # 注意：本地用户不需要密码，因为认证由 Platform 处理
             from utils.auth import generate_salt, hash_password
             salt = generate_salt()
             dummy_password = hash_password(secrets.token_hex(32), salt)
 
+            is_admin = user_info.get("is_admin", False) or username == "admin"
             user = User(
                 username=username,
+                platform_user_id=platform_user_id,
                 password_hash=dummy_password,
                 salt=salt,
-                is_admin=False
+                is_admin=is_admin
             )
             db.add(user)
             db.commit()

@@ -56,7 +56,8 @@ class Settings(BaseSettings):
     OAUTH_PROVIDER_URL: str = "http://localhost:8081"
     OAUTH_CLIENT_ID: str = "feclaw"
     OAUTH_CLIENT_SECRET: str = "feclaw_secret"
-    OAUTH_REDIRECT_URI: str = "http://localhost:8082/api/oauth/callback"
+    OAUTH_REDIRECT_URI: str = "http://localhost:8080/api/oauth/callback"
+    # Feature Flag：设为 True 启用 OAuth，禁止本地注册/登录
     _oauth_enabled: bool = False
 
     @property
@@ -64,7 +65,7 @@ class Settings(BaseSettings):
         return self._oauth_enabled
 
     # Platform JWKS 配置（用于验证 Platform 签发的 JWT）
-    PLATFORM_JWKS_URL: str = "https://localhost:8081/.well-known/jwks.json"
+    PLATFORM_JWKS_URL: str = "http://localhost:8081/.well-known/jwks.json"
 
     # 腾讯云 COS 存储配置
     TENCENT_COS_SECRET_ID: str = ""

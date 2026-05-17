@@ -4,7 +4,6 @@ OAuth Client 服务
 """
 
 import httpx
-import certifi
 from typing import Optional, Dict, Any
 from urllib.parse import urlencode, urljoin
 from jose import jwt
@@ -43,7 +42,7 @@ class OAuthService:
             "client_id": self.client_id,
             "redirect_uri": self.redirect_uri,
             "state": state,
-            "scope": "openid profile"
+            "scope": "openid profile email"
         }
         return f"{self.authorize_url}?{urlencode(params)}"
 
@@ -114,7 +113,7 @@ class OAuthService:
             padding = 0
         return int.from_bytes(urlsafe_b64decode(s + "=" * padding), "big")
 
-    def _fetch_jwks(self) -> Optional[Dict[str, Any]]:
+    async def _fetch_jwks(self) -> Optional[Dict[str, Any]]:
         """获取 JWKS（带缓存，TTL 300 秒）"""
         now = datetime.utcnow()
         if (OAuthService._jwks_cache is not None
@@ -123,16 +122,17 @@ class OAuthService:
             return OAuthService._jwks_cache
 
         try:
-            response = httpx.get(self.jwks_url, timeout=5, verify=certifi.where())
-            response.raise_for_status()
-            OAuthService._jwks_cache = response.json()
-            OAuthService._jwks_cache_time = now
-            return OAuthService._jwks_cache
+            async with httpx.AsyncClient(timeout=10.0, verify=False) as client:
+                response = await client.get(self.jwks_url)
+                response.raise_for_status()
+                OAuthService._jwks_cache = response.json()
+                OAuthService._jwks_cache_time = now
+                return OAuthService._jwks_cache
         except Exception as e:
             logger.error(f"Failed to fetch JWKS: {e}")
             return None
 
-    def verify_platform_jwt(self, token: str) -> Optional[Dict[str, Any]]:
+    async def verify_platform_jwt(self, token: str) -> Optional[Dict[str, Any]]:
         """
         验证 Platform 签发的 JWT（ID Token）
         使用 RS256 + JWKS 公钥验证，无需共享密钥
@@ -146,7 +146,7 @@ class OAuthService:
             kid = unverified_header.get("kid")
 
             # 获取 JWKS
-            jwks = self._fetch_jwks()
+            jwks = await self._fetch_jwks()
             if not jwks:
                 return None
 
@@ -169,13 +169,14 @@ class OAuthService:
                 format=serialization.PublicFormat.SubjectPublicKeyInfo
             )
 
-            # 验证 JWT
+            # 验证 JWT（含 issuer 校验，防止跨颁发者攻击）
             payload = jwt.decode(
                 token,
                 public_pem,
                 algorithms=["RS256"],
                 audience=self.client_id,
-                options={"verify_exp": True}
+                issuer=self.provider_url,
+                options={"verify_exp": True, "verify_aud": True, "verify_iss": True}
             )
             return payload
         except Exception as e:
@@ -187,8 +188,10 @@ class OAuthService:
         根据 Platform 返回的用户信息创建本地 JWT
         用于后续 API 认证
         """
+        user_id = user_info.get("sub")
         payload = {
-            "sub": user_info.get("sub") or user_info.get("user_id"),
+            "sub": str(user_id) if user_id else "",
+            "user_id": user_id,  # get_current_user 依赖此 key
             "username": user_info.get("username") or user_info.get("name"),
             "email": user_info.get("email"),
             "platform_user_id": user_info.get("sub"),

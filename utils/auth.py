@@ -30,6 +30,7 @@ def generate_salt() -> str:
 
 def hash_password(password: str, salt: str) -> str:
     """计算密码哈希"""
+    # TODO: 迁移到 bcrypt，SHA-256 不适合密码存储
     return hashlib.sha256((password + salt).encode()).hexdigest()
 
 
