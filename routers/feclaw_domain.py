@@ -29,9 +29,15 @@ from services.storage_service import storage_service
 
 router = APIRouter(tags=["FeClaw 域名路由"])
 
-# 配置 Jinja2Templates
+# 配置 Jinja2Templates（cache_size=0 防止多线程缓存损坏）
 templates_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "templates")
-templates = Jinja2Templates(directory=templates_dir)
+import jinja2
+_env = jinja2.Environment(
+    loader=jinja2.FileSystemLoader(templates_dir),
+    cache_size=0,
+    autoescape=jinja2.select_autoescape(),
+)
+templates = Jinja2Templates(env=_env)
 
 
 # ==================== 辅助函数 ====================
@@ -382,16 +388,16 @@ async def home(request: Request):
 
     if agent_hash:
         # Agent 子域名：返回 Agent 控制台
-        return templates.TemplateResponse("dashboard.html", {"request": request, "agent_hash": agent_hash})
+        return templates.TemplateResponse(request, "dashboard.html", {"request": request, "agent_hash": agent_hash})
     else:
         # 主域名：返回介绍页
-        return templates.TemplateResponse("index.html", {"request": request})
+        return templates.TemplateResponse(request, "index.html", {"request": request})
 
 
 @router.get("/login", response_class=HTMLResponse)
 async def login_page(request: Request):
     """登录页面（新 UI）"""
-    return templates.TemplateResponse("login.html", {
+    return templates.TemplateResponse(request, "login.html", {
         "request": request,
         "oauth_login_url": "/api/oauth/login",
         "oauth_register_url": "https://platform.firstentrance.net/register",
@@ -401,7 +407,7 @@ async def login_page(request: Request):
 @router.get("/initialize", response_class=HTMLResponse)
 async def initialize_page(request: Request):
     """初始化页面（新 UI）"""
-    return templates.TemplateResponse("initialize.html", {"request": request})
+    return templates.TemplateResponse(request, "initialize.html", {"request": request})
 
 
 @router.get("/dashboard", response_class=HTMLResponse)
@@ -409,26 +415,26 @@ async def dashboard_page(request: Request):
     """控制台页面（新 UI）"""
     host = request.headers.get("host", "")
     agent_hash = extract_hash_from_host(host)
-    return templates.TemplateResponse("dashboard.html", {"request": request, "agent_hash": agent_hash})
+    return templates.TemplateResponse(request, "dashboard.html", {"request": request, "agent_hash": agent_hash})
 
 
 @router.get("/files", response_class=HTMLResponse)
 @router.get("/files/", response_class=HTMLResponse)
 async def files_page(request: Request, path: str = ""):
     """文件管理页面（新 UI）"""
-    return templates.TemplateResponse("files.html", {"request": request})
+    return templates.TemplateResponse(request, "files.html", {"request": request})
 
 
 @router.get("/chat", response_class=HTMLResponse)
 async def chat_page(request: Request):
     """聊天页面（新 UI）"""
-    return templates.TemplateResponse("chat.html", {"request": request})
+    return templates.TemplateResponse(request, "chat.html", {"request": request})
 
 
 @router.get("/settings", response_class=HTMLResponse)
 async def settings_page(request: Request):
     """设置页面（新 UI）"""
-    return templates.TemplateResponse("settings.html", {"request": request})
+    return templates.TemplateResponse(request, "settings.html", {"request": request})
 
 
 
