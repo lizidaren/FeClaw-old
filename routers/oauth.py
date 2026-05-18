@@ -72,7 +72,8 @@ async def oauth_login(request: Request):
     # 生成授权 URL
     authorize_url = oauth_service.get_authorize_url(state)
 
-    logger.info(f"OAuth login initiated, state={state}")
+    logger.warning(f"OAuth login initiated, state={state[:20]}...")
+    logger.warning(f"States in dict: {len(oauth_states)} states")
 
     return RedirectResponse(url=authorize_url)
 
@@ -92,6 +93,7 @@ async def oauth_callback(
     # 验证 state
     session_data = oauth_states.get(state)
     if session_data is None:
+        logger.warning(f"OAuth callback: state not found. Received state={state[:20]}..., available states={list(oauth_states.keys())[:3]}")
         raise HTTPException(status_code=400, detail="Invalid state parameter")
 
     # 清理 state

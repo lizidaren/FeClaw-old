@@ -27,8 +27,10 @@
 </head>
 <body>
     <!-- 内测提示横幅 -->
-    <div style="background:linear-gradient(90deg,#667eea,#764ba2);color:#fff;text-align:center;padding:8px;font-size:14px;position:fixed;top:0;left:0;right:0;z-index:9999;">
+    <div id="betaBanner" style="background:linear-gradient(90deg,#667eea,#764ba2);color:#fff;text-align:center;padding:8px;font-size:14px;position:fixed;top:0;left:0;right:0;z-index:9999;">
         🔬 FeClaw 当前处于<strong>内测阶段</strong>，功能可能不稳定，欢迎反馈问题！
+        <button onclick="document.getElementById('betaBanner').style.display='none'"
+                style="position:absolute;right:8px;top:50%;transform:translateY(-50%);background:none;border:none;color:#fff;cursor:pointer;font-size:18px;">✕</button>
     </div>
     <div style="height:36px;"></div> <!-- 为横幅留出空间 -->
     <div class="page page-enter">
@@ -89,7 +91,7 @@
                             </div>
                             <span class="text-muted">总对话</span>
                         </div>
-                        <p class="text-primary text-3xl font-bold">1,234</p>
+                        <p id="stat-conversations" class="text-primary text-3xl font-bold">--</p>
                         <div class="progress mt-md">
                             <div class="progress-bar" style="width: 75%;"></div>
                         </div>
@@ -106,7 +108,7 @@
                             </div>
                             <span class="text-muted">Token 使用</span>
                         </div>
-                        <p class="text-primary text-3xl font-bold">45.2M</p>
+                        <p id="stat-tokens" class="text-primary text-3xl font-bold">--</p>
                         <div class="progress mt-md">
                             <div class="progress-bar" style="width: 45%; background: linear-gradient(90deg, var(--accent-green), var(--accent-blue));"></div>
                         </div>
@@ -125,7 +127,7 @@
                             </div>
                             <span class="text-muted">活跃 Agent</span>
                         </div>
-                        <p class="text-primary text-3xl font-bold">5</p>
+                        <p id="stat-agents" class="text-primary text-3xl font-bold">--</p>
                         <p class="text-hint mt-md" style="font-size: var(--text-xs);">3 个空闲 · 2 个运行</p>
                     </div>
 
@@ -139,7 +141,7 @@
                             </div>
                             <span class="text-muted">文件存储</span>
                         </div>
-                        <p class="text-primary text-3xl font-bold">12.5 MB</p>
+                        <p id="stat-storage" class="text-primary text-3xl font-bold">--</p>
                         <p class="text-hint mt-md" style="font-size: var(--text-xs);">24 个文件 · 8 个目录</p>
                     </div>
                     <!-- END TODO: 统计数据占位 -->
@@ -384,5 +386,22 @@
             </div>
         </footer>
     </div>
+    <script>
+        async function loadDashboard() {
+            const token = localStorage.getItem('feclaw_jwt');
+            try {
+                const resp = await fetch('/api/agent/status', {
+                    headers: { 'Authorization': `Bearer ${token}` }
+                });
+                const data = await resp.json();
+                document.getElementById('stat-conversations').textContent = data.conversations || '--';
+                document.getElementById('stat-tokens').textContent = data.tokens || '--';
+                document.getElementById('stat-agents').textContent = data.agents || '--';
+            } catch(e) {
+                console.log('Dashboard data unavailable');
+            }
+        }
+        loadDashboard();
+    </script>
 </body>
 </html>

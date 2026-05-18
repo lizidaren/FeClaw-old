@@ -14,12 +14,15 @@ FeClaw 域名专用路由
 所有路由都是简化路径，不带 /api/v0.2/feclaw 前缀。
 """
 
+import logging
 from typing import Optional
 from fastapi import APIRouter, Request, Header
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 import os
+
+logger = logging.getLogger(__name__)
 
 from services.totp_service import TOTPService
 from models.database import SessionLocal
@@ -382,6 +385,7 @@ async def get_sts_credential(authorization: Optional[str] = Header(None)):
 async def home(request: Request):
     """主页 - 根据域名返回不同页面"""
     host = request.headers.get("host", "")
+    logger.info(f"Home page request: host={host}")
 
     # 判断是否为 Agent 子域名（如 5178.feclaw.chat）
     agent_hash = extract_hash_from_host(host)

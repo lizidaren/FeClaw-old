@@ -12,11 +12,30 @@
     <link rel="stylesheet" href="/static/css/animations.css">
     <link rel="stylesheet" href="/static/css/responsive.css">
     <link rel="stylesheet" href="/static/css/themes.css">
+    <script src="/static/js/auth.js"></script>
+    <script>
+        // 检查 URL 中是否有 OAuth 回调带来的 token 并保存
+        (function() {
+            var params = new URLSearchParams(window.location.search);
+            var token = params.get('token');
+            if (token) {
+                localStorage.setItem('feclaw_jwt', token);
+                // 清除 URL 中的 token
+                params.delete('token');
+                var newUrl = window.location.pathname + (params.toString() ? '?' + params.toString() : '');
+                window.history.replaceState({}, '', newUrl);
+                // 跳转到控制台
+                window.location.href = '/dashboard';
+            }
+        })();
+    </script>
 </head>
 <body>
     <!-- 内测提示横幅 -->
-    <div style="background:linear-gradient(90deg,#667eea,#764ba2);color:#fff;text-align:center;padding:8px;font-size:14px;position:fixed;top:0;left:0;right:0;z-index:9999;">
+    <div id="betaBanner" style="background:linear-gradient(90deg,#667eea,#764ba2);color:#fff;text-align:center;padding:8px;font-size:14px;position:fixed;top:0;left:0;right:0;z-index:9999;">
         🔬 FeClaw 当前处于<strong>内测阶段</strong>，功能可能不稳定，欢迎反馈问题！
+        <button onclick="document.getElementById('betaBanner').style.display='none'"
+                style="position:absolute;right:8px;top:50%;transform:translateY(-50%);background:none;border:none;color:#fff;cursor:pointer;font-size:18px;">✕</button>
     </div>
     <div style="height:36px;"></div>
     <div class="page page-enter">
