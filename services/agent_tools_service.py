@@ -1624,10 +1624,11 @@ class AgentToolsService:
 
         return f"权限请求: Agent 需要访问 {path}。当前默认权限: {default_perm}。原因: {reason}"
 
-    # TODO: 潜在风险点 — Agent 可通过此工具自我授权文件权限，绕过用户审批
-    # 当前已禁用，如需恢复需加入用户确认机制（如 WebSocket 交互式审批）
-    def file_permission_grant(self, path: str, permission: str) -> str:
-        return "Error: 文件权限修改功能已被禁用（安全原因），请联系管理员。"
+    # file_permission_grant 已注释掉 — Agent 不可见，防止自我授权绕过用户审批
+    # 如需恢复需加入用户确认机制（如 WebSocket 交互式审批）
+    # def file_permission_grant(self, path: str, permission: str) -> str:
+    #     """设置文件权限"""
+    #     ...
 
     @tool(description="列出所有文件权限设置", category="agent")
     def file_permission_list(self) -> str:
