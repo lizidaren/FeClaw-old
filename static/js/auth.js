@@ -25,6 +25,17 @@ const Auth = {
    * @returns {Promise<boolean>} 是否已认证
    */
   async checkAuthBeforeRender() {
+    // 0. 先检查 URL 参数中的 token（OAuth 回调或分享链接携带）
+    const urlParams = new URLSearchParams(window.location.search);
+    const urlToken = urlParams.get('token');
+    if (urlToken) {
+      this.setToken(urlToken);
+      // 清除 URL 中的 token 参数，避免泄露
+      urlParams.delete('token');
+      const newUrl = window.location.pathname + (urlParams.toString() ? '?' + urlParams.toString() : '');
+      window.history.replaceState({}, '', newUrl);
+    }
+
     const token = this.getToken();
     const expiresAt = localStorage.getItem(this.EXPIRES_KEY);
 
