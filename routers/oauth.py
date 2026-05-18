@@ -50,7 +50,7 @@ def _is_safe_redirect(url: str) -> str:
     parsed = urlparse(url)
     if not parsed.netloc:
         return url
-    allowed_hosts = {'localhost', '127.0.0.1', '::1', 'feclaw.chat', 'firstentrance.net', 'app.firstentrance.net'}
+    allowed_hosts = {'localhost', '127.0.0.1', '::1', 'feclaw.chat', 'firstentrance.net', 'app.firstentrance.net', 'feclaw.lizidaren.cn'}
     if parsed.netloc.split(':')[0] in allowed_hosts:
         return url
     return '/'

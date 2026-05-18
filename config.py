@@ -77,6 +77,7 @@ class Settings(BaseSettings):
 
     # FeClaw 域名配置
     FECLAW_DOMAIN: str = "feclaw.chat"
+    FECLAW_CDN_DOMAIN: str = "feclaw.lizidaren.cn"
     FECLAW_API_DOMAIN: str = "api.feclaw.chat"
     FECLAW_STATIC_DOMAIN: str = "static.feclaw.chat"
 

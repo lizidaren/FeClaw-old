@@ -3171,7 +3171,7 @@ class AgentToolsService:
             
             return f"""Code: {code}
 过期时间: {expire.strftime("%Y-%m-%d %H:%M:%S")}
-面板链接: https://{agent.hash}.feclaw.lizidaren.cn/login?totp={code}
+面板链接: https://{agent.hash}.{settings.FECLAW_CDN_DOMAIN}/login?totp={code}
 
 以上输出具有强时效性，务必在下次重新调用此工具，以获得最新结果"""
         finally:
