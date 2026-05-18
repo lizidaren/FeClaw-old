@@ -503,6 +503,16 @@ class AgentToolsService:
         """执行 bash 命令（委托给 VirtualFileSystem 或 Python 沙箱）"""
         stripped = command.strip()
 
+        # 强制白名单检查：提取命令名并验证
+        cmd_parts = stripped.split()
+        if cmd_parts:
+            cmd_name = cmd_parts[0]
+            # 处理管道和重定向前的命令名
+            if cmd_name in ("python3", "python") or stripped.startswith("python3 ") or stripped.startswith("python "):
+                pass  # Python 命令单独处理
+            elif cmd_name not in ALLOWED_BASH_COMMANDS:
+                return f"Error: 命令 '{cmd_name}' 不在允许的白名单中。允许的命令: {', '.join(sorted(ALLOWED_BASH_COMMANDS))} | python3"
+
         # 检测 Python 命令（直接开头）
         if stripped.startswith("python3 ") or stripped.startswith("python ") or stripped == "python3" or stripped == "python":
             return self._exec_python(stripped)
@@ -1593,6 +1603,7 @@ class AgentToolsService:
 
     # ========== 权限工具 ==========
 
+    @tool(description="查询文件权限状态", category="agent")
     def file_permission_ask(self, path: str, reason: str = "") -> str:
         """
         Agent 请求文件权限（告知用户需要什么权限）
@@ -1613,26 +1624,12 @@ class AgentToolsService:
 
         return f"权限请求: Agent 需要访问 {path}。当前默认权限: {default_perm}。原因: {reason}"
 
+    # TODO: 潜在风险点 — Agent 可通过此工具自我授权文件权限，绕过用户审批
+    # 当前已禁用，如需恢复需加入用户确认机制（如 WebSocket 交互式审批）
     def file_permission_grant(self, path: str, permission: str) -> str:
-        """
-        设置文件权限（Agent 调用此工具让用户授予权限）
+        return "Error: 文件权限修改功能已被禁用（安全原因），请联系管理员。"
 
-        Args:
-            path: 文件路径
-            permission: 权限 ("read" | "write" | "readwrite" | "none")
-
-        Returns:
-            设置结果
-        """
-        if not Permission.is_valid(permission):
-            return f"Error: 无效权限 {permission}，可用: read/write/readwrite/none"
-
-        success = self._perm_service.grant_permission(path, permission)
-        if success:
-            return f"OK: 已设置 {path} 权限为 {permission}"
-        else:
-            return f"Error: 设置权限失败"
-
+    @tool(description="列出所有文件权限设置", category="agent")
     def file_permission_list(self) -> str:
         """
         列出当前用户的所有文件权限设置
@@ -2866,6 +2863,8 @@ class AgentToolsService:
             if not system_prompt:
                 return f"Error: Unknown preset_role '{preset_role}'. Available: code_review, data_analysis, content_creation, math_solver, debug_assistant, architecture"
         elif custom_system_prompt:
+            if len(custom_system_prompt) > 2000:
+                return f"Error: custom_system_prompt 长度超过限制（最大 2000 字符，当前 {len(custom_system_prompt)} 字符）"
             system_prompt = custom_system_prompt
         else:
             system_prompt = """你是一个视觉分析助手。你会收到一个任务描述和可选的图片。
@@ -3066,6 +3065,7 @@ class AgentToolsService:
         logger.error(f"[SPAWN_SUBAGENT] Exception: {error_msg}", exc_info=True)
         return error_msg
 
+    @tool(description="读取子Agent的完整执行日志", category="agent")
     def read_subagent_log(self, log_path: str) -> str:
         """
         读取子代理的完整执行日志

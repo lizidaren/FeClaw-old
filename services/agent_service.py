@@ -126,22 +126,27 @@ class AgentService:
             tool_calls = None
             full_content = ""
             
-            async for event in llm_service.chat_with_tools_stream(
-                messages=working_messages,
-                provider=settings.AGENT_LLM_PROVIDER,
-                model=settings.AGENT_LLM_MODEL,
-                tools=tool_definitions
-            ):
-                if event["type"] == "token":
-                    # 流式输出文本片段
-                    full_content += event["content"]
-                    yield Step(step_type="token", content=event["content"])
-                
-                elif event["type"] == "done":
-                    # 流结束，获取完整信息
-                    tool_calls = event.get("tool_calls")
-                    full_content = event.get("content", full_content)
-            
+            try:
+                async for event in llm_service.chat_with_tools_stream(
+                    messages=working_messages,
+                    provider=settings.AGENT_LLM_PROVIDER,
+                    model=settings.AGENT_LLM_MODEL,
+                    tools=tool_definitions
+                ):
+                    if event["type"] == "token":
+                        # 流式输出文本片段
+                        full_content += event["content"]
+                        yield Step(step_type="token", content=event["content"])
+
+                    elif event["type"] == "done":
+                        # 流结束，获取完整信息
+                        tool_calls = event.get("tool_calls")
+                        full_content = event.get("content", full_content)
+            except Exception as e:
+                logger.error(f"[AgentService] LLM API 调用失败: {e}", exc_info=True)
+                yield Step(step_type="error", content=f"LLM API 调用失败: {e}")
+                return
+
             if not tool_calls:
                 # 没有工具调用，流式输出已完成，返回
                 return
@@ -170,8 +175,16 @@ class AgentService:
                 args_str = tc["function"]["arguments"]
                 try:
                     args = json.loads(args_str)
-                except json.JSONDecodeError:
-                    args = {}
+                except json.JSONDecodeError as e:
+                    error_msg = f"Error: tool_calls 参数 JSON 解析失败: {e}。原始参数: {args_str[:500]}"
+                    logger.error(f"[AgentService] {error_msg}")
+                    working_messages.append({
+                        "role": "tool",
+                        "tool_call_id": tc["id"],
+                        "name": func_name,
+                        "content": error_msg
+                    })
+                    continue
 
                 # 执行工具（带超时控制）
                 try:
