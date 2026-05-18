@@ -277,16 +277,22 @@ def process_data(items):
 
             msgDiv.className = isUser ? 'flex justify-end' : 'flex justify-start';
 
-            let innerHTML;
-            if (isSystem) {
-                innerHTML = `<div class="glass-card glass-card-sm"><p class="text-muted">${content}</p></div>`;
-            } else if (isUser) {
-                innerHTML = `<div class="glass-card glass-card-sm max-w-70"><p class="text-primary">${content}</p></div>`;
-            } else {
-                innerHTML = `<div class="glass-card glass-card-sm max-w-70" id="ai-msg-last"><p class="text-secondary">${content}</p></div>`;
+            const card = document.createElement('div');
+            card.className = 'glass-card glass-card-sm';
+            if (!isSystem) {
+                card.classList.add('max-w-70');
             }
 
-            msgDiv.innerHTML = innerHTML;
+            const p = document.createElement('p');
+            p.className = isSystem ? 'text-muted' : (isUser ? 'text-primary' : 'text-secondary');
+            p.textContent = content;
+
+            if (!isSystem && !isUser) {
+                card.id = 'ai-msg-last';
+            }
+
+            card.appendChild(p);
+            msgDiv.appendChild(card);
             container.appendChild(msgDiv);
             container.scrollTop = container.scrollHeight;
         }
@@ -343,6 +349,7 @@ def process_data(items):
                 const decoder = new TextDecoder();
                 let aiMessage = '';
                 let currentEvent = 'message';
+                let buffer = '';
 
                 // 预先创建 AI 消息占位
                 addMessage('ai', '');
@@ -350,19 +357,47 @@ def process_data(items):
                 while (true) {
                     const { done, value } = await reader.read();
                     if (done) break;
-                    const text = decoder.decode(value, { stream: true });
-                    const lines = text.split('\n');
+                    buffer += decoder.decode(value, { stream: true });
+
+                    // 按 \n\n 分隔事件边界
+                    const parts = buffer.split('\n\n');
+                    // 最后一部分可能不完整，留在 buffer 中
+                    buffer = parts.pop();
+
+                    for (const part of parts) {
+                        const lines = part.split('\n');
+                        for (const line of lines) {
+                            if (line.startsWith('event: ')) {
+                                currentEvent = line.slice(7).trim();
+                            } else if (line.startsWith('data: ')) {
+                                try {
+                                    const data = JSON.parse(line.slice(6));
+                                    if (currentEvent === 'token') {
+                                        const content = data.content || '';
+                                        aiMessage += content;
+                                        updateLastMessage(aiMessage);
+                                    } else if (currentEvent === 'done') {
+                                        hideLoading();
+                                    } else if (currentEvent === 'error') {
+                                        hideLoading();
+                                        addMessage('system', data.content || '服务器错误');
+                                    }
+                                } catch(e) {}
+                            }
+                        }
+                    }
+                }
+
+                // 处理流结束后 buffer 中剩余的最后一个事件
+                if (buffer.trim()) {
+                    const lines = buffer.split('\n');
                     for (const line of lines) {
                         if (line.startsWith('event: ')) {
                             currentEvent = line.slice(7).trim();
                         } else if (line.startsWith('data: ')) {
                             try {
                                 const data = JSON.parse(line.slice(6));
-                                if (currentEvent === 'token') {
-                                    const content = data.content || '';
-                                    aiMessage += content;
-                                    updateLastMessage(aiMessage);
-                                } else if (currentEvent === 'done') {
+                                if (currentEvent === 'done') {
                                     hideLoading();
                                 } else if (currentEvent === 'error') {
                                     hideLoading();
@@ -372,6 +407,7 @@ def process_data(items):
                         }
                     }
                 }
+
                 hideLoading();
             } catch(e) {
                 hideLoading();

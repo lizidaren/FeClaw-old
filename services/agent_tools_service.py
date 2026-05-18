@@ -3124,7 +3124,8 @@ class AgentToolsService:
             mode=mode,
             password=password,
             user_id=self.user_id,
-            expires_hours=24 * 7  # 默认7天过期
+            expires_hours=24 * 7,  # 默认7天过期
+            agent_hash=self.agent_hash,
         )
 
         if result is None:

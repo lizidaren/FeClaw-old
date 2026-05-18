@@ -1,5 +1,6 @@
 """
 分享链接服务 - 创建安全的文件分享链接
+token 使用 share_hash 引用路径，不在 token 中暴露 vfs_path 明文
 """
 import hashlib
 import hmac
@@ -7,6 +8,7 @@ import json
 import time
 import base64
 import logging
+from datetime import datetime
 from typing import Optional
 from config import settings
 
@@ -16,16 +18,23 @@ logger = logging.getLogger(__name__)
 _SHARE_SECRET = hashlib.sha256(f"share:{settings.JWT_SECRET}".encode()).digest()
 
 
-def _encode_share_token(vfs_path: str, expires_at: int) -> str:
-    """编码分享 token：base64(expires_at|path|signature)"""
-    payload = f"{expires_at}|{vfs_path}"
+def _compute_share_hash(vfs_path: str) -> str:
+    """计算 vfs_path 的 HMAC 引用标识（不暴露路径明文）"""
+    return hmac.new(_SHARE_SECRET, vfs_path.encode(), hashlib.sha256).hexdigest()[:16]
+
+
+def _encode_share_token(share_hash: str, expires_at: int) -> str:
+    """编码分享 token：base64(expires_at|share_hash|signature)"""
+    payload = f"{expires_at}|{share_hash}"
     sig = hmac.new(_SHARE_SECRET, payload.encode(), hashlib.sha256).hexdigest()[:16]
-    token = f"{expires_at}|{vfs_path}|{sig}"
+    token = f"{expires_at}|{share_hash}|{sig}"
     return base64.urlsafe_b64encode(token.encode()).decode().rstrip("=")
 
 
-def decode_share_token(token: str) -> Optional[str]:
-    """解码分享 token，验证签名和过期时间，返回 vfs_path 或 None"""
+def decode_share_token(token: str, db=None) -> Optional[str]:
+    """解码分享 token，验证签名和过期时间，从 DB 查 vfs_path 或返回 None"""
+    from models.database import ShareMapping, SessionLocal
+
     try:
         # 补齐 base64 padding
         padding = 4 - len(token) % 4
@@ -35,7 +44,7 @@ def decode_share_token(token: str) -> Optional[str]:
         parts = raw.rsplit("|", 2)
         if len(parts) != 3:
             return None
-        expires_at_str, vfs_path, sig = parts
+        expires_at_str, share_hash, sig = parts
         expires_at = int(expires_at_str)
 
         # 校验过期
@@ -43,12 +52,26 @@ def decode_share_token(token: str) -> Optional[str]:
             return None
 
         # 校验签名
-        payload = f"{expires_at}|{vfs_path}"
+        payload = f"{expires_at}|{share_hash}"
         expected_sig = hmac.new(_SHARE_SECRET, payload.encode(), hashlib.sha256).hexdigest()[:16]
         if not hmac.compare_digest(sig, expected_sig):
             return None
 
-        return vfs_path
+        # 从 DB 查找 vfs_path（share_hash 为 HMAC 引用，不暴露路径明文）
+        should_close = db is None
+        if db is None:
+            db = SessionLocal()
+        try:
+            mapping = db.query(ShareMapping).filter(
+                ShareMapping.share_hash == share_hash
+            ).first()
+            if mapping:
+                return mapping.vfs_path
+        finally:
+            if should_close:
+                db.close()
+
+        return None
     except Exception:
         return None
 
@@ -59,6 +82,8 @@ def create_share_link(
     password: Optional[str] = None,
     user_id: Optional[str] = None,
     expires_hours: int = 168,
+    agent_hash: Optional[str] = None,
+    db=None,
 ) -> Optional[dict]:
     """
     创建文件分享链接
@@ -66,22 +91,48 @@ def create_share_link(
     Args:
         vfs_path: VFS 文件路径
         mode: "share" 生成 token 链接, "path" 直接路径映射
-        password: 可选密码保护（预留）
-        user_id: 用户 ID（预留）
+        password: 可选密码保护
+        user_id: 用户 ID
         expires_hours: 过期时间（小时）
+        agent_hash: Agent 的 4 位 hash
+        db: 数据库会话（可选，不传则自动创建）
 
     Returns:
         {"url": "..."} 或 None
     """
+    from models.database import ShareMapping, SessionLocal
+
     try:
         if mode == "path":
             url = f"https://{settings.FECLAW_STATIC_DOMAIN}/share/{vfs_path.lstrip('/')}"
             return {"url": url}
 
-        # share 模式：签名 token 链接
+        # share 模式：用 share_hash 引用 vfs_path，不暴露路径明文
         expires_at = int(time.time()) + expires_hours * 3600
-        token = _encode_share_token(vfs_path, expires_at)
+        share_hash = _compute_share_hash(vfs_path)
+        token = _encode_share_token(share_hash, expires_at)
         url = f"https://{settings.FECLAW_DOMAIN}/share/{token}"
+
+        # 持久化 share_hash → vfs_path 映射到 DB
+        should_close = db is None
+        if db is None:
+            db = SessionLocal()
+        try:
+            mapping = ShareMapping(
+                user_id=user_id or "",
+                agent_hash=agent_hash or "",
+                vfs_path=vfs_path,
+                share_hash=share_hash,
+                mode=mode,
+                password=password,
+                created_at=datetime.utcnow(),
+                expires_at=datetime.utcfromtimestamp(expires_at),
+            )
+            db.add(mapping)
+            db.commit()
+        finally:
+            if should_close:
+                db.close()
 
         if password:
             logger.info(f"Share link with password created for {vfs_path} by {user_id}")

@@ -29,7 +29,19 @@ const Auth = {
     const urlParams = new URLSearchParams(window.location.search);
     const urlToken = urlParams.get('token');
     if (urlToken) {
-      this.setToken(urlToken);
+      // 验证 token 有效性后再存储（防止 JWT 注入）
+      // 使用原始 fetch 绕过 Auth.fetch 拦截，避免 Authorization 头被覆盖
+      const _fetch = window._originalFetch || window.fetch;
+      try {
+        const resp = await _fetch(`${this.API_BASE}/me`, {
+          headers: { 'Authorization': `Bearer ${urlToken}` }
+        });
+        if (resp.ok) {
+          this.setToken(urlToken);
+        }
+      } catch(e) {
+        // 网络错误，丢弃未验证的 token
+      }
       // 清除 URL 中的 token 参数，避免泄露
       urlParams.delete('token');
       const newUrl = window.location.pathname + (urlParams.toString() ? '?' + urlParams.toString() : '');

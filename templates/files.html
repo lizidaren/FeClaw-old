@@ -294,7 +294,14 @@
                     statsCards[2].textContent = dirCount + ' 个';
                 }
             } catch(e) {
-                tbody.innerHTML = '<tr><td colspan="4" class="p-md text-center text-muted">加载失败: ' + e.message + '</td></tr>';
+                var tr = document.createElement('tr');
+                var td = document.createElement('td');
+                td.colSpan = 4;
+                td.className = 'p-md text-center text-muted';
+                td.textContent = '加载失败: ' + e.message;
+                tr.appendChild(td);
+                tbody.innerHTML = '';
+                tbody.appendChild(tr);
             }
         }
 

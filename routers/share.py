@@ -1,9 +1,11 @@
 """
 分享链接路由 - 解析分享 token 并重定向/提供文件
 """
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Depends
 from fastapi.responses import RedirectResponse, FileResponse
+from sqlalchemy.orm import Session
 from services.share_service import decode_share_token
+from models.database import get_db
 from config import settings
 import os
 
@@ -11,11 +13,11 @@ router = APIRouter(tags=["share"])
 
 
 @router.get("/share/{token}")
-async def resolve_share(token: str):
+async def resolve_share(token: str, db: Session = Depends(get_db)):
     """
     解析分享链接 token，返回文件或重定向
     """
-    vfs_path = decode_share_token(token)
+    vfs_path = decode_share_token(token, db=db)
     if not vfs_path:
         raise HTTPException(status_code=404, detail="分享链接无效或已过期")
 
