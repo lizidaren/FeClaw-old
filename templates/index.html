@@ -30,6 +30,8 @@
                     });
                     if (resp.ok) {
                         localStorage.setItem('feclaw_jwt', token);
+                        // 同时设置 cookie，供服务端页面路由认证使用
+                        document.cookie = 'feclaw_jwt=' + token + '; path=/; SameSite=Lax; max-age=' + (60*60*24*7);
                         // 跳转到控制台
                         window.location.href = '/dashboard';
                     }

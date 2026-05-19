@@ -342,11 +342,15 @@ const Auth = {
 
   setToken(token) {
     localStorage.setItem(this.JWT_KEY, token);
+    // 同时设置 cookie，供服务端页面路由认证使用
+    document.cookie = `feclaw_jwt=${token}; path=/; SameSite=Lax; max-age=${60*60*24*7}`;
   },
 
   clearToken() {
     localStorage.removeItem(this.JWT_KEY);
     localStorage.removeItem(this.USER_KEY);
+    // 清除 cookie
+    document.cookie = 'feclaw_jwt=; path=/; max-age=0';
   },
 
   // ========== User 信息管理 ==========

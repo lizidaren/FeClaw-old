@@ -16,8 +16,8 @@ FeClaw 域名专用路由
 
 import logging
 from typing import Optional
-from fastapi import APIRouter, Request, Header
-from fastapi.responses import HTMLResponse
+from fastapi import APIRouter, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 from sqlalchemy import func
@@ -90,19 +90,35 @@ def get_agent_info(agent_hash: str) -> Optional[dict]:
         db.close()
 
 
-async def get_user_from_jwt(authorization: Optional[str] = Header(None)) -> str:
-    """从 JWT 获取用户 ID"""
-    if not authorization or not authorization.startswith("Bearer "):
+def _get_token_from_request(request: Request) -> Optional[str]:
+    """从请求中提取 JWT token（优先 Authorization header，其次 cookie）"""
+    auth_header = request.headers.get("Authorization", "")
+    if auth_header.startswith("Bearer "):
+        return auth_header[7:]
+    return request.cookies.get("feclaw_jwt")
+
+
+async def get_user_from_jwt(request: Request) -> str:
+    """从 JWT 获取用户 ID（支持 Authorization header 和 cookie）"""
+    token = _get_token_from_request(request)
+    if not token:
         from fastapi import HTTPException
         raise HTTPException(status_code=401, detail="Missing or invalid Authorization header")
-    
-    token = authorization[7:]
+
     result = TOTPService.verify_jwt(token)
     if not result:
         from fastapi import HTTPException
         raise HTTPException(status_code=401, detail="Invalid or expired token")
-    
+
     return result["user_id"]
+
+
+async def get_user_for_page(request: Request) -> Optional[str]:
+    """页面路由认证：从 JWT 获取用户 ID，失败返回 None（由路由决定重定向）"""
+    try:
+        return await get_user_from_jwt(request)
+    except Exception:
+        return None
 
 
 # ==================== API 路由 ====================
@@ -153,9 +169,9 @@ async def verify_totp(request: TOTPVerifyRequest):
 
 
 @router.get("/api/agent/info", response_model=AgentInfoResponse)
-async def get_agent_info_api(agent_hash: str, authorization: Optional[str] = Header(None)):
+async def get_agent_info_api(agent_hash: str, request: Request):
     """获取 Agent 信息（JWT 鉴权）"""
-    user_id = await get_user_from_jwt(authorization)
+    user_id = await get_user_from_jwt(request)
     
     # 验证用户有权访问该 Agent
     info = get_agent_info(agent_hash)
@@ -172,9 +188,9 @@ async def get_agent_info_api(agent_hash: str, authorization: Optional[str] = Hea
 
 
 @router.get("/api/files", response_model=FileListResponse)
-async def list_files(path: str = "", authorization: Optional[str] = Header(None)):
+async def list_files(request: Request, path: str = ""):
     """列出工作区文件（JWT 鉴权）"""
-    user_id = await get_user_from_jwt(authorization)
+    user_id = await get_user_from_jwt(request)
     
     # 使用 storage_service 直接列出（根目录是 feclaw/user_workspaces/{user_id}/）
     prefix = f"feclaw/user_workspaces/{user_id}/{path}".rstrip("/")
@@ -235,9 +251,9 @@ class FileUpdateRequest(PydanticModel):
 
 
 @router.get("/api/file", response_model=FileContentResponse)
-async def get_file(path: str, authorization: Optional[str] = Header(None)):
+async def get_file(path: str, request: Request):
     """获取文件内容"""
-    user_id = await get_user_from_jwt(authorization)
+    user_id = await get_user_from_jwt(request)
     
     # 构建完整路径（根目录是 feclaw/user_workspaces/{user_id}/）
     full_path = f"feclaw/user_workspaces/{user_id}/{path}"
@@ -256,24 +272,24 @@ async def get_file(path: str, authorization: Optional[str] = Header(None)):
 
 
 @router.put("/api/file")
-async def update_file(path: str, request: FileUpdateRequest, authorization: Optional[str] = Header(None)) -> dict:
+async def update_file(path: str, body: FileUpdateRequest, req: Request) -> dict:
     """更新文件内容"""
-    user_id = await get_user_from_jwt(authorization)
+    user_id = await get_user_from_jwt(req)
     
     # 构建完整路径（根目录是 feclaw/user_workspaces/{user_id}/）
     full_path = f"feclaw/user_workspaces/{user_id}/{path}"
     
     # 写入文件
-    content_bytes = request.content.encode('utf-8')
+    content_bytes = body.content.encode('utf-8')
     storage_service.put_object(full_path, content_bytes)
-    
+
     return {"status": "success", "path": path, "size": len(content_bytes)}
 
 
 @router.delete("/api/file")
-async def delete_file(path: str, authorization: Optional[str] = Header(None)) -> dict:
+async def delete_file(path: str, request: Request) -> dict:
     """删除文件"""
-    user_id = await get_user_from_jwt(authorization)
+    user_id = await get_user_from_jwt(request)
 
     # 构建完整路径（根目录是 feclaw/user_workspaces/{user_id}/）
     full_path = f"feclaw/user_workspaces/{user_id}/{path}"
@@ -301,37 +317,37 @@ class SignedUrlResponse(PydanticModel):
     method: str  # "PUT" | "GET"
 
 @router.post("/api/file/signed-url", response_model=SignedUrlResponse)
-async def get_signed_url(request: SignedUrlRequest, authorization: Optional[str] = Header(None)):
+async def get_signed_url(body: SignedUrlRequest, req: Request):
     """
     生成签名 URL（前端直接操作 COS）
 
     Args:
-        request: {path, operation, expires}
-        authorization: JWT token
+        body: {path, operation, expires}
+        req: FastAPI Request
 
     Returns:
         {url, path, expires_at, method}
     """
-    user_id = await get_user_from_jwt(authorization)
+    user_id = await get_user_from_jwt(req)
 
     # 构建完整路径
-    full_path = f"feclaw/user_workspaces/{user_id}/{request.path}"
+    full_path = f"feclaw/user_workspaces/{user_id}/{body.path}"
 
     # 安全检查：确保路径在用户工作区内
-    if ".." in request.path or request.path.startswith("/"):
+    if ".." in body.path or body.path.startswith("/"):
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="Invalid path")
 
-    if request.operation == "upload":
+    if body.operation == "upload":
         # 上传签名 URL（PUT）
-        signed_url = storage_service.generate_presigned_put_url(full_path, request.expires)
+        signed_url = storage_service.generate_presigned_put_url(full_path, body.expires)
         method = "PUT"
-    elif request.operation == "download":
+    elif body.operation == "download":
         # 下载签名 URL（GET）
         public_url = storage_service.get_object_public_url(full_path)
         signed_url = storage_service.generate_presigned_get_url(
             public_url,
-            request.expires
+            body.expires
         )
         method = "GET"
     else:
@@ -344,11 +360,11 @@ async def get_signed_url(request: SignedUrlRequest, authorization: Optional[str]
 
     # 计算过期时间
     from datetime import datetime, timedelta
-    expires_at = (datetime.utcnow() + timedelta(seconds=request.expires)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    expires_at = (datetime.utcnow() + timedelta(seconds=body.expires)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     return SignedUrlResponse(
         url=signed_url,
-        path=request.path,
+        path=body.path,
         expires_at=expires_at,
         method=method
     )
@@ -362,14 +378,14 @@ class StsCredentialResponse(PydanticModel):
     base_url: str
 
 @router.get("/api/file/sts-credential", response_model=StsCredentialResponse)
-async def get_sts_credential(authorization: Optional[str] = Header(None)):
+async def get_sts_credential(request: Request):
     """
     获取 STS 临时凭证（前端直接操作 COS）
 
     返回临时 SecretId、SecretKey、SessionToken
     前端可使用这些凭证直接操作 COS SDK
     """
-    user_id = await get_user_from_jwt(authorization)
+    user_id = await get_user_from_jwt(request)
 
     result = storage_service.generate_sts_credential(user_id)
     if not result:
@@ -417,7 +433,9 @@ async def initialize_page(request: Request):
 
 @router.get("/dashboard", response_class=HTMLResponse)
 async def dashboard_page(request: Request):
-    """控制台页面（新 UI）"""
+    """控制台页面（新 UI，需登录）"""
+    if not await get_user_for_page(request):
+        return RedirectResponse(url="/login", status_code=302)
     host = request.headers.get("host", "")
     agent_hash = extract_hash_from_host(host)
     return templates.TemplateResponse(request, "dashboard.html", {"request": request, "agent_hash": agent_hash})
@@ -426,19 +444,25 @@ async def dashboard_page(request: Request):
 @router.get("/files", response_class=HTMLResponse)
 @router.get("/files/", response_class=HTMLResponse)
 async def files_page(request: Request, path: str = ""):
-    """文件管理页面（新 UI）"""
+    """文件管理页面（新 UI，需登录）"""
+    if not await get_user_for_page(request):
+        return RedirectResponse(url="/login", status_code=302)
     return templates.TemplateResponse(request, "files.html", {"request": request})
 
 
 @router.get("/chat", response_class=HTMLResponse)
 async def chat_page(request: Request):
-    """聊天页面（新 UI）"""
+    """聊天页面（新 UI，需登录）"""
+    if not await get_user_for_page(request):
+        return RedirectResponse(url="/login", status_code=302)
     return templates.TemplateResponse(request, "chat.html", {"request": request})
 
 
 @router.get("/settings", response_class=HTMLResponse)
 async def settings_page(request: Request):
-    """设置页面（新 UI）"""
+    """设置页面（新 UI，需登录）"""
+    if not await get_user_for_page(request):
+        return RedirectResponse(url="/login", status_code=302)
     return templates.TemplateResponse(request, "settings.html", {"request": request})
 
 
@@ -453,9 +477,9 @@ class InitializeRequest(BaseModel):
 
 
 @router.get("/api/agent/status")
-async def get_agent_status_api(request: Request, authorization: Optional[str] = Header(None)) -> dict:
+async def get_agent_status_api(request: Request) -> dict:
     """获取 Agent 状态（JWT 鉴权）"""
-    user_id = await get_user_from_jwt(authorization)
+    user_id = await get_user_from_jwt(request)
     agent_hash = extract_hash_from_host(request.headers.get("host", ""))
     if not agent_hash:
         from fastapi import HTTPException
@@ -507,9 +531,9 @@ async def get_agent_status_api(request: Request, authorization: Optional[str] = 
 
 
 @router.post("/api/agent/initialize")
-async def initialize_agent_api(request: Request, body: InitializeRequest, authorization: Optional[str] = Header(None)) -> dict:
+async def initialize_agent_api(request: Request, body: InitializeRequest) -> dict:
     """初始化 Agent（JWT 鉴权）"""
-    user_id = await get_user_from_jwt(authorization)
+    user_id = await get_user_from_jwt(request)
     agent_hash = extract_hash_from_host(request.headers.get("host", ""))
     if not agent_hash:
         from fastapi import HTTPException
@@ -557,9 +581,9 @@ async def initialize_agent_api(request: Request, body: InitializeRequest, author
 # ==================== 配置管理 API ====================
 
 @router.get("/api/settings")
-async def get_settings_api(request: Request, authorization: Optional[str] = Header(None)) -> dict:
+async def get_settings_api(request: Request) -> dict:
     """获取所有配置（JWT 鉴权）"""
-    user_id = await get_user_from_jwt(authorization)
+    user_id = await get_user_from_jwt(request)
     agent_hash = extract_hash_from_host(request.headers.get("host", ""))
     if not agent_hash:
         from fastapi import HTTPException
@@ -604,9 +628,9 @@ class SettingsUpdateRequest(BaseModel):
 
 
 @router.put("/api/settings")
-async def update_settings_api(request: Request, body: SettingsUpdateRequest, authorization: Optional[str] = Header(None)) -> dict:
+async def update_settings_api(request: Request, body: SettingsUpdateRequest) -> dict:
     """更新配置（JWT 鉴权）"""
-    user_id = await get_user_from_jwt(authorization)
+    user_id = await get_user_from_jwt(request)
     agent_hash = extract_hash_from_host(request.headers.get("host", ""))
     if not agent_hash:
         from fastapi import HTTPException
