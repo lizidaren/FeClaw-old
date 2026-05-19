@@ -17,7 +17,7 @@ class Settings(BaseSettings):
     DEBUG: bool = True
 
     # JWT 配置
-    JWT_SECRET: str = "feclaw_secret_key_change_in_production"
+    JWT_SECRET: str = os.getenv("JWT_SECRET", "feclaw_secret_key_change_in_production")
     JWT_ALGORITHM: str = "HS256"
     JWT_EXPIRE_HOURS: int = 24 * 7  # 7天过期
 
