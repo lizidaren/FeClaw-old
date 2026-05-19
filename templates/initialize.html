@@ -17,7 +17,7 @@
         (async function() {
             const loggedIn = await Auth.checkAuthBeforeRender();
             if (!loggedIn) {
-                document.write('<div style="display:flex;align-items:center;justify-content:center;height:100vh;background:#1a1a2e;color:#fff;font-family:sans-serif;"><p>正在跳转到登录页...</p></div>');
+                document.body.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100vh;background:#1a1a2e;color:#fff;font-family:sans-serif;"><p>正在跳转到登录页...</p></div>';
             }
         })();
     </script>

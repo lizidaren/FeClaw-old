@@ -344,7 +344,7 @@
             var isDir = name.endsWith('/');
             var fullPath = currentPath ? currentPath + '/' + name.replace(/\/$/, '') : name.replace(/\/$/, '');
             try {
-                var method = isDir ? 'POST' : 'PUT';
+                var method = 'PUT';
                 var body = isDir ? JSON.stringify({ path: fullPath, type: 'dir' }) : JSON.stringify({ path: fullPath, content: '' });
                 var resp = await fetch('/api/file?path=' + encodeURIComponent(fullPath), {
                     method: method,
