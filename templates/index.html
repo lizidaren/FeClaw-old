@@ -15,17 +15,27 @@
     <script src="/static/js/auth.js"></script>
     <script>
         // 检查 URL 中是否有 OAuth 回调带来的 token 并保存
-        (function() {
+        (async function() {
             var params = new URLSearchParams(window.location.search);
             var token = params.get('token');
             if (token) {
-                localStorage.setItem('feclaw_jwt', token);
-                // 清除 URL 中的 token
+                // 先清除 URL 中的 token，避免泄露
                 params.delete('token');
                 var newUrl = window.location.pathname + (params.toString() ? '?' + params.toString() : '');
                 window.history.replaceState({}, '', newUrl);
-                // 跳转到控制台
-                window.location.href = '/dashboard';
+                // 调用 /api/v0.2/workspace/me 验证 token 有效性后再存储
+                try {
+                    var resp = await fetch('/api/v0.2/workspace/me', {
+                        headers: { 'Authorization': 'Bearer ' + token }
+                    });
+                    if (resp.ok) {
+                        localStorage.setItem('feclaw_jwt', token);
+                        // 跳转到控制台
+                        window.location.href = '/dashboard';
+                    }
+                } catch(e) {
+                    // token 无效，不存储
+                }
             }
         })();
     </script>
