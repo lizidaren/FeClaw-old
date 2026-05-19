@@ -122,7 +122,7 @@ class OAuthService:
             return OAuthService._jwks_cache
 
         try:
-            async with httpx.AsyncClient(timeout=10.0, verify=False) as client:
+            async with httpx.AsyncClient(timeout=10.0, verify=True) as client:
                 response = await client.get(self.jwks_url)
                 response.raise_for_status()
                 OAuthService._jwks_cache = response.json()
