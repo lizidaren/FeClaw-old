@@ -448,6 +448,8 @@
                         // 用 QR 码 API 将 URL 转为二维码图片
                         var qrUrl = encodeURIComponent(data.qrcode_url);
                         qrDiv.innerHTML = '<img src="https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=' + qrUrl + '" style="width:150px;height:150px;" alt="微信绑定二维码">';
+                        // 开始轮询扫码状态
+                        startPollingQR(data.qrcode_token);
                     } else {
                         qrDiv.innerHTML = '<span class="text-muted">暂不可用</span>';
                     }
@@ -460,6 +462,27 @@
         }
 
         // Page load
+        var pollingTimer = null;
+
+        // 轮询二维码扫码状态
+        function startPollingQR(qrcodeToken) {
+            if (pollingTimer) clearInterval(pollingTimer);
+            var token = localStorage.getItem('feclaw_jwt');
+            pollingTimer = setInterval(async function() {
+                try {
+                    var resp = await fetch('/api/v0.2/wechat/qrcode/status', {
+                        headers: { 'Authorization': 'Bearer ' + token }
+                    });
+                    var data = await resp.json();
+                    if (data.status === 'confirmed' || data.status === 'scanned') {
+                        clearInterval(pollingTimer);
+                        document.getElementById('wechat-qr').innerHTML = '<span class="text-success" style="color:#4ade80;">✅ 已绑定</span>';
+                        document.getElementById('wechat-refresh-btn').style.display = 'none';
+                    }
+                } catch(e) {}
+            }, 2000);
+        }
+
         loadSettings();
             refreshWechatQR();
     </script>
