@@ -20,12 +20,13 @@ from fastapi import APIRouter, Request, Header
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
+from sqlalchemy import func
 import os
 
 logger = logging.getLogger(__name__)
 
 from services.totp_service import TOTPService
-from models.database import SessionLocal
+from models.database import SessionLocal, ConversationSession
 from models.agent_profile import AgentProfile
 from models.database import WeChatBinding
 from services.storage_service import storage_service
@@ -474,6 +475,20 @@ async def get_agent_status_api(request: Request, authorization: Optional[str] = 
         from services.agent_init_service import agent_init_service
         status = agent_init_service.get_agent_status(agent)
 
+        # 统计用户维度的数据
+        agent_count = db.query(func.count(AgentProfile.id)).filter(
+            AgentProfile.user_id == agent.user_id
+        ).scalar() or 0
+
+        session_count = db.query(func.count(ConversationSession.id)).filter(
+            ConversationSession.user_id == agent.user_id,
+            ConversationSession.is_archived == False
+        ).scalar() or 0
+
+        total_tokens = db.query(func.sum(ConversationSession.token_count)).filter(
+            ConversationSession.user_id == agent.user_id
+        ).scalar() or 0
+
         return {
             "agent_hash": agent_hash,
             "name": agent.name,
@@ -481,7 +496,11 @@ async def get_agent_status_api(request: Request, authorization: Optional[str] = 
             "status": agent.status,
             "initialized_at": agent.initialized_at.isoformat() if agent.initialized_at else None,
             "profile_files": status.get("profile_files", {}),
-            "vfs_directories": status.get("vfs_directories", [])
+            "vfs_directories": status.get("vfs_directories", []),
+            "conversations": session_count,
+            "tokens": f"{total_tokens:,}",
+            "agents": agent_count,
+            "storage": "N/A",
         }
     finally:
         db.close()

@@ -33,7 +33,6 @@ from utils.auth import generate_salt, hash_password
 from routers import static_site, static_site_public, workspace, wechat, oauth, console, health, subagent_presets, vfs_image_dedup, sandbox, share
 from routers.feclaw_domain import router as feclaw_domain_router
 from routers.feclaw_chat import router as feclaw_chat_router
-from routers.feclaw_chat_ui import router as feclaw_chat_ui_router
 from routers.agent_config_ui import router as agent_config_ui_router
 from routers.user import router as user_router
 from routers.wechat import ensure_message_handler
@@ -193,7 +192,6 @@ app.mount("/static", StaticFiles(directory=os.path.join(os.path.dirname(__file__
 # 注册路由
 app.include_router(feclaw_domain_router)  # FeClaw 域名专用路由
 app.include_router(feclaw_chat_router)  # FeClaw 聊天 API
-app.include_router(feclaw_chat_ui_router)  # FeClaw 聊天界面
 app.include_router(workspace.router)  # 工作区管理
 app.include_router(wechat.router)  # 微信接入
 app.include_router(console.router)  # 控制台 API (必须在 static_site_public 之前)

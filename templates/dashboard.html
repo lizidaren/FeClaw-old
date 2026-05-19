@@ -163,112 +163,8 @@
                         </div>
                     </div>
 
-                    <div class="grid grid-auto-fit gap-md">
-                        <!-- Agent 卡片 -->
-                        <div class="glass-card hover-lift">
-                            <div class="flex justify-between items-start mb-md">
-                                <div class="flex items-center gap-md">
-                                    <div class="avatar avatar-sm bg-gradient-blue-purple">CA</div>
-                                    <div>
-                                        <h4 class="text-primary mb-xs">代码助手</h4>
-                                        <p class="text-muted" style="font-size: var(--text-xs);">Claude Sonnet 4.6</p>
-                                    </div>
-                                </div>
-                                <div class="glass-badge glass-badge-green">运行中</div>
-                            </div>
-                            <p class="text-secondary mb-md" style="font-size: var(--text-sm);">专注于代码优化、重构和问题排查的智能助手</p>
-                            <div class="flex justify-between items-center">
-                                <div class="flex gap-sm">
-                                    <span class="tag">代码</span>
-                                    <span class="tag">Python</span>
-                                </div>
-                                <div class="flex gap-sm">
-                                    <a href="/chat?agent=1" class="glass-button glass-button-sm">
-                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
-                                        </svg>
-                                        对话
-                                    </a>
-                                    <button class="glass-button btn-icon btn-icon-sm">
-                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                            <circle cx="12" cy="12" r="1"/>
-                                            <circle cx="19" cy="12" r="1"/>
-                                            <circle cx="5" cy="12" r="1"/>
-                                        </svg>
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="glass-card hover-lift">
-                            <div class="flex justify-between items-start mb-md">
-                                <div class="flex items-center gap-md">
-                                    <div class="avatar avatar-sm bg-gradient-green-blue">RA</div>
-                                    <div>
-                                        <h4 class="text-primary mb-xs">研究助手</h4>
-                                        <p class="text-muted" style="font-size: var(--text-xs);">Claude Opus 4.6</p>
-                                    </div>
-                                </div>
-                                <div class="glass-badge">空闲</div>
-                            </div>
-                            <p class="text-secondary mb-md" style="font-size: var(--text-sm);">帮助进行文献调研、数据分析和报告撰写</p>
-                            <div class="flex justify-between items-center">
-                                <div class="flex gap-sm">
-                                    <span class="tag">研究</span>
-                                    <span class="tag">分析</span>
-                                </div>
-                                <div class="flex gap-sm">
-                                    <a href="/chat?agent=2" class="glass-button glass-button-sm">
-                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
-                                        </svg>
-                                        对话
-                                    </a>
-                                    <button class="glass-button btn-icon btn-icon-sm">
-                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                            <circle cx="12" cy="12" r="1"/>
-                                            <circle cx="19" cy="12" r="1"/>
-                                            <circle cx="5" cy="12" r="1"/>
-                                        </svg>
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="glass-card hover-lift">
-                            <div class="flex justify-between items-start mb-md">
-                                <div class="flex items-center gap-md">
-                                    <div class="avatar avatar-sm bg-gradient-purple-red">GA</div>
-                                    <div>
-                                        <h4 class="text-primary mb-xs">通用助手</h4>
-                                        <p class="text-muted" style="font-size: var(--text-xs);">Claude Sonnet 4.6</p>
-                                    </div>
-                                </div>
-                                <div class="glass-badge">空闲</div>
-                            </div>
-                            <p class="text-secondary mb-md" style="font-size: var(--text-sm);">处理日常任务、文档编写和一般性咨询</p>
-                            <div class="flex justify-between items-center">
-                                <div class="flex gap-sm">
-                                    <span class="tag">通用</span>
-                                    <span class="tag">文档</span>
-                                </div>
-                                <div class="flex gap-sm">
-                                    <a href="/chat?agent=3" class="glass-button glass-button-sm">
-                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
-                                        </svg>
-                                        对话
-                                    </a>
-                                    <button class="glass-button btn-icon btn-icon-sm">
-                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                            <circle cx="12" cy="12" r="1"/>
-                                            <circle cx="19" cy="12" r="1"/>
-                                            <circle cx="5" cy="12" r="1"/>
-                                        </svg>
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
+                    <div class="grid grid-auto-fit gap-md" id="agent-cards">
+                        <p class="text-muted" style="grid-column:1/-1;text-align:center;padding:2rem;">正在加载 Agent...</p>
 
                         <!-- 创建新 Agent 卡片 -->
                         <div class="glass-card glass-card-transparent hover-lift flex items-center justify-center min-h-150" style="min-height: 150px;">
@@ -289,39 +185,8 @@
                 <div class="grid grid-cols-2 gap-lg">
                     <div class="glass-panel">
                         <h3 class="mb-lg">最近对话</h3>
-                        <div class="flex flex-col gap-md">
-                            <a href="/chat?session=1" class="glass-card glass-card-sm hover-lift flex justify-between items-center">
-                                <div class="flex items-center gap-md">
-                                    <div class="avatar avatar-sm">CA</div>
-                                    <div>
-                                        <p class="text-primary">代码优化讨论</p>
-                                        <p class="text-muted" style="font-size: var(--text-xs);">10:30 · 代码助手</p>
-                                    </div>
-                                </div>
-                                <span class="glass-badge glass-badge-blue">12 条</span>
-                            </a>
-
-                            <a href="/chat?session=2" class="glass-card glass-card-sm hover-lift flex justify-between items-center">
-                                <div class="flex items-center gap-md">
-                                    <div class="avatar avatar-sm">RA</div>
-                                    <div>
-                                        <p class="text-primary">API 设计方案</p>
-                                        <p class="text-muted" style="font-size: var(--text-xs);">昨天 · 研究助手</p>
-                                    </div>
-                                </div>
-                                <span class="glass-badge">8 条</span>
-                            </a>
-
-                            <a href="/chat?session=3" class="glass-card glass-card-sm hover-lift flex justify-between items-center">
-                                <div class="flex items-center gap-md">
-                                    <div class="avatar avatar-sm">GA</div>
-                                    <div>
-                                        <p class="text-primary">文档编写</p>
-                                        <p class="text-muted" style="font-size: var(--text-xs);">2天前 · 通用助手</p>
-                                    </div>
-                                </div>
-                                <span class="glass-badge">5 条</span>
-                            </a>
+                        <div class="flex flex-col gap-md" id="recent-conversations">
+                            <p class="text-muted" style="text-align:center;padding:2rem;">正在加载...</p>
                         </div>
                     </div>
 
@@ -397,11 +262,117 @@
                 document.getElementById('stat-conversations').textContent = data.conversations || '--';
                 document.getElementById('stat-tokens').textContent = data.tokens || '--';
                 document.getElementById('stat-agents').textContent = data.agents || '--';
+                document.getElementById('stat-storage').textContent = data.storage || '--';
             } catch(e) {
                 console.log('Dashboard data unavailable');
             }
         }
         loadDashboard();
+
+        async function loadAgents() {
+            const token = localStorage.getItem('feclaw_jwt');
+            const container = document.getElementById('agent-cards');
+            try {
+                const resp = await fetch('/api/console/agents', {
+                    headers: { 'Authorization': `Bearer ${token}` }
+                });
+                const data = await resp.json();
+                const agents = data.agents || [];
+                // Remove loading text, keep create-new card
+                const createCard = container.querySelector('.glass-card-transparent');
+                container.innerHTML = '';
+                if (agents.length === 0) {
+                    container.innerHTML = '<p class="text-muted" style="grid-column:1/-1;text-align:center;padding:2rem;">暂无 Agent，点击下方创建</p>';
+                }
+                agents.forEach(agent => {
+                    const card = document.createElement('div');
+                    card.className = 'glass-card hover-lift';
+                    const initials = (agent.name || 'AG').substring(0, 2).toUpperCase();
+                    const statusClass = agent.status === 'initialized' ? 'glass-badge-green' : '';
+                    const statusText = agent.status === 'initialized' ? '运行中' : (agent.status === 'pending' ? '待初始化' : agent.status);
+                    card.innerHTML = `
+                        <div class="flex justify-between items-start mb-md">
+                            <div class="flex items-center gap-md">
+                                <div class="avatar avatar-sm bg-gradient-blue-purple">${initials}</div>
+                                <div>
+                                    <h4 class="text-primary mb-xs">${escapeHtml(agent.name || '未命名')}</h4>
+                                    <p class="text-muted" style="font-size: var(--text-xs);">${agent.hash || ''}</p>
+                                </div>
+                            </div>
+                            <div class="glass-badge ${statusClass}">${statusText}</div>
+                        </div>
+                        <p class="text-secondary mb-md" style="font-size: var(--text-sm);">${escapeHtml(agent.description || '')}</p>
+                        <div class="flex justify-between items-center">
+                            <div class="flex gap-sm">
+                                <span class="tag">Agent</span>
+                            </div>
+                            <div class="flex gap-sm">
+                                <a href="/chat?agent=${agent.id}" class="glass-button glass-button-sm">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+                                    </svg>
+                                    对话
+                                </a>
+                                <a href="/console/agents/${agent.id}/config" class="glass-button btn-icon btn-icon-sm" title="配置">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <circle cx="12" cy="12" r="1"/>
+                                        <circle cx="19" cy="12" r="1"/>
+                                        <circle cx="5" cy="12" r="1"/>
+                                    </svg>
+                                </a>
+                            </div>
+                        </div>`;
+                    container.appendChild(card);
+                });
+                if (createCard) container.appendChild(createCard);
+            } catch(e) {
+                container.innerHTML = '<p class="text-muted" style="grid-column:1/-1;text-align:center;padding:2rem;">Agent 数据加载失败</p>';
+            }
+        }
+
+        async function loadConversations() {
+            const token = localStorage.getItem('feclaw_jwt');
+            const container = document.getElementById('recent-conversations');
+            try {
+                const resp = await fetch('/api/chat/sessions', {
+                    headers: { 'Authorization': `Bearer ${token}` }
+                });
+                const sessions = await resp.json();
+                container.innerHTML = '';
+                if (!sessions || sessions.length === 0) {
+                    container.innerHTML = '<p class="text-muted" style="text-align:center;padding:2rem;">暂无对话记录</p>';
+                    return;
+                }
+                sessions.slice(0, 5).forEach(s => {
+                    const item = document.createElement('a');
+                    item.href = `/chat?session=${s.session_id}`;
+                    item.className = 'glass-card glass-card-sm hover-lift flex justify-between items-center';
+                    const initials = (s.topic || 'CH').substring(0, 2).toUpperCase();
+                    const updated = s.updated_at ? new Date(s.updated_at).toLocaleDateString('zh-CN') : '';
+                    item.innerHTML = `
+                        <div class="flex items-center gap-md">
+                            <div class="avatar avatar-sm">${initials}</div>
+                            <div>
+                                <p class="text-primary">${escapeHtml((s.last_message || s.topic || '对话').substring(0, 30))}</p>
+                                <p class="text-muted" style="font-size: var(--text-xs);">${updated}</p>
+                            </div>
+                        </div>
+                        <span class="glass-badge glass-badge-blue">${s.message_count || 0} 条</span>`;
+                    container.appendChild(item);
+                });
+            } catch(e) {
+                container.innerHTML = '<p class="text-muted" style="text-align:center;padding:2rem;">对话数据加载失败</p>';
+            }
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        loadAgents();
+        loadConversations();
     </script>
 </body>
 </html>

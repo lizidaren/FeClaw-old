@@ -344,3 +344,31 @@ FUSE /config/channels/feishu/x    → DB key = channels/feishu/x
 **改动文件**：
 vfs_fuse_daemon.py, agent_tools_service.py, virtual_filesystem.py,
 agent_init_service.py, 数据迁移脚本
+
+### C7. 微信扫码绑定前端入口
+
+**问题**：`GET /api/v0.2/wechat/qrcode` 接口已存在，但 settings.html 整页 Mock，用户无法在网页上扫码绑定微信。
+
+**实现**：
+1. `templates/settings.html` 添加「绑定微信」区域：
+   - 显示当前绑定状态
+   - 「绑定微信」按钮 → 调 API 获取二维码
+   - 展示二维码图片供用户扫码
+   - 轮询扫码状态
+2. 绑定的 WeChat 账号可在微信中直接与 Agent 对话
+
+**文件**：`templates/settings.html`
+
+---
+
+## 完整 P0-P5 修复优先级
+
+| 优先级 | 事项 | 文件 | 说明 |
+|:------:|:-----|:-----|:------|
+| **P0** | `/api/agent/status` 字段对齐 | `routers/feclaw_domain.py` | dashboard 统计卡片显示 `--` |
+| **P0** | Dashboard Agent 列表动态加载 | `templates/dashboard.html` | 从 `/api/console/agents` 加载 |
+| **P1** | 聊天 Agent 列表 + 历史动态加载 | `templates/chat.html` | 接入 `/api/chat/sessions` |
+| **P2** | Files 页面接 API | `templates/files.html` | 操作按钮接 `/api/file` |
+| **P3** | Settings 页面接 API + 微信绑定 | `templates/settings.html` | 接入 `/api/settings` + 微信 QR |
+| **P4** | `/initialize` 加认证保护 | `templates/initialize.html` | 加 `Auth.checkAuthBeforeRender()` |
+| **P5** | 清理死代码 | `routers/` | feclaw_chat_ui.py 等 |

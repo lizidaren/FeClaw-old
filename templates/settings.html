@@ -322,21 +322,31 @@
                                 </div>
                             </div>
 
+                            <!-- 微信绑定 -->
+                            <div class="glass-card">
+                                <div class="card-header">
+                                    <h4 class="card-title">微信绑定</h4>
+                                </div>
+                                <div class="card-body">
+                                    <div class="flex flex-col items-center gap-md" id="wechat-section">
+                                        <p class="text-muted" style="font-size: var(--text-sm);">绑定微信后，可通过微信使用 FeClaw Agent</p>
+                                        <div id="wechat-qr" class="glass-badge" style="width:160px;height:160px;display:flex;align-items:center;justify-content:center;">
+                                            <span class="text-muted">加载中...</span>
+                                        </div>
+                                        <p class="text-muted" style="font-size: var(--text-xs);">请使用微信扫描二维码绑定</p>
+                                        <button class="glass-button glass-button-sm" id="wechat-refresh-btn" onclick="refreshWechatQR()">刷新二维码</button>
+                                    </div>
+                                </div>
+                            </div>
+
                             <!-- 登录历史 -->
                             <div class="glass-card">
                                 <div class="card-header">
                                     <h4 class="card-title">登录历史</h4>
                                 </div>
                                 <div class="card-body">
-                                    <div class="flex flex-col gap-sm">
-                                        <div class="flex justify-between items-center p-sm">
-                                            <span class="text-secondary">2024-05-10 16:30 · Chrome</span>
-                                            <div class="glass-badge glass-badge-green">成功</div>
-                                        </div>
-                                        <div class="flex justify-between items-center p-sm">
-                                            <span class="text-secondary">2024-05-09 10:15 · Safari</span>
-                                            <div class="glass-badge glass-badge-green">成功</div>
-                                        </div>
+                                    <div class="flex flex-col gap-sm" id="login-history">
+                                        <p class="text-muted" style="font-size: var(--text-sm);">加载中...</p>
                                     </div>
                                 </div>
                             </div>
@@ -351,16 +361,104 @@
         // Tab 切换
         document.querySelectorAll('[data-tab]').forEach(button => {
             button.addEventListener('click', function() {
-                // 移除所有 active 状态
                 document.querySelectorAll('[data-tab]').forEach(b => b.classList.remove('active'));
                 document.querySelectorAll('.tab-content').forEach(c => c.style.display = 'none');
-
-                // 添加当前 active 状态
                 this.classList.add('active');
                 const tabId = 'tab-' + this.dataset.tab;
                 document.getElementById(tabId).style.display = 'block';
             });
         });
+
+        async function loadSettings() {
+            const token = localStorage.getItem('feclaw_jwt');
+            try {
+                const resp = await fetch('/api/settings', {
+                    headers: { 'Authorization': 'Bearer ' + token }
+                });
+                if (!resp.ok) return;
+                const data = await resp.json();
+                // 填充已知配置项到表单
+                var global = data.global || {};
+                var web = data.web || {};
+
+                var nameEl = document.getElementById('display_name');
+                if (nameEl && global.agent_name) nameEl.value = global.agent_name;
+
+                var themeSelect = document.querySelector('#tab-preferences select');
+                if (themeSelect && global.theme) themeSelect.value = global.theme;
+            } catch(e) {
+                console.error('Failed to load settings:', e);
+            }
+        }
+
+        async function saveSettings(section, data) {
+            const token = localStorage.getItem('feclaw_jwt');
+            try {
+                const resp = await fetch('/api/settings', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+                    body: JSON.stringify(data)
+                });
+                if (resp.ok) {
+                    var btn = document.querySelector('#tab-' + section + ' .glass-button-primary');
+                    if (btn) {
+                        var orig = btn.textContent;
+                        btn.textContent = '已保存';
+                        setTimeout(function() { btn.textContent = orig; }, 2000);
+                    }
+                } else {
+                    alert('保存失败');
+                }
+            } catch(e) {
+                alert('网络错误: ' + e.message);
+            }
+        }
+
+        // 个人资料保存
+        var profileForm = document.querySelector('#tab-profile form');
+        if (profileForm) {
+            profileForm.addEventListener('submit', async function(e) {
+                e.preventDefault();
+                var name = document.getElementById('display_name').value;
+                await saveSettings('profile', { key: 'agent_name', value: name, channel: null });
+            });
+        }
+
+        // 偏好保存
+        var prefsSaveBtn = document.querySelector('#tab-preferences .glass-button-primary');
+        if (prefsSaveBtn) {
+            prefsSaveBtn.addEventListener('click', async function() {
+                var theme = document.querySelector('#tab-preferences select').value;
+                await saveSettings('preferences', { key: 'theme', value: theme, channel: null });
+            });
+        }
+
+        // WeChat 二维码
+        async function refreshWechatQR() {
+            var qrDiv = document.getElementById('wechat-qr');
+            qrDiv.innerHTML = '<span class="text-muted">加载中...</span>';
+            var token = localStorage.getItem('feclaw_jwt');
+            try {
+                var resp = await fetch('/api/wechat/qrcode', {
+                    headers: { 'Authorization': 'Bearer ' + token }
+                });
+                if (resp.ok) {
+                    var data = await resp.json();
+                    if (data.qrcode_url) {
+                        qrDiv.innerHTML = '<img src="' + data.qrcode_url + '" style="width:150px;height:150px;" alt="微信绑定二维码">';
+                    } else {
+                        qrDiv.innerHTML = '<span class="text-muted">暂不可用</span>';
+                    }
+                } else {
+                    qrDiv.innerHTML = '<span class="text-muted">获取失败</span>';
+                }
+            } catch(e) {
+                qrDiv.innerHTML = '<span class="text-muted">服务不可用</span>';
+            }
+        }
+
+        // Page load
+        loadSettings();
     </script>
 </body>
 </html>
