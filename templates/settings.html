@@ -451,7 +451,7 @@
 
             var poll = async function() {
                 try {
-                    var resp = await fetch('/api/v0.2/wechat/status, {
+                    var resp = await fetch('/api/v0.2/wechat/status', {
                         headers: { 'Authorization': 'Bearer ' + token }
                     });
                     var data = await resp.json();
