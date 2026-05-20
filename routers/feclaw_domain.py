@@ -17,7 +17,7 @@ FeClaw 域名专用路由
 import logging
 from typing import Optional
 from config import settings
-from fastapi import APIRouter, Request, Depends
+from fastapi import APIRouter, Request, Depends, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
@@ -454,6 +454,60 @@ async def settings_page(request: Request):
     return templates.TemplateResponse(request, "settings.html", {"request": request})
 
 
+# ==================== Agent 路径 fallback 路由 ====================
+
+def _verify_agent_ownership(agent_hash: str, user_id: str) -> bool:
+    """验证 Agent 所有权"""
+    db = SessionLocal()
+    try:
+        agent = db.query(AgentProfile).filter(AgentProfile.hash == agent_hash).first()
+        return agent is not None and str(agent.user_id) == str(user_id)
+    finally:
+        db.close()
+
+
+@router.get("/agent/{agent_hash}", response_class=HTMLResponse)
+async def agent_dashboard(agent_hash: str, request: Request):
+    """Agent 控制台（路径 fallback，子域名不通时使用）"""
+    user_id = await get_user_for_page(request)
+    if not user_id:
+        return RedirectResponse(url=f"/login?redirect_to=/agent/{agent_hash}", status_code=302)
+    if not _verify_agent_ownership(agent_hash, user_id):
+        raise HTTPException(status_code=403, detail="无权访问")
+    return templates.TemplateResponse(request, "dashboard.html", {"request": request, "agent_hash": agent_hash})
+
+
+@router.get("/agent/{agent_hash}/chat", response_class=HTMLResponse)
+async def agent_chat(agent_hash: str, request: Request):
+    """Agent 聊天（路径 fallback，子域名不通时使用）"""
+    user_id = await get_user_for_page(request)
+    if not user_id:
+        return RedirectResponse(url=f"/login?redirect_to=/agent/{agent_hash}/chat", status_code=302)
+    if not _verify_agent_ownership(agent_hash, user_id):
+        raise HTTPException(status_code=403, detail="无权访问")
+    return templates.TemplateResponse(request, "chat.html", {"request": request, "agent_hash": agent_hash})
+
+
+@router.get("/agent/{agent_hash}/files", response_class=HTMLResponse)
+async def agent_files(agent_hash: str, request: Request):
+    """Agent 文件管理（路径 fallback，子域名不通时使用）"""
+    user_id = await get_user_for_page(request)
+    if not user_id:
+        return RedirectResponse(url=f"/login?redirect_to=/agent/{agent_hash}/files", status_code=302)
+    if not _verify_agent_ownership(agent_hash, user_id):
+        raise HTTPException(status_code=403, detail="无权访问")
+    return templates.TemplateResponse(request, "files.html", {"request": request, "agent_hash": agent_hash})
+
+
+@router.get("/agent/{agent_hash}/settings", response_class=HTMLResponse)
+async def agent_settings(agent_hash: str, request: Request):
+    """Agent 设置（路径 fallback，含微信绑定）"""
+    user_id = await get_user_for_page(request)
+    if not user_id:
+        return RedirectResponse(url=f"/login?redirect_to=/agent/{agent_hash}/settings", status_code=302)
+    if not _verify_agent_ownership(agent_hash, user_id):
+        raise HTTPException(status_code=403, detail="无权访问")
+    return templates.TemplateResponse(request, "agent_settings.html", {"request": request, "agent_hash": agent_hash})
 
 
 # ==================== Agent 初始化 API ====================

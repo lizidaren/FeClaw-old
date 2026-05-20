@@ -291,20 +291,33 @@
     </footer>
 
     <script>
-        // 检查 URL 中是否有 token（OAuth 回调）
         const urlParams = new URLSearchParams(window.location.search);
+
+        // 保存 redirect_to 参数（OAuth 回调后恢复）
+        const redirectTo = urlParams.get('redirect_to');
+        if (redirectTo) {
+            sessionStorage.setItem('login_redirect_to', redirectTo);
+        }
+
+        // 检查 URL 中是否有 token（OAuth 回调）
         const token = urlParams.get('token');
-        
+
         if (token) {
             // 保存 token
             localStorage.setItem('feclaw_jwt', token);
             localStorage.removeItem('feclaw_jwt_expires_at');
-            
+
             // 清理 URL
             window.history.replaceState({}, document.title, window.location.pathname);
-            
-            // 跳转到控制台
-            window.location.href = '/dashboard';
+
+            // 恢复 redirect_to 或默认跳转到控制台
+            const savedRedirect = sessionStorage.getItem('login_redirect_to');
+            if (savedRedirect) {
+                sessionStorage.removeItem('login_redirect_to');
+                window.location.href = savedRedirect;
+            } else {
+                window.location.href = '/dashboard';
+            }
         }
     </script>
 </body>
