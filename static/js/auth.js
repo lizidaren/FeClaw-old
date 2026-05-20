@@ -26,26 +26,11 @@ const Auth = {
    */
   async checkAuthBeforeRender() {
     // 0. 先检查 URL 参数中的 token（OAuth 回调或分享链接携带）
-    const urlParams = new URLSearchParams(window.location.search);
+        const urlParams = new URLSearchParams(window.location.search);
     const urlToken = urlParams.get('token');
     if (urlToken) {
-      // 验证 token 有效性后再存储（防止 JWT 注入）
-      // 使用原始 fetch 绕过 Auth.fetch 拦截，避免 Authorization 头被覆盖
-      const _fetch = window._originalFetch || window.fetch;
-      try {
-        const resp = await _fetch(`${this.API_BASE}/me`, {
-          headers: { 'Authorization': `Bearer ${urlToken}` }
-        });
-        if (resp.ok) {
-          this.setToken(urlToken);
-        }
-      } catch(e) {
-        // 网络错误，丢弃未验证的 token
-      }
-      // 清除 URL 中的 token 参数，避免泄露
-      urlParams.delete('token');
-      const newUrl = window.location.pathname + (urlParams.toString() ? '?' + urlParams.toString() : '');
-      window.history.replaceState({}, '', newUrl);
+      // URL token 由 index.html / login.html 的内联脚本处理
+      // 此处不清除 URL token，留给内联脚本处理
     }
 
     const token = this.getToken();
