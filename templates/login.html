@@ -298,6 +298,7 @@
         if (token) {
             // 保存 token
             localStorage.setItem('feclaw_jwt', token);
+            localStorage.removeItem('feclaw_jwt_expires_at');
             
             // 清理 URL
             window.history.replaceState({}, document.title, window.location.pathname);

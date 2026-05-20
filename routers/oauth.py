@@ -188,7 +188,7 @@ async def oauth_callback(
 
     # 同时设置 cookie
     response.set_cookie(
-        key="auth_token",
+        key="feclaw_jwt",
         value=local_jwt,
         httponly=True,
         secure=True,
@@ -214,7 +214,7 @@ async def oauth_refresh(
     if auth_header.startswith("Bearer "):
         token = auth_header[7:]
     else:
-        token = request.cookies.get("auth_token")
+        token = request.cookies.get("feclaw_jwt")
 
     if not token:
         raise HTTPException(status_code=401, detail="No token provided")
@@ -250,7 +250,7 @@ async def oauth_logout(request: Request):
     })
 
     # 清除 cookie
-    response.delete_cookie(key="auth_token")
+    response.delete_cookie(key="feclaw_jwt")
 
     return response
 
@@ -268,7 +268,7 @@ async def oauth_me(
     if auth_header.startswith("Bearer "):
         token = auth_header[7:]
     else:
-        token = request.cookies.get("auth_token")
+        token = request.cookies.get("feclaw_jwt")
 
     if not token:
         raise HTTPException(status_code=401, detail="No token provided")
