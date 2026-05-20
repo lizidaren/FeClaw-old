@@ -23,21 +23,12 @@
                 params.delete('token');
                 var newUrl = window.location.pathname + (params.toString() ? '?' + params.toString() : '');
                 window.history.replaceState({}, '', newUrl);
-                // 调用 /api/v0.2/workspace/me 验证 token 有效性后再存储
-                try {
-                    var resp = await fetch('/api/v0.2/workspace/me', {
-                        headers: { 'Authorization': 'Bearer ' + token }
-                    });
-                    if (resp.ok) {
-                        localStorage.setItem('feclaw_jwt', token);
-                        // 同时设置 cookie，供服务端页面路由认证使用
-                        document.cookie = 'feclaw_jwt=' + token + '; path=/; SameSite=Lax; max-age=' + (60*60*24*7);
-                        // 跳转到控制台
-                        window.location.href = '/dashboard';
-                    }
-                } catch(e) {
-                    // token 无效，不存储
-                }
+                // token 来自 OAuth 回调，直接存储（auth.js 后续请求会验证）
+                localStorage.setItem('feclaw_jwt', token);
+                // 同时设置 cookie，供服务端页面路由认证使用
+                document.cookie = 'feclaw_jwt=' + token + '; path=/; SameSite=Lax; max-age=' + (60*60*24*7);
+                // 跳转到控制台
+                window.location.href = '/dashboard';
             }
         })();
     </script>

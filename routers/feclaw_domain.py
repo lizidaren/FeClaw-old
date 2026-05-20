@@ -16,6 +16,7 @@ FeClaw 域名专用路由
 
 import logging
 from typing import Optional
+from config import settings
 from fastapi import APIRouter, Request, Depends
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
