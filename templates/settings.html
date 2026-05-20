@@ -434,8 +434,69 @@
         }
 
         // WeChat 二维码
+        var wechatPollingTimer = null;
+
+        function stopWechatPolling() {
+            if (wechatPollingTimer) {
+                clearTimeout(wechatPollingTimer);
+                wechatPollingTimer = null;
+            }
+        }
+
+        function startWechatPolling(sceneStr) {
+            stopWechatPolling();
+            var hintEl = document.getElementById('wechat-hint');
+            var refreshBtn = document.getElementById('wechat-refresh-btn');
+            var token = localStorage.getItem('feclaw_jwt');
+
+            var poll = async function() {
+                try {
+                    var resp = await fetch('/api/v0.2/wechat/status, {
+                        headers: { 'Authorization': 'Bearer ' + token }
+                    });
+                    var data = await resp.json();
+
+                    if (data.status === 'confirmed') {
+                        // 绑定
+                        var bindResp = await fetch('/api/v0.2/wechat/bind', {
+                            method: 'POST',
+                            headers: {
+                                'Authorization': 'Bearer ' + token,
+                                'Content-Type': 'application/json'
+                            },
+                            body: JSON.stringify({
+                                bot_token: data.bot_token,
+                                ilink_bot_id: data.ilink_bot_id,
+                                ilink_user_id: data.ilink_user_id,
+                                base_url: data.base_url
+                            })
+                        });
+                        if (bindResp.ok) {
+                            hintEl.textContent = '\u2705 已绑定';
+                            refreshBtn.style.display = 'none';
+                        }
+                        return;
+                    } else if (data.status === 'expired') {
+                        hintEl.textContent = '二维码已过期，请刷新';
+                        return;
+                    }
+
+                    wechatPollingTimer = setTimeout(poll, 1000);
+                } catch(e) {
+                    // 网络错误，停止轮询
+                }
+            };
+
+            poll();
+        }
+
         async function refreshWechatQR() {
             var qrDiv = document.getElementById('wechat-qr');
+            var hintEl = document.getElementById('wechat-hint');
+            var refreshBtn = document.getElementById('wechat-refresh-btn');
+
+            stopWechatPolling();
+            refreshBtn.style.display = '';
             qrDiv.innerHTML = '<span class="text-muted">加载中...</span>';
             var token = localStorage.getItem('feclaw_jwt');
             try {
@@ -445,10 +506,10 @@
                 if (resp.ok) {
                     var data = await resp.json();
                     if (data.qrcode_url) {
-                        // 用 QR 码 API 将 URL 转为二维码图片
                         var qrUrl = encodeURIComponent(data.qrcode_url);
                         qrDiv.innerHTML = '<img src="https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=' + qrUrl + '" style="width:150px;height:150px;" alt="微信绑定二维码">';
-                        document.getElementById('wechat-hint').textContent = '请使用微信扫描二维码绑定';
+                        hintEl.textContent = '请使用微信扫描二维码绑定';
+                        startWechatPolling(data.qrcode_url);
                     } else {
                         qrDiv.innerHTML = '<span class="text-muted">暂不可用</span>';
                     }
