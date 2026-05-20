@@ -6,7 +6,7 @@ OAuth Client 服务
 import httpx
 from typing import Optional, Dict, Any
 from urllib.parse import urlencode, urljoin
-from jose import jwt
+from jose import jwt, JWTError
 from datetime import datetime, timedelta
 import logging
 
@@ -179,7 +179,7 @@ class OAuthService:
                 options={"verify_exp": True, "verify_aud": True, "verify_iss": True}
             )
             return payload
-        except Exception as e:
+        except JWTError as e:
             logger.error(f"Failed to verify platform JWT: {e}")
             return None
 

@@ -433,7 +433,7 @@ async def send_message(request: SendMessageRequest, user: User = Depends(get_cur
 
 
 @router.get("/login-status", response_model=LoginStatusResponse)
-async def login_status():
+async def login_status(user: User = Depends(get_current_user)):
     """
     检查登录状态
     """

@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/oauth", tags=["OAuth"])
 
 # 存储 state -> session 的临时映射（生产环境应使用 Redis）
-# TODO: 进程内存存储，多 worker 部署需迁移到 Redis/DB
+# TODO: 进程内存存储，多 worker 部署需迁移到 Redis/DB；单进程部署可接受
 oauth_states: Dict[str, Dict[str, Any]] = {}
 
 # TODO: 授权码同样存在内存，多 worker 部署需迁移到 DB
@@ -62,6 +62,9 @@ async def oauth_login(request: Request):
     OAuth 登录入口
     重定向到 Platform 登录页面
     """
+    # 清理过期 state，防止内存泄漏
+    _cleanup_expired_states()
+
     # 生成随机 state，防止 CSRF 攻击
     state = secrets.token_urlsafe(32)
     oauth_states[state] = {
@@ -188,6 +191,7 @@ async def oauth_callback(
         key="auth_token",
         value=local_jwt,
         httponly=True,
+        secure=True,
         samesite="lax",
         path="/",
         max_age=settings.JWT_EXPIRE_HOURS * 3600,
