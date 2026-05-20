@@ -330,11 +330,13 @@
                                 <div class="card-body">
                                     <div class="flex flex-col items-center gap-md" id="wechat-section">
                                         <p class="text-muted" style="font-size: var(--text-sm);">绑定微信后，可通过微信使用 FeClaw Agent</p>
-                                        <div id="wechat-qr" class="glass-badge" style="width:160px;height:160px;display:flex;align-items:center;justify-content:center;">
-                                            <span class="text-muted">加载中...</span>
+                                        <!-- 已绑定状态（默认隐藏） -->
+                                        <div id="wechat-bound-status" style="display:none;" class="flex items-center gap-sm">
+                                            <span style="font-size:1.2em;">✅</span>
+                                            <span id="wechat-bound-name" style="color: var(--text-primary);"></span>
                                         </div>
-                                        <p class="text-muted" style="font-size: var(--text-xs);" id="wechat-hint">请使用微信扫描二维码绑定</p>
-                                        <button class="glass-button glass-button-sm" id="wechat-refresh-btn" onclick="refreshWechatQR()">刷新二维码</button>
+                                        <!-- 绑定按钮 -->
+                                        <button class="glass-button glass-button-primary" id="wechat-bind-btn" onclick="openWechatDialog()">绑定微信</button>
                                     </div>
                                 </div>
                             </div>
@@ -355,6 +357,22 @@
                 </div>
             </div>
         </section>
+    </div>
+
+    <!-- 微信绑定弹窗 -->
+    <div id="wechat-dialog-overlay" style="display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.6);z-index:10000;align-items:center;justify-content:center;">
+        <div style="background:var(--glass-bg, #1e1e2e);border:1px solid var(--border-subtle, #333);border-radius:16px;padding:32px;max-width:360px;width:90%;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,0.5);">
+            <h3 style="margin:0 0 8px 0;color:var(--text-primary, #fff);font-size:18px;">绑定微信</h3>
+            <p style="margin:0 0 20px 0;color:var(--text-muted, #888);font-size:13px;">使用微信扫描二维码</p>
+            <div id="wechat-dialog-qr" style="width:200px;height:200px;margin:0 auto 16px;display:flex;align-items:center;justify-content:center;background:var(--bg-secondary, #16162e);border-radius:12px;">
+                <span class="text-muted">加载中...</span>
+            </div>
+            <p id="wechat-dialog-status" style="margin:0 0 16px 0;font-size:14px;color:var(--text-secondary, #aaa);">等待扫码...</p>
+            <div style="display:flex;justify-content:center;gap:12px;">
+                <button id="wechat-dialog-refresh" class="glass-button glass-button-sm" onclick="refreshWechatDialogQR()" style="display:none;">刷新二维码</button>
+                <button class="glass-button glass-button-sm" onclick="closeWechatDialog()">关闭</button>
+            </div>
+        </div>
     </div>
 
     <script>
@@ -435,6 +453,41 @@
 
         // WeChat 二维码
         var wechatPollingTimer = null;
+
+        function openWechatDialog() {
+            document.getElementById("wechat-dialog-overlay").style.display = "flex";
+            refreshWechatDialogQR();
+        }
+
+        function closeWechatDialog() {
+            document.getElementById("wechat-dialog-overlay").style.display = "none";
+            stopWechatPolling();
+        }
+
+        async function refreshWechatDialogQR() {
+            document.getElementById("wechat-dialog-qr").innerHTML = "<span class="text-muted">加载中...</span>";
+            document.getElementById("wechat-dialog-status").textContent = "获取二维码...";
+            document.getElementById("wechat-dialog-refresh").style.display = "none";
+            var token = localStorage.getItem("feclaw_jwt");
+            try {
+                var resp = await fetch("/api/v0.2/wechat/qrcode", {
+                    headers: { "Authorization": "Bearer " + token }
+                });
+                if (resp.ok) {
+                    var data = await resp.json();
+                    if (data.qrcode_url) {
+                        var qrUrl = encodeURIComponent(data.qrcode_url);
+                        document.getElementById("wechat-dialog-qr").innerHTML = "<img src="https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=" + qrUrl + "" style="width:180px;height:180px;" alt="微信绑定二维码">";
+                        document.getElementById("wechat-dialog-status").textContent = "等待扫码...";
+                        startWechatPolling();
+                    }
+                }
+            } catch(e) {
+                document.getElementById("wechat-dialog-qr").innerHTML = "<span class="text-muted">获取失败</span>";
+            }
+        }
+
+
 
         function stopWechatPolling() {
             if (wechatPollingTimer) {

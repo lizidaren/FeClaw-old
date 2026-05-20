@@ -885,6 +885,17 @@ class WeChatService:
             context_token = msg.get("context_token") or ""
             client_id = msg.get("client_id") or ""
 
+            # 发送 typing 状态（正在输入中...）
+            try:
+                await asyncio.wait_for(
+                    self.send_typing(from_user_id, context_token),
+                    timeout=2.0
+                )
+            except asyncio.TimeoutError:
+                logger.warning(f"[WeChat] send_typing timed out for {from_user_id}")
+            except Exception as e:
+                logger.warning(f"[WeChat] send_typing error: {e}")
+
             if context_token and from_user_id:
                 # 存储 key = (user_id, bot_id) = (from_user_id, to_user_id) = (user_ilink, bot_ilink)
                 # 与 send_message 检索 key = (to_user_id, ilink_user_id) = (user_ilink, bot_ilink) 一致
