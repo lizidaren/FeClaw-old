@@ -151,7 +151,7 @@ class TOTPService:
             payload = jwt.decode(token, settings.JWT_SECRET, algorithms=["HS256"])
             return {
                 "user_id": payload["user_id"],
-                "agent_hash": payload["agent_hash"]
+                "agent_hash": payload.get("agent_hash"),
             }
         except jwt.ExpiredSignatureError:
             return None
