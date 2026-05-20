@@ -51,16 +51,20 @@ const Auth = {
     const token = this.getToken();
     const expiresAt = localStorage.getItem(this.EXPIRES_KEY);
 
-    // 1. 没有 JWT → 跳转登录
+    // 1. 没有 JWT → 跳转登录（但不在登录页本身跳转，防止无限循环）
     if (!token) {
-      this.redirectToLogin();
+      if (!window.location.pathname.includes('/login')) {
+        this.redirectToLogin();
+      }
       return false;
     }
 
     // 2. JWT 已过期 → 跳转登录
     if (expiresAt && Date.now() > parseInt(expiresAt)) {
       this.clearAuth();
-      this.redirectToLogin();
+      if (!window.location.pathname.includes('/login')) {
+        this.redirectToLogin();
+      }
       return false;
     }
 

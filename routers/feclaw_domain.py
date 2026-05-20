@@ -408,7 +408,7 @@ async def login_page(request: Request):
     return templates.TemplateResponse(request, "login.html", {
         "request": request,
         "oauth_login_url": "/api/oauth/login",
-        "oauth_register_url": "https://platform.firstentrance.net/register",
+        "oauth_register_url": settings.OAUTH_PROVIDER_URL + "/register",
     })
 
 
