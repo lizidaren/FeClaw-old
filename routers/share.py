@@ -2,12 +2,14 @@
 分享链接路由 - 解析分享 token 并重定向/提供文件
 """
 from fastapi import APIRouter, HTTPException, Depends
-from fastapi.responses import RedirectResponse, FileResponse
+from fastapi.responses import RedirectResponse, FileResponse, Response
 from sqlalchemy.orm import Session
 from services.share_service import decode_share_token
 from models.database import get_db
 from config import settings
-import os
+import os, logging
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["share"])
 
@@ -21,18 +23,58 @@ async def resolve_share(token: str, db: Session = Depends(get_db)):
     if not vfs_path:
         raise HTTPException(status_code=404, detail="分享链接无效或已过期")
 
-    # 尝试找到实际文件
-    # VFS 路径映射到实际文件系统
-    base_dirs = [
-        os.path.join(os.path.dirname(os.path.dirname(__file__)), "vfs"),
-        "/tmp/feclaw-fuse",
-    ]
+    # 从 token 中提取 share_hash 查 agent_hash
+    try:
+        import base64
+        raw_token = token
+        padding = 4 - len(raw_token) % 4
+        if padding != 4:
+            raw_token += "=" * padding
+        decoded = base64.urlsafe_b64decode(raw_token).decode()
+        parts = decoded.rsplit("|", 2)
+        share_hash = parts[1] if len(parts) >= 2 else None
+    except Exception:
+        share_hash = None
 
-    for base in base_dirs:
-        full_path = os.path.join(base, vfs_path.lstrip("/"))
-        if os.path.isfile(full_path):
-            return FileResponse(full_path, filename=os.path.basename(vfs_path))
+    agent_hash = None
+    if share_hash:
+        from models.database import ShareMapping
+        mapping = db.query(ShareMapping).filter(
+            ShareMapping.share_hash == share_hash
+        ).first()
+        if mapping:
+            agent_hash = mapping.agent_hash
 
-    # 如果找不到本地文件，尝试通过 static domain 重定向
-    static_url = f"https://{settings.FECLAW_STATIC_DOMAIN}/share/{vfs_path.lstrip('/')}"
-    return RedirectResponse(url=static_url)
+    # 通过 COS 获取文件
+    try:
+        from services.storage_service import StorageService
+        storage = StorageService()
+
+        cos_keys = []
+        if agent_hash:
+            cos_keys.append(f"feclaw/agents/{agent_hash}/workspace{vfs_path}")
+        # 也尝试 vfs 路径
+        cos_keys.append(f"feclaw/vfs{vfs_path}")
+        # 也尝试 user_workspaces 兜底
+        cos_keys.append(f"feclaw/user_workspaces/2/workspace{vfs_path}")
+
+        for cos_key in cos_keys:
+            content = storage.get_file_content(cos_key)
+            if content:
+                content_type = "application/octet-stream"
+                ext = os.path.splitext(vfs_path)[1].lower()
+                mime_map = {".md": "text/markdown; charset=utf-8", ".html": "text/html; charset=utf-8",
+                           ".txt": "text/plain; charset=utf-8", ".png": "image/png", ".jpg": "image/jpeg",
+                           ".json": "application/json", ".py": "text/plain; charset=utf-8"}
+                content_type = mime_map.get(ext, "application/octet-stream")
+                return Response(content=content, media_type=content_type,
+                              headers={"Content-Disposition": f'inline; filename="{os.path.basename(vfs_path)}"'})
+    except Exception as e:
+        logger.warning(f"[Share] COS fetch failed: {e}")
+
+    # 尝试通过 FUSE 本地路径
+    fuse_path = f"/tmp/feclaw-fuse{vfs_path}"
+    if os.path.isfile(fuse_path):
+        return FileResponse(fuse_path, filename=os.path.basename(vfs_path))
+
+    raise HTTPException(status_code=404, detail="文件不存在或已删除")
