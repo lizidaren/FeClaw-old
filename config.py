@@ -76,10 +76,10 @@ class Settings(BaseSettings):
     TENCENT_COS_PREFIX: str = "feclaw/"
 
     # FeClaw 域名配置
-    FECLAW_DOMAIN: str = "feclaw.chat"
+    FECLAW_DOMAIN: str = "feclaw.lizidaren.cn"
     FECLAW_CDN_DOMAIN: str = "feclaw.lizidaren.cn"
-    FECLAW_API_DOMAIN: str = "api.feclaw.chat"
-    FECLAW_STATIC_DOMAIN: str = "static.feclaw.chat"
+    FECLAW_API_DOMAIN: str = "api.feclaw.lizidaren.cn"
+    FECLAW_STATIC_DOMAIN: str = "static.feclaw.lizidaren.cn"
 
     # 微信配置（iLink 协议）
     WECHAT_ILINK_BASE_URL: str = ""
