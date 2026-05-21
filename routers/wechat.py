@@ -608,13 +608,12 @@ async def _download_and_save_image_to_vfs(image_url: str, user_id: int, agent_ha
                 response.raise_for_status()
                 image_bytes = response.content
 
-        # 图片去重（使用 user_id）
+        # 图片去重
         from services.vfs_image_dedup import VFSImageDeduplicationService
-        dedup = VFSImageDeduplicationService(user_id=str(user_id))
+        dedup = VFSImageDeduplicationService(user_id=str(user_id), agent_hash=agent_hash)
         existing_path = dedup.find_duplicate(image_bytes)
         if existing_path:
             logger.info(f"[WeChat] Image deduplicated: reusing {existing_path}")
-            return existing_path
             return existing_path
 
         # 确保目录存在

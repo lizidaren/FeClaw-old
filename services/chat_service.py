@@ -254,6 +254,31 @@ class ChatService:
 - 历史消息中带有 [⚠️ 历史工具调用结果/历史错误信息] 标记的内容可能已过时，请重新调用工具确认当前状态。
 - 即使历史中某个工具曾报错，也请再次尝试调用，因为问题可能已修复。""")
 
+        # 会话管理提示
+        session_mgmt = self._read_vfs_file('/public/feclaw/session_management.md')
+        if session_mgmt:
+            parts.append(f"【会话管理】\n{session_mgmt}")
+        else:
+            parts.append("""【会话管理】
+你可以使用以下工具管理对话会话：
+- end_conversation: 结束当前对话并保存会话记录
+- list_conversations: 列出用户的所有已保存会话
+- load_conversation: 加载指定的历史会话继续对话
+- search_sessions: 根据关键词搜索相关会话
+- auto_suggest_session: 根据当前对话内容自动建议相关历史会话
+当用户想要回顾之前的讨论或切换到其他话题时，主动使用这些工具帮助管理会话。""")
+
+        # 图片处理提示
+        image_processing = self._read_vfs_file('/public/feclaw/image_processing.md')
+        if image_processing:
+            parts.append(f"【图片处理】\n{image_processing}")
+        else:
+            parts.append("""【图片处理】
+当用户发送图片时，图片会保存到 VFS 工作区路径下。
+你可以使用 spawn_subagent 工具启动子 Agent 来识别图片内容（OCR、图像理解等）。
+收到图片后，先确认图片内容，再根据用户指示执行后续操作。
+如需对图片进行编辑、转换等操作，可以使用 bash 工具调用相应命令处理。""")
+
         return "\n\n".join(parts)
     
     def _read_vfs_file(self, path: str) -> Optional[str]:

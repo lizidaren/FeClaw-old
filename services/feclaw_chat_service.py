@@ -31,20 +31,21 @@ CHANNEL_WEB = "web"
 logger = logging.getLogger(__name__)
 
 
-async def _download_and_save_image_to_vfs(image_url: str, user_id: int) -> Optional[str]:
+async def _download_and_save_image_to_vfs(image_url: str, user_id: int, agent_hash: str = None) -> Optional[str]:
     """
-    保存图片到用户 VFS 工作区（与微信端共用相同逻辑）
-    
+    保存图片到 Agent VFS 工作区（与微信端共用相同逻辑）
+
     Args:
         image_url: 图片 URL 或 data:image/...;base64,... URI
-        user_id: 用户 ID
-    
+        user_id: 用户 ID（用于去重回退）
+        agent_hash: Agent hash（用于确定存储路径）
+
     Returns:
         VFS 文件路径，失败返回 None
     """
     if not image_url:
         return None
-    
+
     try:
         # 处理 data URI 或直接 URL
         if image_url.startswith('data:'):
@@ -57,47 +58,37 @@ async def _download_and_save_image_to_vfs(image_url: str, user_id: int) -> Optio
                 response = await client.get(image_url)
                 response.raise_for_status()
                 image_bytes = response.content
-        
-        # 构建 VFS 路径
-        vfs = VirtualFileSystem(user_id=str(user_id))
-        
+
         # 🔄 图片去重检查
-        dedup = VFSImageDeduplicationService(user_id=str(user_id))
+        dedup = VFSImageDeduplicationService(user_id=str(user_id), agent_hash=agent_hash)
         existing_path = dedup.find_duplicate(image_bytes)
         if existing_path:
             # 图片已存在，直接复用
             logger.info(f"[FeClaw] Image deduplicated: reusing {existing_path}")
             return existing_path
-        
-        # 确保目录存在
-        images_dir = f"/workspace/images"
-        try:
-            vfs.execute(f"mkdir -p {images_dir}")
-        except Exception:
-            logger.warning(f"Failed to create images directory: {images_dir}")
-        
+
         # 生成文件名
         timestamp = int(time.time() * 1000)
         filename = f"temp_{timestamp}.png"
-        vfs_path = f"{images_dir}/{filename}"
-        
-        # 写入文件（VFS 需要 bytes）
+        vfs_path = f"/workspace/images/{filename}"
+
+        # 写入文件
         storage = StorageService()
-        # VFS 的 base_path 格式: feclaw/agents/{hash}/ 或 feclaw/user_workspaces/{uid}/
-        # 去掉路径开头的 /，拼接完整 key
-        rel_path = vfs_path.lstrip("/")
-        abs_key = f"feclaw/agents/{self.agent_hash}/workspace/images/{filename}"
+        if agent_hash:
+            abs_key = f"feclaw/agents/{agent_hash}/workspace/images/{filename}"
+        else:
+            abs_key = f"feclaw/user_workspaces/{user_id}/workspace/images/{filename}"
         storage.upload_file(
             file_bytes=image_bytes,
             key=abs_key
         )
-        
+
         # 注册图片到去重清单
         dedup.register_image(vfs_path, image_bytes)
-        
+
         logger.info(f"[FeClaw] Saved image to VFS: {vfs_path}")
         return vfs_path
-    
+
     except Exception as e:
         logger.warning(f"[FeClaw] Failed to save image to VFS: {e}")
         return None
@@ -151,7 +142,7 @@ class FeClawChatService:
         actual_user_input = user_input
         if image_url:
             # 下载图片并保存到用户VFS工作区
-            vfs_path = await _download_and_save_image_to_vfs(image_url, self.user_id)
+            vfs_path = await _download_and_save_image_to_vfs(image_url, self.user_id, agent_hash=self.agent_hash)
             if vfs_path:
                 # 告诉Agent图片已保存的路径，Agent会用spawn_subagent处理
                 prefix = "\n【用户上传图片】\n图片路径: " + vfs_path

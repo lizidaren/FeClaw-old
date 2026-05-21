@@ -885,16 +885,7 @@ class WeChatService:
             context_token = msg.get("context_token") or ""
             client_id = msg.get("client_id") or ""
 
-            # 发送 typing 状态（正在输入中...）
-            try:
-                await asyncio.wait_for(
-                    self.send_typing(from_user_id, context_token),
-                    timeout=2.0
-                )
-            except asyncio.TimeoutError:
-                logger.warning(f"[WeChat] send_typing timed out for {from_user_id}")
-            except Exception as e:
-                logger.warning(f"[WeChat] send_typing error: {e}")
+            # 发送 typing 状态已移至 routers/wechat.py handle_wechat_message，避免重复发送
 
             if context_token and from_user_id:
                 # 存储 key = (user_id, bot_id) = (from_user_id, to_user_id) = (user_ilink, bot_ilink)
@@ -1226,14 +1217,37 @@ class WeChatService:
         context_token: str = None,
         base_info: Dict[str, Any] = None
     ) -> bool:
-        """发送消息"""
+        """发送消息，超过 2000 字符时分片发送"""
+        # 微信消息长度限制：超过 2000 字符时分片
+        MAX_LEN = 2000
+        if text and len(text) > MAX_LEN:
+            parts = [text[i:i+MAX_LEN] for i in range(0, len(text), MAX_LEN)]
+            logger.info(f"[WeChat] send_message: text length {len(text)} > {MAX_LEN}, splitting into {len(parts)} parts")
+            all_ok = True
+            for idx, part in enumerate(parts):
+                prefix = f"({idx+1}/{len(parts)}) " if len(parts) > 1 else ""
+                ok = await self._send_single_message(to_user_id, prefix + part, context_token, base_info)
+                if not ok:
+                    all_ok = False
+            return all_ok
+
+        return await self._send_single_message(to_user_id, text, context_token, base_info)
+
+    async def _send_single_message(
+        self,
+        to_user_id: str,
+        text: str,
+        context_token: str = None,
+        base_info: Dict[str, Any] = None
+    ) -> bool:
+        """发送单条消息（内部方法）"""
         # ========== 详细日志 ==========
-        logger.info("[WeChat] send_message ENTER: to_user_id={}, text_len={}, context_token={}, base_info={}".format(
+        logger.info("[WeChat] _send_single_message ENTER: to_user_id={}, text_len={}, context_token={}, base_info={}".format(
             to_user_id, len(text) if text else 0,
             "provided" if context_token else None,
             "provided" if base_info else None))
         if base_info:
-            logger.info("[WeChat] send_message base_info: bot_token={}, ilink_bot_id={}, ilink_user_id={}, baseurl={}".format(
+            logger.info("[WeChat] _send_single_message base_info: bot_token={}, ilink_bot_id={}, ilink_user_id={}, baseurl={}".format(
                 "***" if base_info.get("bot_token") else None,
                 base_info.get("ilink_bot_id"),
                 base_info.get("ilink_user_id"),
@@ -1248,16 +1262,16 @@ class WeChatService:
                 "ilink_user_id": self._login_state.get("ilink_user_id"),
                 "baseurl": self._login_state.get("base_url"),
             }
-            logger.info("[WeChat] send_message: fell back to _login_state, bot_token={}, ilink_user_id={}".format(
+            logger.info("[WeChat] _send_single_message: fell back to _login_state, bot_token={}, ilink_user_id={}".format(
                 "***" if base_info.get("bot_token") else None,
                 base_info.get("ilink_user_id")))
 
             # 如果 _login_state 没有有效凭证，从数据库绑定记录获取
             if not base_info.get("bot_token"):
-                logger.info("[WeChat] send_message: _login_state has no bot_token, querying binding by to_user_id={}".format(to_user_id))
+                logger.info("[WeChat] _send_single_message: _login_state has no bot_token, querying binding by to_user_id={}".format(to_user_id))
                 # to_user_id 是用户的 ilink_user_id，binding.ilink_user_id 存的也是用户的 ilink_user_id
                 binding = self.get_binding_by_ilink_user_id(to_user_id)
-                logger.info("[WeChat] send_message: get_binding_by_ilink_user_id result: {}".format(
+                logger.info("[WeChat] _send_single_message: get_binding_by_ilink_user_id result: {}".format(
                     "found binding id={}".format(binding.id) if binding else "None"))
                 if binding:
                     # 尝试从 ilink_token（SDK 凭证）解析
@@ -1270,11 +1284,11 @@ class WeChatService:
                                 "ilink_user_id": cred_data.get("user_id"),
                                 "baseurl": cred_data.get("base_url", ILINK_API_BASE),
                             }
-                            logger.info("[WeChat] send_message: parsed ilink_token, got bot_token={}, ilink_user_id={}".format(
+                            logger.info("[WeChat] _send_single_message: parsed ilink_token, got bot_token={}, ilink_user_id={}".format(
                                 "***" if base_info.get("bot_token") else None,
                                 base_info.get("ilink_user_id")))
                         except (json.JSONDecodeError, TypeError) as e:
-                            logger.warning("[WeChat] send_message: failed to parse ilink_token: {}".format(e))
+                            logger.warning("[WeChat] _send_single_message: failed to parse ilink_token: {}".format(e))
                     # 如果 ilink_token 无效，使用绑定记录中的字段
                     if not base_info.get("bot_token"):
                         base_info = {
@@ -1283,11 +1297,11 @@ class WeChatService:
                             "ilink_user_id": binding.ilink_user_id,
                             "baseurl": binding.base_url,
                         }
-                        logger.info("[WeChat] send_message: used binding fields, bot_token={}, ilink_user_id={}".format(
+                        logger.info("[WeChat] _send_single_message: used binding fields, bot_token={}, ilink_user_id={}".format(
                             "***" if base_info.get("bot_token") else None,
                             base_info.get("ilink_user_id")))
                 else:
-                    logger.warning("[WeChat] send_message: no binding found for to_user_id={}, tried ilink_bot_id lookup".format(to_user_id))
+                    logger.warning("[WeChat] _send_single_message: no binding found for to_user_id={}, tried ilink_bot_id lookup".format(to_user_id))
 
         if not base_info.get("bot_token"):
             raise ValueError("bot_token is required, please login first")
@@ -1300,7 +1314,7 @@ class WeChatService:
             # base_info["ilink_user_id"] = bot 的 ilink_user_id
             cache_key = (to_user_id, base_info.get("ilink_user_id"))
             context_token = self._context_tokens.get(cache_key, "") or ""
-            logger.debug("[WeChat] send_message: context_token cache lookup key={}, found={}".format(
+            logger.debug("[WeChat] _send_single_message: context_token cache lookup key={}, found={}".format(
                 cache_key, "yes" if context_token else "no"))
 
         # 确保 context_token 不为 None（微信 API 不接受 None）
@@ -1337,19 +1351,19 @@ class WeChatService:
             }
         }
 
-        logger.warning("[WeChat] send_message REQUEST: to_user_id={}, from_user_id={}, context_token='{}', payload={}".format(
+        logger.warning("[WeChat] _send_single_message REQUEST: to_user_id={}, from_user_id={}, context_token='{}', payload={}".format(
             to_user_id, from_user_id, context_token[:50] if context_token else "empty", json.dumps(payload, ensure_ascii=False)[:800]))
 
         session = await self._get_session()
         headers = _auth_headers(base_info.get("bot_token", ""))
         async with session.post(url, json=payload, headers=headers) as resp:
             api_response_text = await resp.text()
-            logger.info("[WeChat] send_message response: status={}, body={}".format(resp.status, api_response_text[:500]))
+            logger.info("[WeChat] _send_single_message response: status={}, body={}".format(resp.status, api_response_text[:500]))
             try:
                 data = json.loads(api_response_text) if api_response_text else {}
             except json.JSONDecodeError:
                 data = {}
-                logger.warning("[WeChat] send_message: JSON parse error, body={}".format(api_response_text[:200]))
+                logger.warning("[WeChat] _send_single_message: JSON parse error, body={}".format(api_response_text[:200]))
 
             # 成功：ret == 0，或响应为空但状态码 200，或空 JSON body {}
             if data.get("ret") == 0 or (resp.status == 200 and not api_response_text.strip()) or (resp.status == 200 and data == {}):
@@ -1376,7 +1390,7 @@ class WeChatService:
                     )
                 return True
             else:
-                logger.warning("[WeChat] send_message failed: data={}, http_status={}, raw_text={}".format(
+                logger.warning("[WeChat] _send_single_message failed: data={}, http_status={}, raw_text={}".format(
                     data, resp.status, api_response_text[:200]))
                 return False
 

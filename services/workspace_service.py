@@ -138,7 +138,7 @@ def init_user_workspace(user_id: str, db: Session) -> UserWorkspace:
         workspace = UserWorkspace(
             user_id=user_id,
             cos_bucket="",
-            cos_prefix=f"feclaw/user_workspaces/{user_id}/",
+            cos_prefix=get_user_workspace_cos_prefix(user_id),
             memory_sync_at=datetime.utcnow(),
         )
         db.add(workspace)
@@ -366,7 +366,8 @@ def list_workspace_files(user_id: str) -> List[dict]:
     使用 COS 存储
     """
     user_id = str(user_id)
-    prefix = f"feclaw/user_workspaces/{user_id}/workspace/"
+    cos_prefix = get_user_workspace_cos_prefix(user_id)
+    prefix = f"{cos_prefix}workspace/"
 
     storage = get_storage_service()
     objects = storage.list_objects(prefix)
@@ -416,7 +417,8 @@ def get_workspace_file(user_id: str, rel_path: str) -> Optional[dict]:
     if ".." in rel_path or rel_path.startswith("/"):
         return None
 
-    key = f"feclaw/user_workspaces/{user_id}/workspace/{rel_path}"
+    cos_prefix = get_user_workspace_cos_prefix(user_id)
+    key = f"{cos_prefix}workspace/{rel_path}"
 
     storage = get_storage_service()
     content_bytes = storage.get_file_content(key)
@@ -450,7 +452,8 @@ def update_workspace_file(user_id: str, rel_path: str, content: str) -> Optional
     if ".." in rel_path or rel_path.startswith("/"):
         return None
 
-    key = f"feclaw/user_workspaces/{user_id}/workspace/{rel_path}"
+    cos_prefix = get_user_workspace_cos_prefix(user_id)
+    key = f"{cos_prefix}workspace/{rel_path}"
 
     storage = get_storage_service()
     content_bytes = content.encode('utf-8')
@@ -476,7 +479,8 @@ def delete_workspace_file(user_id: str, rel_path: str) -> bool:
     if ".." in rel_path or rel_path.startswith("/"):
         return False
 
-    key = f"feclaw/user_workspaces/{user_id}/workspace/{rel_path}"
+    cos_prefix = get_user_workspace_cos_prefix(user_id)
+    key = f"{cos_prefix}workspace/{rel_path}"
 
     storage = get_storage_service()
     return storage.delete_file_by_key(key)

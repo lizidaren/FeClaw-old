@@ -623,9 +623,6 @@ class AgentInitService:
             except Exception as e:
                 logger.warning(f"Failed to create memory.md: {e}")
 
-        # 5.5 标记废弃警告
-        logger.warning("[DEPRECATED] Writing to user_workspaces/ path. This path is deprecated, use agents/{hash}/ instead.")
-
         # 6. 更新 Agent 状态
         agent.status = "initialized"
         agent.initialized_at = datetime.utcnow()

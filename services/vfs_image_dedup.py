@@ -45,18 +45,18 @@ class VFSImageDeduplicationService:
     VFS 图片去重服务
     
     用法：
-    
+
     ```python
     from services.vfs_image_dedup import VFSImageDeduplicationService
-    
-    dedup = VFSImageDeduplicationService(user_id="123")
-    
+
+    dedup = VFSImageDeduplicationService(agent_hash="abcd1234")
+
     # 检查图片是否重复（返回已存在的 VFS 路径或 None）
     existing_path = dedup.find_duplicate(image_bytes)  # 注意：参数为 bytes，不是 BytesIO
-    
+
     # 注册新图片到去重清单
     dedup.register_image("/workspace/images/photo.png", image_bytes, original_filename="photo.jpg")
-    
+
     # 批量检查（cp/mv 时用）
     is_dup, existing = dedup.check_duplicate_for_path("/workspace/images/photo.png", image_bytes)
     ```
@@ -66,10 +66,16 @@ class VFSImageDeduplicationService:
     MANIFEST_PREFIX = ".vfs_images_dedup"
     MANIFEST_NAME = "_manifest.json"
 
-    def __init__(self, user_id: str, storage_service=None):
-        self.user_id = str(user_id)
+    def __init__(self, user_id: str = None, agent_hash: str = None, storage_service=None):
+        self.user_id = str(user_id) if user_id else None
+        self.agent_hash = agent_hash
         self._storage = storage_service
         self._manifest_cache: Optional[Dict] = None
+
+    @property
+    def _id(self) -> str:
+        """返回用于路径构建的标识符（优先 agent_hash，回退 user_id）"""
+        return self.agent_hash or self.user_id or "unknown"
 
     @property
     def storage(self):
@@ -79,7 +85,7 @@ class VFSImageDeduplicationService:
 
     def _manifest_key(self) -> str:
         """获取 manifest 文件的 COS key"""
-        return f"{self.MANIFEST_PREFIX}/{self.user_id}/{self.MANIFEST_NAME}"
+        return f"{self.MANIFEST_PREFIX}/{self.agent_hash or self.user_id}/{self.MANIFEST_NAME}"
 
     def get_manifest(self) -> Dict:
         """Public accessor for the dedup manifest."""
@@ -134,19 +140,21 @@ class VFSImageDeduplicationService:
     def _vfs_path_to_cos_key(self, vfs_path: str) -> str:
         """
         将 VFS 路径转换为 COS key
-        
+
         Args:
             vfs_path: VFS 路径（如 /workspace/images/photo.png）
-        
+
         Returns:
-            COS key（如 feclaw/123/workspace/images/photo.png）
+            COS key（如 feclaw/agents/{hash}/workspace/images/photo.png）
         """
         # 去掉前导 /
         normalized_path = vfs_path.lstrip("/")
-        
-        # 组合成 COS key: {TENCENT_COS_PREFIX}{user_id}/{normalized_path}
-        cos_key = f"{settings.TENCENT_COS_PREFIX}{self.user_id}/{normalized_path}"
-        
+
+        if self.agent_hash:
+            cos_key = f"{settings.TENCENT_COS_PREFIX}agents/{self.agent_hash}/{normalized_path}"
+        else:
+            cos_key = f"{settings.TENCENT_COS_PREFIX}{self.user_id}/{normalized_path}"
+
         return cos_key
 
     def _compute_hash_and_size(self, data: bytes) -> Tuple[str, int]:
