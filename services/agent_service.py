@@ -190,7 +190,7 @@ class AgentService:
                 try:
                     tool_result = await asyncio.wait_for(
                         self.execute_tool(func_name, args),
-                        timeout=120
+                        timeout=300
                     )
                 except asyncio.TimeoutError:
                     tool_result = f"Error: 工具 {func_name} 执行超时"

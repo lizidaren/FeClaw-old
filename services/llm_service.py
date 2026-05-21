@@ -129,7 +129,7 @@ class DeepSeekProvider(LLMProvider):
         elif disable_thinking:
             payload["thinking"] = {"type": "disabled"}
 
-        async with httpx.AsyncClient(timeout=120.0) as client:
+        async with httpx.AsyncClient(timeout=300.0) as client:
             if stream:
                 async with client.stream(
                     "POST",
@@ -202,7 +202,7 @@ class DoubaoProvider(LLMProvider):
         if reasoning_effort and not disable_thinking:
             payload["reasoning_effort"] = reasoning_effort
 
-        async with httpx.AsyncClient(timeout=120.0) as client:
+        async with httpx.AsyncClient(timeout=300.0) as client:
             if stream:
                 async with client.stream(
                     "POST",
@@ -283,7 +283,7 @@ class ZhipuAIProvider(LLMProvider):
             # 智谱AI使用 thinking 参数，格式为 {"type": "enabled"}
             payload["thinking"] = {"type": "enabled"}
 
-        async with httpx.AsyncClient(timeout=120.0) as client:
+        async with httpx.AsyncClient(timeout=300.0) as client:
             if stream:
                 async with client.stream(
                     "POST",
@@ -352,7 +352,7 @@ class KimiProvider(LLMProvider):
         if response_format:
             payload["response_format"] = response_format
 
-        async with httpx.AsyncClient(timeout=120.0) as client:
+        async with httpx.AsyncClient(timeout=300.0) as client:
             if stream:
                 async with client.stream(
                     "POST",
@@ -551,7 +551,7 @@ class LLMService:
         # 记录统计
         asyncio.create_task(self._record_stat(provider_name, model or "deepseek-chat", request_type))
         
-        async with httpx.AsyncClient(timeout=120.0) as client:
+        async with httpx.AsyncClient(timeout=300.0) as client:
             response = await client.post(
                 f"{base_url}/chat/completions",
                 headers=headers,
@@ -608,7 +608,7 @@ class LLMService:
         full_content = ""
         tool_calls_data = None
         
-        async with httpx.AsyncClient(timeout=120.0) as client:
+        async with httpx.AsyncClient(timeout=300.0) as client:
             async with client.stream(
                 "POST",
                 f"{base_url}/chat/completions",

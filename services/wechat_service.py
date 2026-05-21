@@ -937,6 +937,36 @@ class WeChatService:
                 raw = msg
             
             if self._on_message:
+                # 如果是图片消息，先下载并保存到 Agent 工作区
+                saved_image_path = None
+                if content_type == "image":
+                    try:
+                        agent_hash = binding.agent_hash
+                        if agent_hash:
+                            from services.storage_service import StorageService
+                            import uuid
+                            storage = StorageService()
+                            filename = f"images/wechat_{uuid.uuid4().hex[:12]}.png"
+                            cos_key = f"feclaw/agents/{agent_hash}/workspace/{filename}"
+                            
+                            # 尝试从 CDN 下载
+                            img_bytes = None
+                            if _media_info and _media_info.get("media"):
+                                img_bytes = await _download_wechat_image_from_media(_media_info["media"])
+                            elif image_url:
+                                import httpx
+                                async with httpx.AsyncClient(timeout=30) as client:
+                                    resp = await client.get(image_url)
+                                    if resp.status_code == 200:
+                                        img_bytes = resp.content
+                            
+                            if img_bytes:
+                                storage.put_object(cos_key, img_bytes)
+                                saved_image_path = f"/workspace/{filename}"
+                                logger.info(f"[WeChat] Saved image to {cos_key}")
+                    except Exception as e:
+                        logger.error(f"[WeChat] Failed to save image: {e}", exc_info=True)
+
                 await self._on_message({
                     "msg_type": msg_type,
                     "from_user_id": from_user_id,
@@ -947,7 +977,7 @@ class WeChatService:
                     "msg_id": msg_id,
                     "raw": raw,
                     "content_type": content_type,
-                    "image_url": image_url,
+                    "image_url": saved_image_path or image_url,
                     "_media_info": _media_info,
                     "_trace_id": _trace_id,
                 })

@@ -637,7 +637,8 @@ async def _download_and_save_image_to_vfs(image_url: str, user_id: int) -> Optio
         # 写入文件（VFS 需要 bytes）
         from services.storage_service import StorageService
         storage = StorageService()
-        abs_key = vfs.to_cos_key(vfs_path)
+        rel_path = vfs_path.lstrip("/")
+        abs_key = vfs.base_path + rel_path
         storage.upload_file(
             file_bytes=image_bytes,
             key=abs_key
@@ -679,19 +680,18 @@ async def setup_message_handler():
             # 因此先取 msg 层，再用 raw 取 image_url
             content_type = msg.get("content_type", "text")
             raw_msg = msg.get("raw", {})
-            # 从 raw 消息中提取 image_url（images 数组在 raw 里）
-            images = raw_msg.get("images", [])
-            image_url = images[0].get("url") if images else None
-            raw_msg = msg.get("raw", {})
-            images = raw_msg.get("images", [])
-            image_url = images[0].get("url") if images else None
+            # 优先使用 msg 层的 image_url（已由 wechat_service 保存到 VFS）
+            image_url = msg.get("image_url") or None
+            if not image_url:
+                # 回退：从 raw 消息中提取（旧 SDK 格式）
+                images = raw_msg.get("images", [])
+                image_url = images[0].get("url") if images else None
             # 调试：打印完整的msg内容
             import json
             debug_msg = {
                 "content_type": content_type,
                 "image_url": image_url,
                 "raw_keys": list(raw_msg.keys()) if isinstance(raw_msg, dict) else type(raw_msg),
-                "images": images,
                 "msg_text": msg.get("text", "")[:50] if msg.get("text") else None
             }
             logger.debug(f"[WeChat] 消息调试: {json.dumps(debug_msg, ensure_ascii=False)}")
@@ -839,7 +839,7 @@ async def setup_message_handler():
                         image_url=image_url if is_image else None,
                         agent_hash=binding.agent_hash
                     ),
-                    timeout=120.0
+                    timeout=300.0
                 )
             except asyncio.TimeoutError:
                 logger.debug(f"[WeChat] AI service timed out for {from_user_id}")
