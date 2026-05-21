@@ -72,24 +72,22 @@ async def resolve_share(token: str, db: Session = Depends(get_db)):
                     safe_md = json.dumps(md_content)
                     html_page = f"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>{os.path.basename(vfs_path)}</title>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/github-markdown-css/5.5.1/github-markdown.min.css">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
-<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.1/marked.min.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/github-markdown-css@5.5.1/github-markdown.min.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked@12.0.1/marked.min.js"></script>
 <style>body{{max-width:800px;margin:40px auto;padding:0 20px;}}</style>
 </head><body><article class="markdown-body" id="c"></article>
 <script>
-// 扩展 marked 支持行内公式 $...$ 和块公式 $$...$$
-const renderer = new marked.Renderer();
-renderer.text = function(t) {{
-    return t.text.replace(/\\$\\$([\\s\\S]*?)\\$\\$/g, function(_, eq) {{
-        try {{ return katex.renderToString(eq, {{displayMode:true}}); }} catch(e) {{ return eq; }}
-    }}).replace(/\\$([^\\$\\n]+?)\\$/g, function(_, eq) {{
-        try {{ return katex.renderToString(eq, {{displayMode:false}}); }} catch(e) {{ return eq; }}
-    }});
-}};
-marked.setOptions({{renderer:renderer}});
-document.getElementById('c').innerHTML=marked.parse({safe_md});
+// 渲染 Markdown 后替换公式
+var html = marked.parse({safe_md});
+html = html.replace(/\\$\\$([\\s\\S]*?)\\$\\$/g, function(_, eq) {{
+    try {{ return katex.renderToString(eq, {{displayMode:true,throwOnError:false}}); }} catch(e) {{ return '$$'+eq+'$$'; }}
+}});
+html = html.replace(/\\$([^\\$\\n]+?)\\$/g, function(_, eq) {{
+    try {{ return katex.renderToString(eq, {{displayMode:false,throwOnError:false}}); }} catch(e) {{ return '$'+eq+'$'; }}
+}});
+document.getElementById('c').innerHTML = html;
 </script>
 </body></html>"""
                     return Response(content=html_page, media_type="text/html")
