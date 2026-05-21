@@ -53,6 +53,7 @@ async def resolve_share(token: str, db: Session = Depends(get_db)):
         cos_keys = []
         if agent_hash:
             cos_keys.append(f"feclaw/agents/{agent_hash}/workspace{vfs_path}")
+            cos_keys.append(f"feclaw/agents/{agent_hash}{vfs_path}")  # 无 workspace 前缀
         # 也尝试 vfs 路径
         cos_keys.append(f"feclaw/vfs{vfs_path}")
         # 也尝试 user_workspaces 兜底
