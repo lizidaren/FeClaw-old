@@ -64,8 +64,24 @@ async def resolve_share(token: str, db: Session = Depends(get_db)):
             if content:
                 content_type = "application/octet-stream"
                 ext = os.path.splitext(vfs_path)[1].lower()
-                mime_map = {".md": "text/markdown; charset=utf-8", ".html": "text/html; charset=utf-8",
-                           ".txt": "text/plain; charset=utf-8", ".png": "image/png", ".jpg": "image/jpeg",
+
+                # Markdown 文件返回渲染后的 HTML 页面
+                if ext == ".md":
+                    md_content = content.decode("utf-8")
+                    import json
+                    safe_md = json.dumps(md_content)
+                    html_page = f"""<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>{os.path.basename(vfs_path)}</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/github-markdown-css/5.5.1/github-markdown.min.css">
+<style>body{{max-width:800px;margin:40px auto;padding:0 20px;}}</style>
+</head><body><article class="markdown-body" id="c"></article>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.1/marked.min.js"></script>
+<script>document.getElementById('c').innerHTML=marked.parse({safe_md});</script>
+</body></html>"""
+                    return Response(content=html_page, media_type="text/html")
+
+                mime_map = {".html": "text/html; charset=utf-8", ".txt": "text/plain; charset=utf-8",
+                           ".png": "image/png", ".jpg": "image/jpeg",
                            ".json": "application/json", ".py": "text/plain; charset=utf-8"}
                 content_type = mime_map.get(ext, "application/octet-stream")
                 return Response(content=content, media_type=content_type,
