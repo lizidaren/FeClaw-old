@@ -578,13 +578,14 @@ async def _download_image_base64(image_url: str) -> Optional[str]:
         return None
 
 
-async def _download_and_save_image_to_vfs(image_url: str, user_id: int) -> Optional[str]:
+async def _download_and_save_image_to_vfs(image_url: str, user_id: int, agent_hash: str = None) -> Optional[str]:
     """
-    保存图片到用户 VFS 工作区
+    保存图片到 Agent VFS 工作区
 
     Args:
         image_url: 图片 URL 或 data:image/...;base64,... URI
-        user_id: 用户 ID
+        user_id: 用户 ID（仅用于去重）
+        agent_hash: Agent hash（用于确定存储路径）
 
     Returns:
         VFS 文件路径，失败返回 None
@@ -598,28 +599,22 @@ async def _download_and_save_image_to_vfs(image_url: str, user_id: int) -> Optio
     try:
         # 处理 data URI 或直接 URL
         if image_url.startswith('data:'):
-            # data:image/png;base64,... 格式
             header, data = image_url.split(',', 1)
             image_bytes = base64.b64decode(data)
         else:
-            # 下载 URL
             import httpx
             async with httpx.AsyncClient(timeout=30.0) as client:
                 response = await client.get(image_url)
                 response.raise_for_status()
                 image_bytes = response.content
 
-        # 构建 VFS 路径
-        from services.virtual_filesystem import VirtualFileSystem
+        # 图片去重（使用 user_id）
         from services.vfs_image_dedup import VFSImageDeduplicationService
-        vfs = VirtualFileSystem(user_id=str(user_id))
-        
-        # 🔄 图片去重检查
         dedup = VFSImageDeduplicationService(user_id=str(user_id))
         existing_path = dedup.find_duplicate(image_bytes)
         if existing_path:
-            # 图片已存在，直接复用
             logger.info(f"[WeChat] Image deduplicated: reusing {existing_path}")
+            return existing_path
             return existing_path
 
         # 确保目录存在
@@ -634,11 +629,16 @@ async def _download_and_save_image_to_vfs(image_url: str, user_id: int) -> Optio
         filename = f"temp_{timestamp}.png"
         vfs_path = f"{images_dir}/{filename}"
 
-        # 写入文件（VFS 需要 bytes）
+        # 写入文件
         from services.storage_service import StorageService
         storage = StorageService()
-        rel_path = vfs_path.lstrip("/")
-        abs_key = vfs.base_path + rel_path
+        if agent_hash:
+            # 保存到 Agent 工作区（FUSE 可见）
+            abs_key = f"feclaw/agents/{agent_hash}/workspace/images/{filename}"
+        else:
+            # 回退：保存到用户工作区
+            abs_key = f"feclaw/user_workspaces/{user_id}/workspace/images/{filename}"
+        vfs_path = f"/workspace/images/{filename}"
         storage.upload_file(
             file_bytes=image_bytes,
             key=abs_key
@@ -1109,7 +1109,7 @@ async def setup_message_handler():
                             user_content = prefix
                 else:
                     # 下载图片并保存到用户VFS工作区
-                    vfs_path = await _download_and_save_image_to_vfs(image_url, user_id)
+                    vfs_path = await _download_and_save_image_to_vfs(image_url, user_id, agent_hash=binding.agent_hash)
                 
                     if vfs_path:
                         # 告诉Agent图片已保存的路径

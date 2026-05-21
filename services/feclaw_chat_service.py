@@ -86,7 +86,7 @@ async def _download_and_save_image_to_vfs(image_url: str, user_id: int) -> Optio
         # VFS 的 base_path 格式: feclaw/agents/{hash}/ 或 feclaw/user_workspaces/{uid}/
         # 去掉路径开头的 /，拼接完整 key
         rel_path = vfs_path.lstrip("/")
-        abs_key = vfs.base_path + rel_path
+        abs_key = f"feclaw/agents/{self.agent_hash}/workspace/images/{filename}"
         storage.upload_file(
             file_bytes=image_bytes,
             key=abs_key
