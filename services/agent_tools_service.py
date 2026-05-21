@@ -479,22 +479,22 @@ class AgentToolsService:
             return f"Error: 图片生成失败: {e}"
 
     @tool(description="将 HTML 内容写入 VFS 文件，返回文件路径。用于生成可预览的 HTML 页面。", category="code")
-    def html_render(self, content: str, filename: Optional[str] = None) -> str:
-        """
-        将 HTML 内容写入 VFS 文件，返回可访问的 URL。
-
-        Args:
-            content: HTML 内容
-            filename: 文件名（可选），默认自动生成
-
-        Returns:
-            文件路径
-        """
-        if not filename:
-            filename = f"render_{int(time.time())}.html"
-
-        path = f"html/{filename}"
-        return self.file_write(path, content)
+#     def html_render(self, content: str, filename: Optional[str] = None) -> str:
+#         """
+#         将 HTML 内容写入 VFS 文件，返回可访问的 URL。
+# 
+#         Args:
+#             content: HTML 内容
+#             filename: 文件名（可选），默认自动生成
+# 
+#         Returns:
+#             文件路径
+#         """
+#         if not filename:
+#             filename = f"render_{int(time.time())}.html"
+# 
+#         path = f"html/{filename}"
+#         return self.file_write(path, content)
 
     # ========== Bash 工具 ==========
 
@@ -1651,31 +1651,31 @@ class AgentToolsService:
     # ========== 提醒工具 ==========
 
     @tool(description="创建定时提醒，支持时间格式：HH:MM（如 07:30）、YYYY-MM-DD HH:MM（如 2024-04-08 09:00）、in N minutes", category="agent")
-    def schedule_reminder(self, content: str, time_str: str) -> str:
-        """
-        创建定时提醒
-
-        Args:
-            content: 提醒内容
-            time_str: 时间字符串，格式："HH:MM"、"YYYY-MM-DD HH:MM" 或 "in N minutes"
-
-        Returns:
-            创建结果
-        """
-        scheduled_at = parse_time_string(time_str)
-        if not scheduled_at:
-            return f"Error: 无法解析时间字符串: {time_str}"
-
-        try:
-            task = create_reminder(
-                user_id=self.user_id,
-                agent_hash=self.agent_hash,
-                content=content,
-                scheduled_at=scheduled_at
-            )
-            return f"OK: 已创建提醒，ID={task['id']}，时间={task['scheduled_at']}，内容={content}"
-        except Exception as e:
-            return f"Error: 创建提醒失败: {e}"
+#     def schedule_reminder(self, content: str, time_str: str) -> str:
+#         """
+#         创建定时提醒
+# 
+#         Args:
+#             content: 提醒内容
+#             time_str: 时间字符串，格式："HH:MM"、"YYYY-MM-DD HH:MM" 或 "in N minutes"
+# 
+#         Returns:
+#             创建结果
+#         """
+#         scheduled_at = parse_time_string(time_str)
+#         if not scheduled_at:
+#             return f"Error: 无法解析时间字符串: {time_str}"
+# 
+#         try:
+#             task = create_reminder(
+#                 user_id=self.user_id,
+#                 agent_hash=self.agent_hash,
+#                 content=content,
+#                 scheduled_at=scheduled_at
+#             )
+#             return f"OK: 已创建提醒，ID={task['id']}，时间={task['scheduled_at']}，内容={content}"
+#         except Exception as e:
+#             return f"Error: 创建提醒失败: {e}"
 
     @tool(description="""创建定时/周期性任务。
 支持单次执行（如 "2025-06-01 08:00"、"in 30 minutes"、"07:30"）和循环执行（cron 表达式如 "0 8 * * *" 每天早上8点）。
