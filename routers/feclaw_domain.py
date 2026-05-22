@@ -600,7 +600,11 @@ async def chat_page(request: Request, agent: Optional[int] = Query(None)):
     # 从子域名提取 agent_hash
     host = _get_domain(request)
     agent_hash = extract_hash_from_host(host)
-    return templates.TemplateResponse(request, "chat.html", {"request": request, "agent_hash": agent_hash})
+    resp = templates.TemplateResponse(request, "chat.html", {"request": request, "agent_hash": agent_hash})
+    resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    resp.headers["Pragma"] = "no-cache"
+    resp.headers["Expires"] = "0"
+    return resp
 
 
 @router.get("/settings", response_class=HTMLResponse)
