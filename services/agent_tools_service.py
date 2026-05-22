@@ -85,7 +85,7 @@ class AgentToolsService:
         self.agent_hash = agent_hash
         self._user_id = None
         self._agent_profile = None
-        self.base_path = f"feclaw/agents/{self.agent_hash}/"
+        self.base_path = f"feclaw/agents/{self.agent_hash}/workspace/"
         self._vfs = VirtualFileSystem(agent_hash=agent_hash)
         self._storage = None
         self._perm_service = PermissionService(agent_hash)
