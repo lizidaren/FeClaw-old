@@ -381,6 +381,12 @@ class ChatService:
                             type=ChatEventType.TEXT,
                             content=step.content
                         )
+                elif step.step_type == "keepalive":
+                    # 工具执行心跳，透传给前端
+                    yield ChatEvent(
+                        type=ChatEventType.KEEPALIVE,
+                        content=step.content or ""
+                    )
 
             # 注意：DONE 事件由 chat() 方法统一发送，避免重复
 

@@ -186,14 +186,25 @@ class AgentService:
                     })
                     continue
 
-                # 执行工具（带超时控制）
+                # 执行工具（带超时控制 + 心跳保活）
+                tool_task = asyncio.create_task(self.execute_tool(func_name, args))
+                tool_result = None
                 try:
-                    tool_result = await asyncio.wait_for(
-                        self.execute_tool(func_name, args),
-                        timeout=300
-                    )
+                    while True:
+                        done, _ = await asyncio.wait([tool_task], timeout=5.0)
+                        if tool_task in done:
+                            tool_result = tool_task.result()
+                            break
+                        # 每 5 秒发送心跳，避免 CDN/代理空闲超时断开
+                        yield Step(step_type="keepalive", content="⏳ 工具执行中...")
+                    await asyncio.wait_for(asyncio.sleep(0), timeout=0.1)  # 防止取消任务残留
                 except asyncio.TimeoutError:
                     tool_result = f"Error: 工具 {func_name} 执行超时"
+                except Exception as e:
+                    tool_result = f"Error: 工具 {func_name} 执行失败: {e}"
+                finally:
+                    if not tool_task.done():
+                        tool_task.cancel()
 
                 # 发送工具结果步骤（简洁提示）
                 result_preview = tool_result[:200] + "..." if len(tool_result) > 200 else tool_result

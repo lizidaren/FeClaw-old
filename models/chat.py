@@ -14,6 +14,7 @@ class ChatEventType(Enum):
     TOOL_CALL = "tool_call"     # 工具调用开始
     TOOL_RESULT = "tool_result" # 工具执行结果
     PRE_TOOL = "pre_tool"       # 工具调用前的思考
+    KEEPALIVE = "keepalive"     # 工具执行中的心跳
     ERROR = "error"             # 错误
     DONE = "done"               # 对话结束
     HISTORY_LOADED = "history_loaded"  # 历史消息加载完成

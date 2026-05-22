@@ -203,6 +203,10 @@ class FeClawChatService:
                     "output_tokens": event.metadata.get("output_tokens", 0)
                 }
             
+            elif event.type == ChatEventType.KEEPALIVE:
+                # 心跳注释（对前端透明，但保持 CDN 连接活跃）
+                yield ": keepalive\n\n"
+            
             elif event.type == ChatEventType.ERROR:
                 yield f"event: error\ndata: {json.dumps({'code': 'LLM_ERROR', 'message': event.error_message}, ensure_ascii=False)}\n\n"
                 return
