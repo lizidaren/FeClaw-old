@@ -891,6 +891,9 @@
                         
                         if (!dataStr) continue;
                         
+                        // 每个事件处理前让出给浏览器渲染
+                        await new Promise(r => setTimeout(r, 0));
+                        
                         try {
                             const data = JSON.parse(dataStr);
                             
