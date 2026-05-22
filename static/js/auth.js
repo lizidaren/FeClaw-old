@@ -46,11 +46,10 @@ const Auth = {
     // 1. 没有 JWT → 根据域名决定行为
     if (!token) {
       if (this._isSubdomain()) {
-        // 子域名：重定向到根域名 SSO 同步端点
+        // 子域名：显示登录选项页（TOTP 或跳转 Platform 登录）
         const currentPath = window.location.pathname + window.location.search;
         const currentHost = window.location.hostname;
-        const syncUrl = `https://feclaw.lizidaren.cn/api/auth/sync?redirect=${encodeURIComponent(currentPath)}&host=${encodeURIComponent(currentHost)}`;
-        window.location.href = syncUrl;
+        this._showLoginOptions(currentHost, currentPath);
         return false;
       }
       // 根域名：跳转登录页（但不在登录页本身跳转，防止无限循环）
@@ -71,6 +70,167 @@ const Auth = {
 
     // 3. 有 token 且未过期，返回成功
     return true;
+  },
+
+  /**
+   * 显示登录选项页（TOTP + Platform Login）
+   * 在 SSO 静默同步失败后显示
+   * @param {string} host 当前子域名
+   * @param {string} path 当前路径
+   */
+  _showLoginOptions(host, path) {
+    // 阻止原页面渲染
+    document.write('<div style="display:none">');
+
+    const overlay = document.createElement('div');
+    overlay.id = 'auth-login-options';
+    overlay.innerHTML = `
+      <style>
+        #auth-login-options {
+          position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+          background: linear-gradient(135deg, #0f0f23 0%, #1a1a2e 100%);
+          display: flex; align-items: center; justify-content: center;
+          z-index: 10000; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        }
+        .login-options-box {
+          background: #1a1a2e; border: 1px solid #2a2a4a;
+          border-radius: 20px; padding: 40px; max-width: 420px; width: 90%;
+          box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+        }
+        .login-logo {
+          width: 64px; height: 64px;
+          background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+          border-radius: 16px; display: flex; align-items: center; justify-content: center;
+          font-size: 28px; margin: 0 auto 20px;
+        }
+        .login-title { font-size: 22px; color: #fff; text-align: center; margin-bottom: 6px; }
+        .login-subtitle { font-size: 14px; color: #888; text-align: center; margin-bottom: 28px; }
+        .login-divider {
+          display: flex; align-items: center; gap: 12px; margin: 24px 0; color: #555; font-size: 13px;
+        }
+        .login-divider::before,
+        .login-divider::after { content: ''; flex: 1; height: 1px; background: #2a2a4a; }
+        .totp-input-group { margin-bottom: 16px; }
+        .totp-input-group label { display: block; color: #888; font-size: 13px; margin-bottom: 6px; }
+        .totp-input-group input {
+          width: 100%; padding: 12px 16px;
+          background: #0f0f1a; border: 1px solid #2a2a4a;
+          border-radius: 8px; color: #fff; font-size: 20px;
+          text-align: center; letter-spacing: 6px;
+          font-family: 'Monaco', 'Consolas', monospace;
+        }
+        .totp-input-group input:focus { outline: none; border-color: #667eea; }
+        .totp-error { color: #f87171; font-size: 13px; text-align: center; margin-top: 8px; min-height: 20px; }
+        .btn { width: 100%; padding: 12px; border: none; border-radius: 8px; cursor: pointer; font-size: 15px; transition: opacity 0.2s; }
+        .btn:hover { opacity: 0.9; }
+        .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        .btn-primary { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; }
+        .btn-secondary { background: transparent; border: 1px solid #2a2a4a; color: #e0e0e0; display: flex; align-items: center; justify-content: center; gap: 8px; }
+        .btn-secondary:hover { border-color: #667eea; }
+        .login-sub { color: #555; font-size: 12px; text-align: center; margin-top: 20px; }
+        .login-sub a { color: #667eea; text-decoration: none; }
+        .login-sub a:hover { text-decoration: underline; }
+        .agent-hash-display { text-align: center; margin-bottom: 8px; font-size: 13px; color: #555; }
+        .agent-hash-display code { color: #667eea; }
+      </style>
+      <div class="login-options-box">
+        <div class="login-logo">🌊</div>
+        <div class="login-title">FeClaw 登录</div>
+        <div class="login-subtitle">子域名 <code style="color:#667eea;">${host}</code> 需要认证</div>
+        <div class="agent-hash-display">Agent: <code>${this._getAgentHashFromHost(host)}</code></div>
+
+        <button class="btn btn-secondary" onclick="Auth._goToPlatformLogin('${encodeURIComponent(host)}', '${encodeURIComponent(path)}')" style="margin-bottom:16px;">
+          🔑 跳转 Platform 登录
+        </button>
+
+        <div class="login-divider">或者使用 TOTP 验证码</div>
+
+        <div class="totp-input-group">
+          <label>6 位验证码</label>
+          <input type="text" id="login-totp-input" placeholder="000000" maxlength="6" autocomplete="off" inputmode="numeric" pattern="[0-9]*">
+        </div>
+        <div class="totp-error" id="login-totp-error"></div>
+        <button class="btn btn-primary" id="login-totp-btn" onclick="Auth._verifyLoginTotp('${path}')">验证并登录</button>
+
+        <div class="login-sub">
+          首次使用？<a href="https://feclaw.lizidaren.cn/login">前往 Platform 注册</a>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+
+    // 自动聚焦
+    setTimeout(() => {
+      const input = document.getElementById('login-totp-input');
+      if (input) input.focus();
+    }, 100);
+
+    // Enter 键触发验证
+    document.getElementById('login-totp-input').addEventListener('keypress', (e) => {
+      if (e.key === 'Enter') Auth._verifyLoginTotp(path);
+    });
+  },
+
+  /**
+   * 从 host 中提取 agent hash
+   */
+  _getAgentHashFromHost(host) {
+    const match = host.match(/^([a-f0-9]{4})\./);
+    return match ? match[1] : 'unknown';
+  },
+
+  /**
+   * 跳转 Platform 登录（SSO 同步）
+   */
+  _goToPlatformLogin(host, path) {
+    const syncUrl = `https://${this.ROOT_DOMAIN}/api/auth/sync?redirect=${path}&host=${host}`;
+    window.location.href = syncUrl;
+  },
+
+  /**
+   * 通过 TOTP 验证登录
+   */
+  async _verifyLoginTotp(redirectPath) {
+    const code = document.getElementById('login-totp-input').value;
+    const errorEl = document.getElementById('login-totp-error');
+    const btn = document.getElementById('login-totp-btn');
+
+    if (code.length !== 6) {
+      errorEl.textContent = '请输入 6 位验证码';
+      return;
+    }
+
+    errorEl.textContent = '';
+    btn.disabled = true;
+    btn.textContent = '验证中...';
+
+    const host = window.location.hostname;
+    const agentHash = this._getAgentHashFromHost(host);
+
+    try {
+      const res = await fetch('/api/totp/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ agent_hash: agentHash, code: code })
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        this.setAuth(data.token, data.expires_at, { agent_hash: data.agent_hash, user_id: data.user_id });
+        // 移除遮罩，刷新页面
+        document.getElementById('auth-login-options').remove();
+        window.location.reload();
+      } else {
+        const err = await res.json();
+        errorEl.textContent = '验证失败: ' + (err.detail || '验证码无效');
+        btn.disabled = false;
+        btn.textContent = '验证并登录';
+      }
+    } catch (e) {
+      errorEl.textContent = '请求失败: ' + e.message;
+      btn.disabled = false;
+      btn.textContent = '验证并登录';
+    }
   },
 
   /**

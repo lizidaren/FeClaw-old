@@ -131,6 +131,53 @@ async def get_user_for_page(request: Request) -> Optional[str]:
         return None
 
 
+# ==================== 认证选项端点 ====================
+
+@router.get("/api/auth/options")
+async def auth_options(host: str = Query(None), request: Request = None):
+    """
+    返回当前域名的登录选项。
+    子域名在 SSO 失败时可调用此端点获取可用的认证方式。
+
+    Query params:
+        host: 完整 hostname（如 5178.feclaw.lizidaren.cn）
+
+    Returns:
+        {
+            "is_subdomain": bool,
+            "agent_hash": str or null,
+            "auth_methods": ["totp", "platform_login"],
+            "platform_login_url": "...",
+            "oauth_login_url": "..."
+        }
+    """
+    feclaw_domain = settings.FECLAW_DOMAIN
+    if not host and request:
+        host = _get_domain(request)
+
+    is_subdomain = bool(host and host.endswith(f".{feclaw_domain}") and host != feclaw_domain)
+    agent_hash = extract_hash_from_host(host) if host else None
+
+    # 检查当前是否有有效的 token
+    has_session = False
+    if request:
+        token = _get_token_from_request(request)
+        if token:
+            result = TOTPService.verify_jwt(token)
+            has_session = result is not None
+
+    return {
+        "host": host,
+        "is_subdomain": is_subdomain,
+        "agent_hash": agent_hash,
+        "has_session": has_session,
+        "auth_methods": ["totp", "platform_login"],
+        "platform_login_url": f"https://{feclaw_domain}/login",
+        "oauth_login_url": "/api/oauth/login",
+        "feclaw_domain": feclaw_domain,
+    }
+
+
 # ==================== SSO 同步端点 ====================
 
 @router.get("/api/auth/sync")
@@ -237,8 +284,12 @@ async def get_agent_info_api(agent_hash: str, request: Request, user: User = Dep
 @router.get("/api/files", response_model=FileListResponse)
 async def list_files(request: Request, path: str = "", user: User = Depends(get_current_user)):
     """列出工作区文件（JWT 鉴权）"""
-    # 使用 storage_service 直接列出（根目录是 feclaw/user_workspaces/{user_id}/）
-    prefix = f"feclaw/user_workspaces/{user.id}/{path}".rstrip("/")
+    # 从 host 提取 agent_hash，使用 agent 工作区路径
+    agent_hash = extract_hash_from_host(_get_domain(request))
+    if not agent_hash:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Invalid agent hash from domain")
+    prefix = f"feclaw/agents/{agent_hash}/workspace/{path}".rstrip("/")
     if not prefix.endswith("/"):
         prefix += "/"
     
@@ -298,8 +349,12 @@ class FileUpdateRequest(PydanticModel):
 @router.get("/api/file", response_model=FileContentResponse)
 async def get_file(path: str, request: Request, user: User = Depends(get_current_user)):
     """获取文件内容"""
-    # 构建完整路径（根目录是 feclaw/user_workspaces/{user_id}/）
-    full_path = f"feclaw/user_workspaces/{user.id}/{path}"
+    agent_hash = extract_hash_from_host(_get_domain(request))
+    if not agent_hash:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Invalid agent hash from domain")
+    # 构建完整路径（agent 工作区路径）
+    full_path = f"feclaw/agents/{agent_hash}/workspace/{path}"
     
     # 读取文件内容
     content = storage_service.get_file_content(full_path)
@@ -317,8 +372,12 @@ async def get_file(path: str, request: Request, user: User = Depends(get_current
 @router.put("/api/file")
 async def update_file(path: str, body: FileUpdateRequest, req: Request, user: User = Depends(get_current_user)) -> dict:
     """更新文件内容"""
-    # 构建完整路径（根目录是 feclaw/user_workspaces/{user_id}/）
-    full_path = f"feclaw/user_workspaces/{user.id}/{path}"
+    agent_hash = extract_hash_from_host(_get_domain(req))
+    if not agent_hash:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Invalid agent hash from domain")
+    # 构建完整路径（agent 工作区路径）
+    full_path = f"feclaw/agents/{agent_hash}/workspace/{path}"
     
     # 写入文件
     content_bytes = body.content.encode('utf-8')
@@ -330,8 +389,12 @@ async def update_file(path: str, body: FileUpdateRequest, req: Request, user: Us
 @router.delete("/api/file")
 async def delete_file(path: str, request: Request, user: User = Depends(get_current_user)) -> dict:
     """删除文件"""
-    # 构建完整路径（根目录是 feclaw/user_workspaces/{user_id}/）
-    full_path = f"feclaw/user_workspaces/{user.id}/{path}"
+    agent_hash = extract_hash_from_host(_get_domain(request))
+    if not agent_hash:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Invalid agent hash from domain")
+    # 构建完整路径（agent 工作区路径）
+    full_path = f"feclaw/agents/{agent_hash}/workspace/{path}"
 
     # 删除文件
     success = storage_service.delete_file(full_path)
@@ -367,8 +430,13 @@ async def get_signed_url(body: SignedUrlRequest, req: Request, user: User = Depe
     Returns:
         {url, path, expires_at, method}
     """
-    # 构建完整路径
-    full_path = f"feclaw/user_workspaces/{user.id}/{body.path}"
+    agent_hash = extract_hash_from_host(_get_domain(req))
+    if not agent_hash:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Invalid agent hash from domain")
+
+    # 构建完整路径（agent 工作区路径）
+    full_path = f"feclaw/agents/{agent_hash}/workspace/{body.path}"
 
     # 安全检查：确保路径在用户工作区内
     if ".." in body.path or body.path.startswith("/"):
@@ -422,7 +490,14 @@ async def get_sts_credential(request: Request, user: User = Depends(get_current_
     返回临时 SecretId、SecretKey、SessionToken
     前端可使用这些凭证直接操作 COS SDK
     """
-    result = storage_service.generate_sts_credential(str(user.id))
+    agent_hash = extract_hash_from_host(_get_domain(request))
+    if not agent_hash:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Invalid agent hash from domain")
+
+    # 使用 agent 工作区路径前缀
+    agent_prefix = f"feclaw/agents/{agent_hash}/workspace/"
+    result = storage_service.generate_sts_credential(str(user.id), prefix=agent_prefix)
     if not result:
         from fastapi import HTTPException
         raise HTTPException(status_code=500, detail="Failed to generate STS credential")
@@ -447,6 +522,11 @@ async def home(request: Request):
         # Agent 子域名：返回 Agent 控制台
         return templates.TemplateResponse(request, "dashboard.html", {"request": request, "agent_hash": agent_hash})
     else:
+        # 检查是否为无效子域名（非 4 位 hex 的子域名）→ 302 回主域名
+        feclaw_domain = settings.FECLAW_DOMAIN
+        if host and host.endswith(f".{feclaw_domain}") and host != feclaw_domain:
+            logger.info(f"Invalid subdomain detected: {host}, redirecting to {feclaw_domain}")
+            return RedirectResponse(url=f"https://{feclaw_domain}", status_code=302)
         # 主域名：返回介绍页
         return templates.TemplateResponse(request, "index.html", {"request": request})
 
@@ -469,8 +549,17 @@ async def initialize_page(request: Request):
 
 @router.get("/dashboard", response_class=HTMLResponse)
 @router.get("/dashboard/", response_class=HTMLResponse)
-async def dashboard_page(request: Request):
+async def dashboard_page(request: Request, agent: Optional[int] = Query(None)):
     """控制台页面（新 UI，需登录）"""
+    # 兼容旧格式 /dashboard?agent=N → 302 到 /agent/{hash}
+    if agent is not None:
+        db = SessionLocal()
+        try:
+            agent_profile = db.query(AgentProfile).filter(AgentProfile.id == agent).first()
+            if agent_profile:
+                return RedirectResponse(url=f"/agent/{agent_profile.hash}", status_code=302)
+        finally:
+            db.close()
     if not await get_user_for_page(request):
         return RedirectResponse(url="/login", status_code=302)
     host = _get_domain(request)
@@ -489,8 +578,17 @@ async def files_page(request: Request, path: str = ""):
 
 @router.get("/chat", response_class=HTMLResponse)
 @router.get("/chat/", response_class=HTMLResponse)
-async def chat_page(request: Request):
+async def chat_page(request: Request, agent: Optional[int] = Query(None)):
     """聊天页面（新 UI，需登录）"""
+    # 兼容旧格式 /chat?agent=N → 302 到 /agent/{hash}/chat
+    if agent is not None:
+        db = SessionLocal()
+        try:
+            agent_profile = db.query(AgentProfile).filter(AgentProfile.id == agent).first()
+            if agent_profile:
+                return RedirectResponse(url=f"/agent/{agent_profile.hash}/chat", status_code=302)
+        finally:
+            db.close()
     if not await get_user_for_page(request):
         return RedirectResponse(url="/login", status_code=302)
     return templates.TemplateResponse(request, "chat.html", {"request": request})

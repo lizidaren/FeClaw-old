@@ -25,7 +25,7 @@ from urllib.parse import unquote
 from models.database import SessionLocal, StaticSite
 from services.storage_service import StorageService
 from services.static_site_service import StaticSiteService
-from routers.feclaw_domain import _get_domain
+from routers.feclaw_domain import _get_domain, extract_hash_from_host
 
 
 router = APIRouter(tags=["静态网站公开访问"])
@@ -128,6 +128,73 @@ NOT_FOUND_TEMPLATE = """<!DOCTYPE html>
         <h1>404</h1>
         <p>页面未找到</p>
         <p><a href="/">返回首页</a></p>
+    </div>
+</body>
+</html>
+"""
+
+# FeClaw 品牌 404 页面模板（当访问 feclaw 域名的未知路径时使用）
+FECLAW_NOT_FOUND_TEMPLATE = """<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>404 - 页面未找到 - FeClaw</title>
+    <style>
+        body {{
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+            background: linear-gradient(135deg, #0f0f23 0%, #1a1a2e 100%);
+            color: #e0e0e0;
+        }}
+        .container {{
+            text-align: center;
+            padding: 40px;
+        }}
+        .logo-icon {{
+            width: 80px; height: 80px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            border-radius: 20px;
+            display: inline-flex; align-items: center; justify-content: center;
+            font-size: 36px;
+            margin-bottom: 24px;
+        }}
+        h1 {{
+            font-size: 72px;
+            margin: 0;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }}
+        p {{
+            font-size: 18px;
+            margin: 16px 0 32px;
+            color: #888;
+        }}
+        a {{
+            display: inline-block;
+            padding: 12px 32px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            text-decoration: none;
+            border-radius: 8px;
+            font-size: 15px;
+            transition: opacity 0.2s;
+        }}
+        a:hover {{ opacity: 0.9; }}
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="logo-icon">🌊</div>
+        <h1>404</h1>
+        <p>页面未找到 — 您访问的页面不存在或已被移除</p>
+        <a href="/">返回首页</a>
     </div>
 </body>
 </html>
@@ -282,6 +349,12 @@ async def serve_static_file(request: Request, file_path: str = ""):
     subdomain = parse_subdomain(host)
     
     if not subdomain:
+        # 检查是否为 FeClaw 子域名（返回 FeClaw 品牌 404）
+        if extract_hash_from_host(host) or (host.endswith(".feclaw.lizidaren.cn") and host != "feclaw.lizidaren.cn"):
+            return HTMLResponse(
+                content=FECLAW_NOT_FOUND_TEMPLATE,
+                status_code=404
+            )
         # 不是静态站点域名，返回 404
         raise HTTPException(status_code=404, detail="Not a static site domain")
     
