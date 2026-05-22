@@ -468,6 +468,7 @@ async def initialize_page(request: Request):
 
 
 @router.get("/dashboard", response_class=HTMLResponse)
+@router.get("/dashboard/", response_class=HTMLResponse)
 async def dashboard_page(request: Request):
     """控制台页面（新 UI，需登录）"""
     if not await get_user_for_page(request):
@@ -487,6 +488,7 @@ async def files_page(request: Request, path: str = ""):
 
 
 @router.get("/chat", response_class=HTMLResponse)
+@router.get("/chat/", response_class=HTMLResponse)
 async def chat_page(request: Request):
     """聊天页面（新 UI，需登录）"""
     if not await get_user_for_page(request):
@@ -495,6 +497,7 @@ async def chat_page(request: Request):
 
 
 @router.get("/settings", response_class=HTMLResponse)
+@router.get("/settings/", response_class=HTMLResponse)
 async def settings_page(request: Request):
     """设置页面（新 UI，需登录）"""
     if not await get_user_for_page(request):
