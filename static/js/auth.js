@@ -46,10 +46,11 @@ const Auth = {
     // 1. 没有 JWT → 根据域名决定行为
     if (!token) {
       if (this._isSubdomain()) {
-        // 子域名：显示登录选项页（TOTP 或跳转 Platform 登录）
+        // 子域名：先尝试 SSO sync（从根域名要 token）
         const currentPath = window.location.pathname + window.location.search;
         const currentHost = window.location.hostname;
-        this._showLoginOptions(currentHost, currentPath);
+        const syncUrl = `https://${this.ROOT_DOMAIN}/api/auth/sync?redirect=${encodeURIComponent(currentPath)}&host=${encodeURIComponent(currentHost)}`;
+        window.location.href = syncUrl;
         return false;
       }
       // 根域名：跳转登录页（但不在登录页本身跳转，防止无限循环）

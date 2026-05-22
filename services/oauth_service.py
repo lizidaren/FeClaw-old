@@ -200,6 +200,13 @@ class OAuthService:
         }
         return jwt.encode(payload, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM)
 
+    def verify_local_jwt(self, token: str) -> Optional[Dict[str, Any]]:
+        """验证由 create_local_jwt 签发的本地 JWT"""
+        try:
+            return jwt.decode(token, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM])
+        except Exception:
+            return None
+
 
 # 全局服务实例
 oauth_service = OAuthService()

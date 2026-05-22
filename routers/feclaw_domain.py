@@ -201,7 +201,8 @@ async def auth_sync(
     """
     token = _get_token_from_request(request)
     if token:
-        result = TOTPService.verify_jwt(token)
+        from services.oauth_service import oauth_service
+        result = oauth_service.verify_local_jwt(token)
         if result:
             # Cookie 有效，重定向回子域名并携带 token
             feclaw_domain = settings.FECLAW_DOMAIN
