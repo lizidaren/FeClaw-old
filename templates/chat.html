@@ -626,7 +626,7 @@
 
     <script>
         // ======== 配置 ========
-        const USE_WEBSOCKET = true;  // 改为 false 回退到 SSE
+        const USE_WEBSOCKET = false;  // 改为 true 启用 WebSocket（CDN 需要配置支持）
         const WS_URL = (location.protocol === 'https:' ? 'wss://' : 'ws://') + window.location.host + '/api/chat/ws';
 
         // 状态
