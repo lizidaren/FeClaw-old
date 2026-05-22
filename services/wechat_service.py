@@ -1053,6 +1053,7 @@ class WeChatService:
                 message_type=self._get_msg_type_name(msg_type),
                 client_id=client_id or "",
                 msg_id=msg_id,
+                created_at=datetime.utcnow(),
             )
             db.add(message)
             db.commit()

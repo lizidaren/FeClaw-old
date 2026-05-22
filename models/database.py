@@ -104,7 +104,7 @@ class WeChatMessage(Base):
     message_type = Column(String(32), nullable=True)
     client_id = Column(String(64), nullable=True)
     msg_id = Column(String(64), nullable=True)
-    created_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
 
 
 class UploadedFile(Base):
