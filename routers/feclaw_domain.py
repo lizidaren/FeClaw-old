@@ -17,7 +17,7 @@ FeClaw 域名专用路由
 import logging
 from typing import Optional
 from config import settings
-from fastapi import APIRouter, Request, Depends, HTTPException
+from fastapi import APIRouter, Request, Depends, HTTPException, Query
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
@@ -129,6 +129,45 @@ async def get_user_for_page(request: Request) -> Optional[str]:
         return await get_user_from_jwt(request)
     except Exception:
         return None
+
+
+# ==================== SSO 同步端点 ====================
+
+@router.get("/api/auth/sync")
+async def auth_sync(
+    request: Request,
+    redirect: str = Query("/dashboard"),
+    host: str = Query(None)
+):
+    """
+    SSO 同步端点：子域名调用此端点。
+    检查根域名 cookie，如果有效则重定向回子域名并携带 token。
+
+    Query params:
+        redirect: 验证成功后重定向到的路径（如 /agent/5178 或 /dashboard）
+        host: 原始请求的完整 hostname（如 5178.feclaw.lizidaren.cn）
+
+    流程：
+    1. 检查 request 的 cookie 中是否有 feclaw_jwt
+    2. 如果有 && jwt 有效 → 302 到 {host}{redirect}?token=xxx
+    3. 如果没有/无效 → 302 到 /login（根域名登录页，登录后会重定向回来）
+    """
+    token = _get_token_from_request(request)
+    if token:
+        result = TOTPService.verify_jwt(token)
+        if result:
+            # Cookie 有效，重定向回子域名并携带 token
+            feclaw_domain = settings.FECLAW_DOMAIN
+            valid_host = host and host.endswith(f".{feclaw_domain}") and host != feclaw_domain
+            if valid_host:
+                redirect_url = f"https://{host}{redirect}"
+            else:
+                # 没有子域名信息，使用 redirect 路径（根域名内跳转）
+                redirect_url = redirect if redirect.startswith("/") else f"/{redirect}"
+            return RedirectResponse(url=f"{redirect_url}?token={token}", status_code=302)
+
+    # Cookie 无效或不存在，重定向到根域名登录页
+    return RedirectResponse(url=f"/login?redirect_to={redirect}", status_code=302)
 
 
 # ==================== API 路由 ====================

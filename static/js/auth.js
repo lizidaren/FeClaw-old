@@ -12,6 +12,9 @@ const Auth = {
   USER_KEY: 'feclaw_user',
   EXPIRES_KEY: 'feclaw_jwt_expires_at',
 
+  // 根域名（SSO 同步用）
+  ROOT_DOMAIN: 'feclaw.lizidaren.cn',
+
   // API 端点
   API_BASE: '/api/v0.2/workspace',
   VERIFY_TOTP_ENDPOINT: '/api/v0.2/workspace/totp/verify',
@@ -25,26 +28,39 @@ const Auth = {
    * @returns {Promise<boolean>} 是否已认证
    */
   async checkAuthBeforeRender() {
-    // 0. 先检查 URL 参数中的 token（OAuth 回调或分享链接携带）
-        const urlParams = new URLSearchParams(window.location.search);
+    // 0. 检查 URL 参数中的 token（SSO 同步回调或 OAuth 回调）
+    //    先保存 token，防止后续检查因无 token 而跳转
+    const urlParams = new URLSearchParams(window.location.search);
     const urlToken = urlParams.get('token');
     if (urlToken) {
-      // URL token 由 index.html / login.html 的内联脚本处理
-      // 此处不清除 URL token，留给内联脚本处理
+      this.setToken(urlToken);
+      // 清理 URL 中的 token，避免泄露
+      urlParams.delete('token');
+      const newUrl = window.location.pathname + (urlParams.toString() ? '?' + urlParams.toString() : '');
+      window.history.replaceState({}, '', newUrl);
     }
 
     const token = this.getToken();
     const expiresAt = localStorage.getItem(this.EXPIRES_KEY);
 
-    // 1. 没有 JWT → 跳转登录（但不在登录页本身跳转，防止无限循环）
+    // 1. 没有 JWT → 根据域名决定行为
     if (!token) {
+      if (this._isSubdomain()) {
+        // 子域名：重定向到根域名 SSO 同步端点
+        const currentPath = window.location.pathname + window.location.search;
+        const currentHost = window.location.hostname;
+        const syncUrl = `https://feclaw.lizidaren.cn/api/auth/sync?redirect=${encodeURIComponent(currentPath)}&host=${encodeURIComponent(currentHost)}`;
+        window.location.href = syncUrl;
+        return false;
+      }
+      // 根域名：跳转登录页（但不在登录页本身跳转，防止无限循环）
       if (!window.location.pathname.includes('/login')) {
         this.redirectToLogin();
       }
       return false;
     }
 
-    // 2. JWT 已过期 → 跳转登录
+    // 2. JWT 已过期 → 清除并跳转登录
     if (expiresAt && Date.now() > parseInt(expiresAt)) {
       this.clearAuth();
       if (!window.location.pathname.includes('/login')) {
@@ -493,6 +509,23 @@ const Auth = {
       </div>
     `;
     document.body.appendChild(modal);
+  },
+
+  /**
+   * 判断当前页面是否在子域名上
+   * @returns {boolean}
+   */
+  _isSubdomain() {
+    const host = window.location.hostname;
+    // 根域名本身 → 不是子域名
+    if (host === this.ROOT_DOMAIN || host === 'localhost' || host === '127.0.0.1') {
+      return false;
+    }
+    // 匹配 *.feclaw.lizidaren.cn → 子域名
+    if (host.endsWith('.' + this.ROOT_DOMAIN)) {
+      return true;
+    }
+    return false;
   },
 
   goToLogin() {
