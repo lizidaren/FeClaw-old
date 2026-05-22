@@ -157,7 +157,7 @@ class VirtualFileSystem:
         # 根据 agent_id 设置 base_path
         if self.agent_id:
             # Agent 绑定模式：路径格式为 agents/{agent_id}/
-            self.base_path = f"{settings.TENCENT_COS_PREFIX}agents/{self.agent_id}/workspace/"
+            self.base_path = f"{settings.TENCENT_COS_PREFIX}agents/{self.agent_id}/"
         else:
             # 用户模式：路径格式为 user_workspaces/{user_id}/
             logger.warning("[DEPRECATED] VirtualFileSystem initialized without agent_id, using user_workspaces/ path. This path is deprecated, use agents/{hash}/ instead.")

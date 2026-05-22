@@ -75,9 +75,9 @@ async def _download_and_save_image_to_vfs(image_url: str, user_id: int, agent_ha
         # 写入文件
         storage = StorageService()
         if agent_hash:
-            abs_key = f"feclaw/agents/{agent_hash}/workspace/images/{filename}"
+            abs_key = f"feclaw/agents/{agent_hash}/images/{filename}"
         else:
-            abs_key = f"feclaw/user_workspaces/{user_id}/workspace/images/{filename}"
+            abs_key = f"feclaw/user_workspaces/{user_id}/images/{filename}"
         storage.upload_file(
             file_bytes=image_bytes,
             key=abs_key
