@@ -283,14 +283,19 @@ class AgentService:
         try:
             # 过滤参数：只传 tool_entry 中声明的参数
             valid_args = {}
+            import inspect
             for key in tool_entry["param_names"]:
                 if key in arguments:
                     valid_args[key] = arguments[key]
 
-            result = method(**valid_args)
+            # 异步工具直接 await，同步工具在线程池执行（避免阻塞事件循环）
+            loop = asyncio.get_event_loop()
+            if inspect.iscoroutinefunction(method):
+                result = await method(**valid_args)
+            else:
+                result = await loop.run_in_executor(None, lambda: method(**valid_args))
 
-            # 处理 async 方法返回的 coroutine，直接 await
-            import inspect
+            # 处理返回的 coroutine（如 spawn_subagent 的 ThreadPoolExecutor 封装）
             if inspect.iscoroutine(result):
                 result = await result
 
