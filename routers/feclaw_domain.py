@@ -171,7 +171,7 @@ async def auth_options(host: str = Query(None), request: Request = None):
         "is_subdomain": is_subdomain,
         "agent_hash": agent_hash,
         "has_session": has_session,
-        "auth_methods": ["totp", "platform_login"],
+        "auth_methods": ["totp", "platform_login"] if is_subdomain else ["platform_login"],
         "platform_login_url": f"https://{feclaw_domain}/login",
         "oauth_login_url": "/api/oauth/login",
         "feclaw_domain": feclaw_domain,
@@ -533,9 +533,14 @@ async def home(request: Request):
 
 @router.get("/login", response_class=HTMLResponse)
 async def login_page(request: Request):
-    """登录页面（新 UI）"""
+    """登录页面"""
+    host = _get_domain(request)
+    agent_hash = extract_hash_from_host(host)
+    is_subdomain = bool(agent_hash)
     return templates.TemplateResponse(request, "login.html", {
         "request": request,
+        "is_subdomain": is_subdomain,
+        "agent_hash": agent_hash,
         "oauth_login_url": "/api/oauth/login",
         "oauth_register_url": settings.OAUTH_PROVIDER_URL + "/register",
     })

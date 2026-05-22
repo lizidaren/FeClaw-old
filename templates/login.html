@@ -1,165 +1,163 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-    <script src="/static/js/auth.js"></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>FeClaw 登录</title>
+    <title>FeClaw - 登录</title>
+    <script src="/static/js/auth.js"></script>
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-            background: linear-gradient(135deg, #0f0f23 0%, #1a1a2e 100%);
-            color: #e0e0e0;
+            background: linear-gradient(135deg, #0f0f23 0%, #1a1a3e 50%, #0f0f23 100%);
             min-height: 100vh;
             display: flex; align-items: center; justify-content: center;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            color: #e0e0e0;
         }
-        .container { max-width: 500px; width: 100%; padding: 20px; }
-        .card {
-            background: #1a1a2e;
-            border-radius: 16px;
+        .login-card {
+            background: rgba(255,255,255,0.05);
+            backdrop-filter: blur(20px);
+            border: 1px solid rgba(255,255,255,0.1);
+            border-radius: 20px;
             padding: 40px;
-            border: 1px solid #2a2a4a;
+            width: 380px;
+            max-width: 90vw;
         }
-        .logo {
-            text-align: center;
-            margin-bottom: 30px;
+        .logo { text-align: center; margin-bottom: 30px; }
+        .logo h1 { font-size: 28px; background: linear-gradient(135deg, #667eea, #764ba2); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+        .subtitle { color: #888; font-size: 14px; margin-top: 5px; }
+        .input-group { margin-bottom: 16px; }
+        .input-group label { display: block; color: #aaa; font-size: 13px; margin-bottom: 6px; }
+        .input-group input {
+            width: 100%; padding: 12px 16px; background: rgba(255,255,255,0.08);
+            border: 1px solid rgba(255,255,255,0.15); border-radius: 10px;
+            color: #fff; font-size: 16px; outline: none; transition: border-color 0.2s;
         }
-        .logo-icon {
-            width: 60px; height: 60px;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            border-radius: 15px;
-            display: inline-flex; align-items: center; justify-content: center;
-            font-size: 30px;
-            margin-bottom: 15px;
+        .input-group input:focus { border-color: #667eea; }
+        .input-group input[readonly] { opacity: 0.6; }
+        .btn {
+            width: 100%; padding: 12px; border: none; border-radius: 10px;
+            font-size: 16px; cursor: pointer; transition: all 0.2s;
         }
-        h1 { font-size: 24px; margin-bottom: 10px; text-align: center; }
-        p { color: #888; margin-bottom: 25px; text-align: center; }
-        .input-group { margin-bottom: 15px; }
-        label { display: block; margin-bottom: 8px; color: #888; font-size: 14px; }
-        input {
-            width: 100%;
-            padding: 12px 16px;
-            background: #0f0f1a;
-            border: 1px solid #2a2a4a;
-            border-radius: 8px;
-            color: #fff;
-            font-size: 16px;
-            text-align: center;
+        .btn-primary {
+            background: linear-gradient(135deg, #667eea, #764ba2); color: #fff;
         }
-        input:focus { outline: none; border-color: #667eea; }
-        input::placeholder { color: #555; }
-        button {
-            width: 100%;
-            padding: 14px;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            border: none;
-            border-radius: 8px;
-            color: white;
-            font-size: 16px;
-            cursor: pointer;
-            transition: all 0.2s;
-            margin-top: 10px;
+        .btn-primary:hover { opacity: 0.9; transform: translateY(-1px); }
+        .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+        .btn-secondary {
+            background: rgba(255,255,255,0.1); color: #e0e0e0;
         }
-        button:hover { opacity: 0.9; }
-        button:disabled { opacity: 0.5; cursor: not-allowed; }
-        .back { display: block; text-align: center; margin-top: 20px; color: #667eea; text-decoration: none; }
-        .error-msg { color: #ff6b6b; font-size: 14px; text-align: center; margin-top: 15px; }
-        .hint { color: #666; font-size: 12px; text-align: center; margin-bottom: 20px; }
+        .btn-secondary:hover { background: rgba(255,255,255,0.15); }
+        .back { display: block; text-align: center; color: #888; text-decoration: none; font-size: 14px; margin-top: 16px; }
+        .back:hover { color: #aaa; }
+        .error-msg { color: #f87171; font-size: 13px; text-align: center; margin-top: 10px; min-height: 20px; }
+        .divider { display: flex; align-items: center; margin: 20px 0; }
+        .divider::before, .divider::after { content: ''; flex: 1; height: 1px; background: rgba(255,255,255,0.1); }
+        .divider-text { padding: 0 16px; color: #666; font-size: 12px; }
     </style>
 </head>
 <body>
-    <div class="container">
-        <div class="card">
-            <div class="logo">
-                <div class="logo-icon">🌊</div>
-            </div>
-            <h1>FeClaw 登录</h1>
-            <p>请输入 Agent 发送给您的登录码</p>
-            <div class="hint">Agent Hash 从域名自动识别，只需输入验证码</div>
+    <div class="login-card">
+        <div class="logo">
+            <h1>✦ FeClaw</h1>
+            <p class="subtitle" id="subtitle">登录到控制台</p>
+        </div>
+
+        <!-- 子域名模式：TOTP -->
+        <div id="totpSection">
             <div class="input-group">
-                <label>Agent Hash (自动识别)</label>
+                <label>Agent Hash</label>
                 <input type="text" id="agentHashInput" placeholder="abcd" maxlength="4" readonly>
             </div>
             <div class="input-group">
                 <label>6 位验证码</label>
                 <input type="text" id="totpInput" placeholder="000000" maxlength="6" autocomplete="off">
             </div>
-            <button onclick="verify()" id="loginBtn">验证并登录</button>
-            <a href="/" class="back">← 返回主页</a>
-            <div class="error-msg" id="errorMsg"></div>
+            <button class="btn btn-primary" onclick="verifyTOTP()" id="loginBtn">验证并登录</button>
         </div>
+
+        <div id="platformSection" style="display:none">
+            <a href="{{ oauth_login_url }}" class="btn btn-primary" style="display:block;text-align:center;text-decoration:none;">
+                使用 FirstEntrance Platform 登录
+            </a>
+            {% if oauth_register_url %}
+            <p style="text-align:center;margin-top:12px;font-size:13px;color:#888;">
+                还没有账号？<a href="{{ oauth_register_url }}" target="_blank" style="color:#667eea;text-decoration:none;">去注册</a>
+            </p>
+            {% endif %}
+        </div>
+
+        <div class="divider" id="loginDivider" style="display:none">
+            <span class="divider-text">其他方式</span>
+        </div>
+        <button class="btn btn-secondary" id="switchBtn" style="display:none;margin-top:0;"></button>
+
+        <a href="/" class="back">← 返回主页</a>
+        <div class="error-msg" id="errorMsg"></div>
     </div>
+
     <script>
         const host = window.location.host;
+        const feclawDomain = 'feclaw.lizidaren.cn';
+        const isSubdomain = host !== feclawDomain && host.endsWith('.' + feclawDomain);
         const hashMatch = host.match(/^([a-f0-9]{4})\./);
         const agentHash = hashMatch ? hashMatch[1] : null;
         const urlParams = new URLSearchParams(window.location.search);
         const totpParam = urlParams.get('totp');
         const redirectParam = urlParams.get('redirect') || '/chat/';
 
-        // 显示 Agent Hash
         if (agentHash) {
             document.getElementById('agentHashInput').value = agentHash;
         }
 
-        // 如果 URL 中有 TOTP 参数，自动填入
-        if (totpParam) {
-            document.getElementById('totpInput').value = totpParam;
-            // 自动验证
-            setTimeout(() => verify(), 500);
+        if (isSubdomain) {
+            // 子域名：TOTP 为主，也可跳转 Platform
+            document.getElementById('subtitle').textContent = 'Agent 控制台 • TOTP 验证';
+            document.getElementById('loginDivider').style.display = 'flex';
+            const switchBtn = document.getElementById('switchBtn');
+            switchBtn.style.display = 'block';
+            switchBtn.textContent = '使用 Platform 账号登录';
+            switchBtn.onclick = function() { window.location.href = '/api/oauth/login'; };
+
+            if (totpParam) {
+                document.getElementById('totpInput').value = totpParam;
+                setTimeout(() => verifyTOTP(), 500);
+            }
+        } else {
+            // 根域名：只显示 Platform OAuth
+            document.getElementById('subtitle').textContent = 'FeClaw 管理控制台';
+            document.getElementById('totpSection').style.display = 'none';
+            document.getElementById('platformSection').style.display = 'block';
         }
 
-        async function verify() {
-            const code = document.getElementById('totpInput').value;
-            const errorMsg = document.getElementById('errorMsg');
-            const loginBtn = document.getElementById('loginBtn');
-
-            if (code.length !== 6) {
-                errorMsg.textContent = '请输入 6 位验证码';
+        async function verifyTOTP() {
+            const code = document.getElementById('totpInput').value.trim();
+            const hash = document.getElementById('agentHashInput').value.trim();
+            if (!code || code.length !== 6) {
+                document.getElementById('errorMsg').textContent = '请输入 6 位验证码';
                 return;
             }
-
-            if (!agentHash) {
-                errorMsg.textContent = '无法识别 Agent Hash，请使用正确的域名访问';
-                return;
-            }
-
-            errorMsg.textContent = '';
-            loginBtn.disabled = true;
-            loginBtn.textContent = '验证中...';
-
+            const btn = document.getElementById('loginBtn');
+            btn.disabled = true; btn.textContent = '验证中...';
             try {
                 const res = await fetch('/api/totp/verify', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ agent_hash: agentHash, code: code })
+                    body: JSON.stringify({ agent_hash: hash, code })
                 });
-
-                if (res.ok) {
-                    const data = await res.json();
-                    // 使用 Auth.setAuth 存储认证信息
-                    Auth.setAuth(data.token, data.expires_at, { agent_hash: data.agent_hash });
+                const data = await res.json();
+                if (res.ok && data.token) {
+                    Auth.setToken(data.token);
                     window.location.href = redirectParam;
                 } else {
-                    const err = await res.json();
-                    errorMsg.textContent = '验证失败: ' + (err.detail || '未知错误');
-                    loginBtn.disabled = false;
-                    loginBtn.textContent = '验证并登录';
+                    document.getElementById('errorMsg').textContent = data.detail || '验证失败';
+                    btn.disabled = false; btn.textContent = '验证并登录';
                 }
-            } catch (e) {
-                errorMsg.textContent = '请求失败: ' + e.message;
-                loginBtn.disabled = false;
-                loginBtn.textContent = '验证并登录';
+            } catch(e) {
+                document.getElementById('errorMsg').textContent = '网络错误';
+                btn.disabled = false; btn.textContent = '验证并登录';
             }
         }
-
-        document.getElementById('totpInput').addEventListener('keypress', e => {
-            if (e.key === 'Enter') verify();
-        });
-
-        // 自动聚焦验证码输入框
-        document.getElementById('totpInput').focus();
     </script>
 </body>
 </html>
