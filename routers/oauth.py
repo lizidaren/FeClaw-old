@@ -186,7 +186,8 @@ async def oauth_callback(
     # 构建 redirect URL，携带 token
     response = RedirectResponse(url=f"{redirect_to}?token={local_jwt}")
 
-    # 同时设置 cookie
+    # 同时设置 cookie（共享跨子域名）
+    domain = f".{settings.FECLAW_DOMAIN}"
     response.set_cookie(
         key="feclaw_jwt",
         value=local_jwt,
@@ -194,6 +195,7 @@ async def oauth_callback(
         secure=True,
         samesite="lax",
         path="/",
+        domain=domain,
         max_age=settings.JWT_EXPIRE_HOURS * 3600,
     )
 

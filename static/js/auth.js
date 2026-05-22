@@ -332,7 +332,7 @@ const Auth = {
   setToken(token) {
     localStorage.setItem(this.JWT_KEY, token);
     // 同时设置 cookie，供服务端页面路由认证使用
-    document.cookie = `feclaw_jwt=${token}; path=/; SameSite=Lax; max-age=${60*60*24*7}`;
+    document.cookie = `feclaw_jwt=${token}; path=/; domain=.feclaw.lizidaren.cn; SameSite=Lax; max-age=${60*60*24*7}`;
   },
 
   clearToken() {
