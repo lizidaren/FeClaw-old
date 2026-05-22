@@ -312,7 +312,7 @@ class AgentToolsService:
             return "Error: DOUBAO_API_KEY 未配置"
 
         # 读取图片文件（原始字节）
-        cos_key = f"{settings.TENCENT_COS_PREFIX}user_workspaces/{self.user_id}{image_path}"
+        cos_key = f"{settings.TENCENT_COS_PREFIX}agents/{self.agent_hash}/workspace{image_path}"
         try:
             from services.storage_service import StorageService
             storage = StorageService()
