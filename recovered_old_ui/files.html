@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <script src="/static/js/auth.js"></script>
+    <script>
+        // 阻塞式检查认证，未认证则不渲染页面
+        Auth.checkAuthBeforeRender().then(authenticated => {
+            if (!authenticated) {
+                // 阻止页面渲染
+                document.write('<div style="display:none">');
+            }
+        });
+    </script>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FeClaw 文件管理</title>
+    <!-- highlight.js 语法高亮 -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+    <!-- COS SDK -->
+    <script src="https://unpkg.com/cos-js-sdk-v5/dist/cos-js-sdk-v5.min.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f5f5f5; min-height: 100vh; }
+        .header {
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+            padding: 15px 20px;
+            display: flex; justify-content: space-between; align-items: center;
+            color: white;
+        }
+        .header h1 { font-size: 18px; display: flex; align-items: center; gap: 10px; }
+        .header .agent { color: #888; font-size: 14px; }
+        .header button {
+            padding: 8px 16px;
+            background: rgba(255,255,255,0.1);
+            color: white;
+            border: 1px solid rgba(255,255,255,0.2);
+            border-radius: 6px;
+            cursor: pointer;
+        }
+        .breadcrumb { background: white; padding: 12px 20px; border-bottom: 1px solid #eee; }
+        .breadcrumb a { color: #667eea; text-decoration: none; }
+        .toolbar { padding: 15px 20px; display: flex; gap: 10px; }
+        .toolbar button {
+            padding: 8px 16px;
+            border: 1px solid #ddd;
+            background: white;
+            border-radius: 6px;
+            cursor: pointer;
+        }
+        .toolbar button.primary {
+            background: #667eea;
+            color: white;
+            border-color: #667eea;
+        }
+        .file-list { background: white; margin: 0 20px 20px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+        .file-item {
+            display: flex; align-items: center;
+            padding: 12px 15px;
+            border-bottom: 1px solid #eee;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+        .file-item:hover { background: #f8f8f8; }
+        .file-item .icon { font-size: 20px; margin-right: 12px; }
+        .file-item .name { flex: 1; }
+        .file-item .size { color: #888; margin-right: 15px; font-size: 14px; }
+        .file-item .actions { display: flex; gap: 8px; }
+        .file-item .actions button { padding: 4px 8px; border: none; background: #f0f0f0; border-radius: 4px; cursor: pointer; }
+        .file-item .actions button:hover { background: #e0e0e0; }
+        .file-item .actions button.edit { color: #667eea; }
+        .file-item .actions button.delete { color: #e74c3c; }
+        .file-item .actions button.download { color: #27ae60; }
+        .empty-state { text-align: center; padding: 60px 20px; color: #888; }
+        .empty-state .icon { font-size: 48px; margin-bottom: 15px; }
+        .back-link { display: inline-block; padding: 10px 20px; color: #667eea; text-decoration: none; }
+
+        /* 编辑弹窗 */
+        .modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 1000; }
+        .modal.active { display: flex; align-items: center; justify-content: center; }
+        .modal-content { background: white; border-radius: 12px; width: 95%; max-width: 1000px; max-height: 85vh; overflow: hidden; display: flex; flex-direction: column; }
+        .modal-header { padding: 15px 20px; border-bottom: 1px solid #eee; display: flex; justify-content: space-between; align-items: center; }
+        .modal-header h2 { font-size: 18px; }
+        .modal-header button { background: none; border: none; font-size: 24px; cursor: pointer; color: #888; }
+
+        /* 编辑器容器 - 左右分栏 */
+        .editor-container { flex: 1; display: flex; min-height: 400px; overflow: hidden; }
+        .editor-pane { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+        .editor-pane-header { padding: 8px 15px; background: #f0f0f0; font-size: 12px; color: #666; border-bottom: 1px solid #ddd; }
+        .editor-pane textarea { flex: 1; padding: 15px; border: none; font-family: 'Monaco', 'Consolas', 'Fira Code', monospace; font-size: 14px; resize: none; line-height: 1.5; }
+        .editor-pane textarea:focus { outline: none; }
+
+        /* 预览区域 */
+        .preview-pane { flex: 1; border-left: 1px solid #ddd; display: flex; flex-direction: column; overflow: hidden; }
+        .preview-pane pre { flex: 1; margin: 0; padding: 15px; overflow: auto; background: #1e1e1e; }
+        .preview-pane code { font-family: 'Monaco', 'Consolas', 'Fira Code', monospace; font-size: 14px; line-height: 1.5; }
+
+        /* 语法高亮模式切换 */
+        .lang-selector { padding: 8px 15px; background: #f8f8f8; border-bottom: 1px solid #eee; }
+        .lang-selector select { padding: 4px 8px; border: 1px solid #ddd; border-radius: 4px; font-size: 12px; }
+
+        .modal-actions { padding: 15px 20px; border-top: 1px solid #eee; display: flex; justify-content: flex-end; gap: 10px; }
+        .modal-actions button { padding: 8px 20px; border-radius: 6px; cursor: pointer; }
+        .modal-actions .cancel { background: #f0f0f0; border: none; }
+        .modal-actions .save { background: #667eea; color: white; border: none; }
+
+        /* 上传进度 */
+        .upload-progress { padding: 10px 20px; background: #e8f5e9; border-radius: 6px; margin: 10px 20px; }
+        .upload-progress.error { background: #ffebee; }
+
+        /* 移动端适配 */
+        @media (max-width: 768px) {
+            .editor-container { flex-direction: column; }
+            .preview-pane { border-left: none; border-top: 1px solid #ddd; }
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <div>
+            <h1>📁 FeClaw 文件管理</h1>
+            <span class="agent" id="agentHash">加载中...</span>
+        </div>
+        <button onclick="logout()">🚪 退出</button>
+    </div>
+    <a href="/" class="back-link">← 返回主页</a>
+    <div class="breadcrumb" id="breadcrumb"></div>
+    <div class="toolbar">
+        <button class="primary" onclick="newFile()">📝 新建</button>
+        <button onclick="uploadFile()">📤 上传</button>
+        <button onclick="loadFiles()">🔄 刷新</button>
+        <input type="file" id="fileUploadInput" style="display: none;" onchange="handleFileUpload(event)">
+    </div>
+    <div class="upload-progress" id="uploadProgress" style="display: none;"></div>
+    <div class="file-list" id="fileList">
+        <div class="empty-state"><div class="icon">⏳</div><p>加载中...</p></div>
+    </div>
+
+    <!-- 编辑弹窗 -->
+    <div class="modal" id="editModal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 id="editFileName">编辑文件</h2>
+                <button onclick="closeModal()">&times;</button>
+            </div>
+            <div class="lang-selector">
+                <label>语法高亮: </label>
+                <select id="langSelect" onchange="updateHighlight()">
+                    <option value="auto">自动检测</option>
+                    <option value="python">Python</option>
+                    <option value="javascript">JavaScript</option>
+                    <option value="typescript">TypeScript</option>
+                    <option value="html">HTML</option>
+                    <option value="css">CSS</option>
+                    <option value="json">JSON</option>
+                    <option value="yaml">YAML</option>
+                    <option value="markdown">Markdown</option>
+                    <option value="bash">Bash</option>
+                    <option value="sql">SQL</option>
+                    <option value="plaintext">无高亮</option>
+                </select>
+            </div>
+            <div class="editor-container">
+                <div class="editor-pane">
+                    <div class="editor-pane-header">📝 编辑</div>
+                    <textarea id="editContent" placeholder="文件内容..." oninput="updateHighlight()"></textarea>
+                </div>
+                <div class="preview-pane">
+                    <div class="editor-pane-header">👁️ 预览</div>
+                    <pre><code id="previewContent" class="hljs"></code></pre>
+                </div>
+            </div>
+            <div class="modal-actions">
+                <button class="cancel" onclick="closeModal()">取消</button>
+                <button class="save" onclick="saveFile()">保存</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let jwt = localStorage.getItem('feclaw_jwt');
+        let currentPath = '';
+        let editingFile = null;
+        let cosClient = null;
+        let stsCredential = null;
+        let bucket = '';
+        let region = '';
+        let userPrefix = '';
+
+        const host = window.location.host;
+        const hashMatch = host.match(/^([a-f0-9]{4})\./);
+        const agentHash = hashMatch ? hashMatch[1] : null;
+        document.getElementById('agentHash').textContent = 'Agent: ' + agentHash;
+
+        if (!jwt) {
+            window.location.href = '/login';
+        } else {
+            initCosClient();
+        }
+
+        // 初始化 COS 客户端（获取 STS 凭证）
+        async function initCosClient() {
+            try {
+                const res = await fetch('/api/file/sts-credential', {
+                    headers: { 'Authorization': 'Bearer ' + jwt }
+                });
+
+                if (res.status === 401) {
+                    logout();
+                    return;
+                }
+
+                const data = await res.json();
+                stsCredential = data.credentials;
+                bucket = data.bucket;
+                region = data.region;
+                userPrefix = data.prefix;
+
+                // 创建 COS SDK 客户端
+                cosClient = new COS({
+                    SecretId: stsCredential.secret_id,
+                    SecretKey: stsCredential.secret_key,
+                    XCosSecurityToken: stsCredential.session_token
+                });
+
+                console.log('[File] COS client initialized, prefix:', userPrefix);
+                loadFiles();
+            } catch (e) {
+                console.error('[File] Failed to init COS client:', e);
+                document.getElementById('fileList').innerHTML =
+                    '<div class="empty-state"><div class="icon">❌</div><p>初始化失败: ' + e.message + '</p></div>';
+            }
+        }
+
+        function logout() {
+            localStorage.removeItem('feclaw_jwt');
+            window.location.href = '/login';
+        }
+
+        // 使用 COS SDK 直接列出文件
+        function loadFiles() {
+            if (!cosClient) {
+                document.getElementById('fileList').innerHTML =
+                    '<div class="empty-state"><div class="icon">⏳</div><p>COS 客户端未初始化</p></div>';
+                return;
+            }
+
+            const prefix = userPrefix + currentPath;
+            const listPrefix = prefix.endsWith('/') ? prefix : prefix + '/';
+
+            cosClient.getBucket({
+                Bucket: bucket,
+                Region: region,
+                Prefix: listPrefix,
+                MaxKeys: 1000
+            }, function(err, data) {
+                if (err) {
+                    console.error('[File] List failed:', err);
+                    document.getElementById('fileList').innerHTML =
+                        '<div class="empty-state"><div class="icon">❌</div><p>加载失败: ' + err.message + '</p></div>';
+                    return;
+                }
+
+                const objects = data.Contents || [];
+                const files = parseCOSObjects(objects, listPrefix);
+                renderFiles(files);
+                updateBreadcrumb();
+            });
+        }
+
+        // 解析 COS 返回的对象列表
+        function parseCOSObjects(objects, prefix) {
+            const files = [];
+            const seenNames = new Set();
+
+            for (const obj of objects) {
+                const key = obj.Key;
+                const relPath = key.substring(prefix.length);
+
+                if (!relPath) continue;
+
+                // 处理子目录（只取第一级）
+                if (relPath.includes('/')) {
+                    const dirName = relPath.split('/')[0];
+                    if (dirName && !seenNames.has(dirName)) {
+                        seenNames.add(dirName);
+                        files.push({
+                            name: dirName,
+                            path: currentPath ? currentPath + '/' + dirName : dirName,
+                            size: 0,
+                            type: 'dir',
+                            updated_at: ''
+                        });
+                    }
+                } else {
+                    if (!seenNames.has(relPath)) {
+                        seenNames.add(relPath);
+                        files.push({
+                            name: relPath,
+                            path: currentPath ? currentPath + '/' + relPath : relPath,
+                            size: obj.Size || 0,
+                            type: 'file',
+                            updated_at: obj.LastModified || ''
+                        });
+                    }
+                }
+            }
+
+            // 排序：目录在前，然后按名称排序
+            files.sort((a, b) => {
+                if (a.type === 'dir' && b.type !== 'dir') return -1;
+                if (a.type !== 'dir' && b.type === 'dir') return 1;
+                return a.name.localeCompare(b.name);
+            });
+
+            return files;
+        }
+
+        function renderFiles(files) {
+            const list = document.getElementById('fileList');
+            if (files.length === 0) {
+                list.innerHTML = '<div class="empty-state"><div class="icon">📂</div><p>空文件夹</p></div>';
+                return;
+            }
+
+            list.innerHTML = files.map(f => `
+                <div class="file-item" onclick="${f.type === 'dir' ? `navigate('${f.path}')` : `openFile('${f.path}')`}">
+                    <span class="icon">${f.type === 'dir' ? '📁' : '📄'}</span>
+                    <span class="name">${f.name}</span>
+                    <span class="size">${formatSize(f.size)}</span>
+                    <div class="actions" onclick="event.stopPropagation()">
+                        ${f.type !== 'dir' ? `<button class="download" onclick="downloadFile('${f.path}')">📥</button>` : ''}
+                        ${f.type !== 'dir' ? `<button class="edit" onclick="openFile('${f.path}')">✏️</button>` : ''}
+                        <button class="delete" onclick="deleteFile('${f.path}', '${f.name}')">🗑️</button>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function formatSize(bytes) {
+            if (bytes === 0) return '-';
+            const k = 1024;
+            const sizes = ['B', 'KB', 'MB', 'GB'];
+            const i = Math.floor(Math.log(bytes) / Math.log(k));
+            return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+        }
+
+        function updateBreadcrumb() {
+            const bc = document.getElementById('breadcrumb');
+            if (!currentPath) {
+                bc.innerHTML = '<a href="/">📁 根目录</a>';
+            } else {
+                const parts = currentPath.split('/').filter(p => p);
+                let html = '<a href="javascript:navigate(\'\\'\\')">📁 根目录</a>';
+                let path = '';
+                parts.forEach((part, i) => {
+                    path += (path ? '/' : '') + part;
+                    html += ' / <a href="javascript:navigate(\'' + path + '\\')">' + part + '</a>';
+                });
+                bc.innerHTML = html;
+            }
+        }
+
+        function navigate(path) {
+            currentPath = path;
+            loadFiles();
+        }
+
+        // 使用签名 URL 下载文件内容
+        async function openFile(path) {
+            editingFile = path;
+            document.getElementById('editFileName').textContent = path;
+            document.getElementById('editContent').value = '加载中...';
+            document.getElementById('editModal').classList.add('active');
+
+            // 自动检测语言
+            const lang = detectLanguage(path);
+            document.getElementById('langSelect').value = lang;
+
+            try {
+                // 获取签名下载 URL
+                const res = await fetch('/api/file/signed-url', {
+                    method: 'POST',
+                    headers: {
+                        'Authorization': 'Bearer ' + jwt,
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ path: path, operation: 'download' })
+                });
+
+                if (res.ok) {
+                    const data = await res.json();
+                    // 直接 fetch 签名 URL
+                    const contentRes = await fetch(data.url);
+                    if (contentRes.ok) {
+                        const content = await contentRes.text();
+                        document.getElementById('editContent').value = content || '';
+                        updateHighlight();
+                    } else {
+                        document.getElementById('editContent').value = '';
+                        alert('文件不存在或无法读取');
+                    }
+                } else {
+                    document.getElementById('editContent').value = '';
+                    alert('获取签名 URL 失败');
+                }
+            } catch (e) {
+                document.getElementById('editContent').value = '';
+                alert('加载失败: ' + e.message);
+            }
+        }
+
+        function detectLanguage(path) {
+            const ext = path.split('.').pop().toLowerCase();
+            const langMap = {
+                'py': 'python',
+                'js': 'javascript',
+                'ts': 'typescript',
+                'jsx': 'javascript',
+                'tsx': 'typescript',
+                'html': 'html',
+                'htm': 'html',
+                'css': 'css',
+                'scss': 'css',
+                'json': 'json',
+                'yaml': 'yaml',
+                'yml': 'yaml',
+                'md': 'markdown',
+                'sh': 'bash',
+                'bash': 'bash',
+                'sql': 'sql',
+                'txt': 'plaintext'
+            };
+            return langMap[ext] || 'auto';
+        }
+
+        function updateHighlight() {
+            const content = document.getElementById('editContent').value;
+            const preview = document.getElementById('previewContent');
+            const langSelect = document.getElementById('langSelect');
+            const lang = langSelect.value;
+
+            preview.textContent = content;
+            preview.className = 'hljs language-' + (lang === 'auto' ? '' : lang);
+
+            if (lang === 'auto') {
+                hljs.highlightElement(preview);
+            } else if (lang !== 'plaintext') {
+                hljs.highlightElement(preview);
+            }
+        }
+
+        function closeModal() {
+            document.getElementById('editModal').classList.remove('active');
+            editingFile = null;
+        }
+
+        // 使用签名 URL 上传保存文件
+        async function saveFile() {
+            if (!editingFile) return;
+
+            const content = document.getElementById('editContent').value;
+
+            try {
+                // 获取签名上传 URL
+                const res = await fetch('/api/file/signed-url', {
+                    method: 'POST',
+                    headers: {
+                        'Authorization': 'Bearer ' + jwt,
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ path: editingFile, operation: 'upload' })
+                });
+
+                if (res.ok) {
+                    const data = await res.json();
+                    // 直接 PUT 到签名 URL
+                    const uploadRes = await fetch(data.url, {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+                        body: content
+                    });
+
+                    if (uploadRes.ok) {
+                        alert('保存成功');
+                        closeModal();
+                        loadFiles();
+                    } else {
+                        alert('上传失败: ' + uploadRes.status);
+                    }
+                } else {
+                    const err = await res.json();
+                    alert('获取签名 URL 失败: ' + (err.detail || '未知错误'));
+                }
+            } catch (e) {
+                alert('保存失败: ' + e.message);
+            }
+        }
+
+        function newFile() {
+            const name = prompt('请输入文件名:');
+            if (!name) return;
+
+            const path = currentPath ? currentPath + '/' + name : name;
+            editingFile = path;
+            document.getElementById('editFileName').textContent = '新建: ' + name;
+            document.getElementById('editContent').value = '';
+            document.getElementById('editModal').classList.add('active');
+        }
+
+        // 上传文件（使用签名 URL）
+        function uploadFile() {
+            document.getElementById('fileUploadInput').click();
+        }
+
+        async function handleFileUpload(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            const path = currentPath ? currentPath + '/' + file.name : file.name;
+            const progressEl = document.getElementById('uploadProgress');
+            progressEl.style.display = 'block';
+            progressEl.className = 'upload-progress';
+            progressEl.textContent = '⏳ 正在上传 ' + file.name + '...';
+
+            try {
+                // 获取签名上传 URL
+                const res = await fetch('/api/file/signed-url', {
+                    method: 'POST',
+                    headers: {
+                        'Authorization': 'Bearer ' + jwt,
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ path: path, operation: 'upload' })
+                });
+
+                if (res.ok) {
+                    const data = await res.json();
+                    // 直接 PUT 到签名 URL
+                    const uploadRes = await fetch(data.url, {
+                        method: 'PUT',
+                        headers: { 'Content-Type': file.type || 'application/octet-stream' },
+                        body: file
+                    });
+
+                    if (uploadRes.ok) {
+                        progressEl.textContent = '✅ 上传成功: ' + file.name;
+                        loadFiles();
+                    } else {
+                        progressEl.className = 'upload-progress error';
+                        progressEl.textContent = '❌ 上传失败: ' + uploadRes.status;
+                    }
+                } else {
+                    progressEl.className = 'upload-progress error';
+                    progressEl.textContent = '❌ 获取签名 URL 失败';
+                }
+            } catch (e) {
+                progressEl.className = 'upload-progress error';
+                progressEl.textContent = '❌ 上传失败: ' + e.message;
+            }
+
+            event.target.value = '';
+            setTimeout(() => progressEl.style.display = 'none', 3000);
+        }
+
+        // 下载文件（使用签名 URL）
+        async function downloadFile(path) {
+            try {
+                const res = await fetch('/api/file/signed-url', {
+                    method: 'POST',
+                    headers: {
+                        'Authorization': 'Bearer ' + jwt,
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ path: path, operation: 'download', expires: 300 })
+                });
+
+                if (res.ok) {
+                    const data = await res.json();
+                    // 创建下载链接
+                    const a = document.createElement('a');
+                    a.href = data.url;
+                    a.download = path.split('/').pop();
+                    a.target = '_blank';
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                } else {
+                    alert('获取下载链接失败');
+                }
+            } catch (e) {
+                alert('下载失败: ' + e.message);
+            }
+        }
+
+        // 使用 COS SDK 直接删除文件
+        async function deleteFile(path, name) {
+            if (!confirm('确定要删除 "' + name + '" 吗？')) return;
+
+            const key = userPrefix + path;
+
+            cosClient.deleteObject({
+                Bucket: bucket,
+                Region: region,
+                Key: key
+            }, function(err, data) {
+                if (err) {
+                    alert('删除失败: ' + err.message);
+                } else {
+                    alert('删除成功');
+                    loadFiles();
+                }
+            });
+        }
+    </script>
+</body>
+</html>

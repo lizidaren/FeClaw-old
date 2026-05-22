@@ -1,351 +1,403 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
+    <script src="/static/js/auth.js"></script>
+    <script>
+        // 阻塞式检查认证，未认证则不渲染页面
+        Auth.checkAuthBeforeRender().then(authenticated => {
+            if (!authenticated) {
+                // 阻止页面渲染
+                document.write('<div style="display:none">');
+            }
+        });
+    </script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>设置 - FeClaw</title>
-    <!-- 液态玻璃风格 CSS -->
-    <link rel="stylesheet" href="/static/css/base.css">
-    <link rel="stylesheet" href="/static/css/glass.css">
-    <link rel="stylesheet" href="/static/css/components.css">
-    <link rel="stylesheet" href="/static/css/layouts.css">
-    <link rel="stylesheet" href="/static/css/animations.css">
-    <link rel="stylesheet" href="/static/css/responsive.css">
-    <link rel="stylesheet" href="/static/css/themes.css">
+    <title>FeClaw 配置管理</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            background: #0f0f23;
+            color: #e0e0e0;
+            min-height: 100vh;
+        }
+        .header {
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+            padding: 15px 30px;
+            display: flex; justify-content: space-between; align-items: center;
+            border-bottom: 1px solid #2a2a4a;
+        }
+        .header h1 { font-size: 18px; color: #fff; }
+        .header .agent { color: #888; font-size: 14px; }
+        .header button {
+            padding: 8px 16px;
+            background: rgba(255,255,255,0.1);
+            color: white;
+            border: 1px solid rgba(255,255,255,0.2);
+            border-radius: 6px;
+            cursor: pointer;
+        }
+        .container { max-width: 1200px; margin: 0 auto; padding: 30px; }
+
+        .config-section {
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+            border-radius: 16px; padding: 25px; margin-bottom: 20px;
+            border: 1px solid #2a2a4a;
+        }
+        .config-section h3 {
+            font-size: 16px; margin-bottom: 20px;
+            display: flex; align-items: center; gap: 10px;
+            color: #fff;
+        }
+
+        .config-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; }
+        .config-item {
+            background: #0f0f1a; padding: 15px; border-radius: 10px;
+            display: flex; justify-content: space-between; align-items: center;
+        }
+        .config-item label { font-size: 14px; color: #888; }
+        .config-item .value-display { font-size: 14px; color: #667eea; margin-left: 10px; }
+
+        .config-input { display: flex; align-items: center; gap: 10px; }
+        .config-input input[type="text"],
+        .config-input input[type="number"] {
+            padding: 8px 12px;
+            background: #0f0f1a;
+            border: 1px solid #2a2a4a;
+            border-radius: 6px;
+            color: #fff;
+            width: 100px;
+        }
+        .config-input input:focus { outline: none; border-color: #667eea; }
+        .config-input select {
+            padding: 8px 12px;
+            background: #0f0f1a;
+            border: 1px solid #2a2a4a;
+            border-radius: 6px;
+            color: #fff;
+        }
+
+        .toggle-switch {
+            position: relative; width: 50px; height: 26px;
+        }
+        .toggle-switch input {
+            opacity: 0; width: 0; height: 0;
+        }
+        .toggle-slider {
+            position: absolute; cursor: pointer;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background-color: #2a2a4a;
+            transition: 0.3s; border-radius: 26px;
+        }
+        .toggle-slider:before {
+            position: absolute; content: "";
+            height: 20px; width: 20px; left: 3px; bottom: 3px;
+            background-color: #888; transition: 0.3s; border-radius: 50%;
+        }
+        .toggle-switch input:checked + .toggle-slider { background-color: #667eea; }
+        .toggle-switch input:checked + .toggle-slider:before {
+            transform: translateX(24px); background-color: #fff;
+        }
+
+        .channel-tabs { display: flex; gap: 10px; margin-bottom: 20px; }
+        .channel-tab {
+            padding: 8px 20px;
+            background: #0f0f1a; border: 1px solid #2a2a4a;
+            border-radius: 6px; cursor: pointer;
+            transition: all 0.2s;
+        }
+        .channel-tab.active {
+            background: #667eea; border-color: #667eea; color: #fff;
+        }
+
+        .save-bar {
+            position: fixed; bottom: 0; left: 0; right: 0;
+            background: #1a1a2e; padding: 15px 30px;
+            border-top: 1px solid #2a2a4a;
+            display: flex; justify-content: center; gap: 20px;
+        }
+        .save-btn {
+            padding: 12px 30px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white; border: none;
+            border-radius: 8px; cursor: pointer;
+            font-size: 16px;
+        }
+        .save-btn:hover { opacity: 0.9; }
+        .save-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+        .toast {
+            position: fixed; top: 20px; right: 20px;
+            padding: 15px 25px;
+            background: #27ae60; color: white;
+            border-radius: 8px;
+            opacity: 0; transform: translateY(-20px);
+            transition: all 0.3s;
+        }
+        .toast.show { opacity: 1; transform: translateY(0); }
+        .toast.error { background: #e74c3c; }
+
+        .back-link { display: inline-block; padding: 10px 30px; color: #667eea; text-decoration: none; }
+    </style>
 </head>
 <body>
-    <div class="page page-enter">
-        <!-- 导航栏 -->
-        <nav class="glass-nav">
-            <div class="container flex justify-between items-center">
-                <a href="/" class="navbar-brand">
-                    <span class="brand-icon">
-                        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M12 2L2 7l10 5 10-5-10-5z"/>
-                            <path d="M2 17l10 5 10-5"/>
-                            <path d="M2 12l10 5 10-5"/>
-                        </svg>
-                    </span>
-                    FeClaw
-                </a>
-                <div class="navbar-nav">
-                    <a href="/chat" class="nav-link">聊天</a>
-                    <a href="/files" class="nav-link">文件</a>
-                    <a href="/dashboard" class="nav-link">控制台</a>
-                    <a href="/settings" class="nav-link active">设置</a>
+    <div class="header">
+        <div>
+            <h1>⚙️ 配置管理</h1>
+            <span class="agent" id="agentHash">加载中...</span>
+        </div>
+        <button onclick="logout()">🚪 退出</button>
+    </div>
+    <a href="/" class="back-link">← 返回主页</a>
+    <div class="container">
+        <!-- 全局配置区 -->
+        <div class="config-section">
+            <h3>🌍 全局配置</h3>
+            <div class="config-grid">
+                <div class="config-item">
+                    <label>心跳间隔 (秒)</label>
+                    <div class="config-input">
+                        <input type="number" id="heartbeat_interval" value="900" min="60" max="3600">
+                    </div>
                 </div>
-            </div>
-        </nav>
-
-        <!-- 主内容区 -->
-        <section class="section">
-            <div class="container container-md">
-                <div class="text-center mb-xl">
-                    <h2>设置</h2>
-                    <p class="text-secondary">管理您的账户和平台配置</p>
+                <div class="config-item">
+                    <label>自动加载会话</label>
+                    <div class="config-input">
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="session_auto_load" checked>
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </div>
                 </div>
-
-                <!-- 设置选项卡 -->
-                <div class="glass-panel">
-                    <!-- Tab 导航 -->
-                    <div class="flex gap-md mb-lg border-bottom" style="border-bottom: 1px solid var(--border-subtle);">
-                        <button class="glass-button active" data-tab="profile">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
-                                <circle cx="12" cy="7" r="4"/>
-                            </svg>
-                            个人资料
-                        </button>
-                        <button class="glass-button" data-tab="preferences">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 0-1.2 1.77l-.52.12a2 2 0 0 0-1.54 2.12l.06.4a2 2 0 0 0 1.44 1.73l.4.1a2 2 0 0 0 1.24.99l.18.44a2 2 0 0 0 2.08 1.07l.4-.06a2 2 0 0 0 1.73-1.44l.1-.4a2 2 0 0 0 .99-1.24l.44-.18a2 2 0 0 0 1.07-2.08l-.06-.4a2 2 0 0 0-1.44-1.73l-.4-.1a2 2 0 0 0-.99-1.24l-.18-.44a2 2 0 0 0-2.08-1.07l-.4.06a2 2 0 0 0-1.73 1.44z"/>
-                            </svg>
-                            偏好设置
-                        </button>
-                        <button class="glass-button" data-tab="api">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L7.5 21"/>
-                            </svg>
-                            API 配置
-                        </button>
-                        <button class="glass-button" data-tab="security">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-                                <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-                            </svg>
-                            安全
-                        </button>
-                    </div>
-
-                    <!-- 个人资料 Tab -->
-                    <div class="tab-content" id="tab-profile">
-                        <form class="form">
-                            <!-- Avatar -->
-                            <div class="flex justify-center mb-lg">
-                                <div class="avatar avatar-xl">FE</div>
-                            </div>
-
-                            <div class="input-group">
-                                <label for="display_name">显示名称</label>
-                                <input type="text" id="display_name" class="glass-input" value="FeClaw User">
-                            </div>
-
-                            <div class="input-group">
-                                <label for="email">邮箱</label>
-                                <input type="email" id="email" class="glass-input" value="user@feclaw.com">
-                            </div>
-
-                            <div class="input-group">
-                                <label for="bio">简介</label>
-                                <textarea id="bio" class="glass-input" placeholder="介绍一下自己..."></textarea>
-                            </div>
-
-                            <div class="form-actions">
-                                <button type="submit" class="glass-button glass-button-primary">保存更改</button>
-                            </div>
-                        </form>
-                    </div>
-
-                    <!-- 偏好设置 Tab -->
-                    <div class="tab-content" id="tab-preferences" style="display: none;">
-                        <div class="flex flex-col gap-lg">
-                            <!-- 主题设置 -->
-                            <div class="glass-card">
-                                <div class="card-header">
-                                    <h4 class="card-title">外观</h4>
-                                </div>
-                                <div class="card-body">
-                                    <div class="flex justify-between items-center mb-md">
-                                        <span>主题模式</span>
-                                        <select class="glass-input" style="width: auto;">
-                                            <option value="dark">深色模式</option>
-                                            <option value="light">浅色模式</option>
-                                            <option value="auto">跟随系统</option>
-                                        </select>
-                                    </div>
-                                    <div class="flex justify-between items-center">
-                                        <span>动画效果</span>
-                                        <label class="flex items-center gap-sm">
-                                            <input type="checkbox" checked class="glass-checkbox">
-                                            <span class="text-secondary">启用</span>
-                                        </label>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <!-- 语言设置 -->
-                            <div class="glass-card">
-                                <div class="card-header">
-                                    <h4 class="card-title">语言</h4>
-                                </div>
-                                <div class="card-body">
-                                    <div class="flex justify-between items-center">
-                                        <span>界面语言</span>
-                                        <select class="glass-input" style="width: auto;">
-                                            <option value="zh-CN">简体中文</option>
-                                            <option value="en-US">English</option>
-                                        </select>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <!-- 通知设置 -->
-                            <div class="glass-card">
-                                <div class="card-header">
-                                    <h4 class="card-title">通知</h4>
-                                </div>
-                                <div class="card-body">
-                                    <div class="flex flex-col gap-md">
-                                        <div class="flex justify-between items-center">
-                                            <span>邮件通知</span>
-                                            <label class="flex items-center gap-sm">
-                                                <input type="checkbox" checked class="glass-checkbox">
-                                                <span class="text-secondary">启用</span>
-                                            </label>
-                                        </div>
-                                        <div class="flex justify-between items-center">
-                                            <span>Agent 完成通知</span>
-                                            <label class="flex items-center gap-sm">
-                                                <input type="checkbox" checked class="glass-checkbox">
-                                                <span class="text-secondary">启用</span>
-                                            </label>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="form-actions">
-                            <button class="glass-button glass-button-primary">保存偏好</button>
-                        </div>
-                    </div>
-
-                    <!-- API 配置 Tab -->
-                    <div class="tab-content" id="tab-api" style="display: none;">
-                        <div class="flex flex-col gap-lg">
-                            <!-- API Keys -->
-                            <div class="glass-card">
-                                <div class="card-header">
-                                    <h4 class="card-title">API Keys</h4>
-                                    <button class="glass-button glass-button-sm glass-button-primary">
-                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                            <line x1="12" y1="5" x2="12" y2="19"/>
-                                            <line x1="5" y1="12" x2="19" y2="12"/>
-                                        </svg>
-                                        新建
-                                    </button>
-                                </div>
-                                <div class="card-body">
-                                    <div class="flex justify-between items-center p-md hover-bg rounded-md mb-md">
-                                        <div class="flex items-center gap-md">
-                                            <div class="glass-badge">sk-****...****</div>
-                                            <span class="text-muted">创建于 2024-05-01</span>
-                                        </div>
-                                        <div class="flex gap-sm">
-                                            <button class="glass-button btn-icon btn-icon-sm">
-                                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
-                                                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
-                                                </svg>
-                                            </button>
-                                            <button class="glass-button btn-icon btn-icon-sm">
-                                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                                    <polyline points="3 6 5 6 21 6"/>
-                                                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
-                                                </svg>
-                                            </button>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <!-- 模型配置 -->
-                            <div class="glass-card">
-                                <div class="card-header">
-                                    <h4 class="card-title">默认模型</h4>
-                                </div>
-                                <div class="card-body">
-                                    <div class="input-group">
-                                        <label>主模型</label>
-                                        <select class="glass-input">
-                                            <option value="claude-sonnet-4-6">Claude Sonnet 4.6</option>
-                                            <option value="claude-opus-4-6">Claude Opus 4.6</option>
-                                            <option value="claude-haiku-4-5">Claude Haiku 4.5</option>
-                                        </select>
-                                    </div>
-
-                                    <div class="input-group">
-                                        <label>备用模型</label>
-                                        <select class="glass-input">
-                                            <option value="claude-haiku-4-5">Claude Haiku 4.5</option>
-                                            <option value="claude-sonnet-4-6">Claude Sonnet 4.6</option>
-                                        </select>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="form-actions">
-                            <button class="glass-button glass-button-primary">保存配置</button>
-                        </div>
-                    </div>
-
-                    <!-- 安全 Tab -->
-                    <div class="tab-content" id="tab-security" style="display: none;">
-                        <div class="flex flex-col gap-lg">
-                            <!-- 密码修改 -->
-                            <div class="glass-card">
-                                <div class="card-header">
-                                    <h4 class="card-title">修改密码</h4>
-                                </div>
-                                <div class="card-body">
-                                    <form class="form">
-                                        <div class="input-group">
-                                            <label>当前密码</label>
-                                            <input type="password" class="glass-input" placeholder="输入当前密码">
-                                        </div>
-                                        <div class="input-group">
-                                            <label>新密码</label>
-                                            <input type="password" class="glass-input" placeholder="输入新密码">
-                                        </div>
-                                        <div class="input-group">
-                                            <label>确认新密码</label>
-                                            <input type="password" class="glass-input" placeholder="再次输入新密码">
-                                        </div>
-                                        <button type="submit" class="glass-button glass-button-primary">修改密码</button>
-                                    </form>
-                                </div>
-                            </div>
-
-                            <!-- 会话管理 -->
-                            <div class="glass-card">
-                                <div class="card-header">
-                                    <h4 class="card-title">活跃会话</h4>
-                                    <button class="glass-button glass-button-sm glass-button-danger">
-                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                            <polyline points="3 6 5 6 21 6"/>
-                                            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
-                                        </svg>
-                                        清除所有
-                                    </button>
-                                </div>
-                                <div class="card-body">
-                                    <div class="flex justify-between items-center p-md hover-bg rounded-md mb-md">
-                                        <div class="flex items-center gap-md">
-                                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                                <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/>
-                                                <line x1="8" y1="21" x2="16" y2="21"/>
-                                                <line x1="12" y1="17" x2="12" y2="21"/>
-                                            </svg>
-                                            <div>
-                                                <p class="text-primary">Chrome on Windows</p>
-                                                <p class="text-muted" style="font-size: var(--text-xs);">当前会话 · 北京</p>
-                                            </div>
-                                        </div>
-                                        <div class="glass-badge glass-badge-green">活跃</div>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <!-- 登录历史 -->
-                            <div class="glass-card">
-                                <div class="card-header">
-                                    <h4 class="card-title">登录历史</h4>
-                                </div>
-                                <div class="card-body">
-                                    <div class="flex flex-col gap-sm">
-                                        <div class="flex justify-between items-center p-sm">
-                                            <span class="text-secondary">2024-05-10 16:30 · Chrome</span>
-                                            <div class="glass-badge glass-badge-green">成功</div>
-                                        </div>
-                                        <div class="flex justify-between items-center p-sm">
-                                            <span class="text-secondary">2024-05-09 10:15 · Safari</span>
-                                            <div class="glass-badge glass-badge-green">成功</div>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
+                <div class="config-item">
+                    <label>摘要触发消息数</label>
+                    <div class="config-input">
+                        <input type="number" id="session_summary_trigger_count" value="50" min="10" max="500">
                     </div>
                 </div>
             </div>
-        </section>
+        </div>
+
+        <!-- 渠道配置区 -->
+        <div class="config-section">
+            <h3>📱 渠道配置</h3>
+            <div class="channel-tabs">
+                <div class="channel-tab active" data-channel="web" onclick="switchChannel('web')">🌐 Web</div>
+                <div class="channel-tab" data-channel="wechat" onclick="switchChannel('wechat')">💬 微信</div>
+            </div>
+
+            <!-- Web 渠道配置 -->
+            <div id="web-config" class="config-grid">
+                <div class="config-item">
+                    <label>流式输出</label>
+                    <div class="config-input">
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="web_streaming" checked>
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </div>
+                </div>
+                <div class="config-item">
+                    <label>显示工具调用</label>
+                    <div class="config-input">
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="web_show_tool_calls">
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </div>
+                </div>
+                <div class="config-item">
+                    <label>深度思考</label>
+                    <div class="config-input">
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="web_deep_thinking">
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 微信渠道配置 -->
+            <div id="wechat-config" class="config-grid" style="display: none;">
+                <div class="config-item">
+                    <label>流式输出</label>
+                    <div class="config-input">
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="wechat_streaming" disabled>
+                            <span class="toggle-slider"></span>
+                        </label>
+                        <span style="color: #888; font-size: 12px;">(微信不支持)</span>
+                    </div>
+                </div>
+                <div class="config-item">
+                    <label>显示工具调用</label>
+                    <div class="config-input">
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="wechat_show_tool_calls">
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </div>
+                </div>
+                <div class="config-item">
+                    <label>深度思考</label>
+                    <div class="config-input">
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="wechat_deep_thinking">
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </div>
+                </div>
+            </div>
+        </div>
     </div>
 
-    <script>
-        // Tab 切换
-        document.querySelectorAll('[data-tab]').forEach(button => {
-            button.addEventListener('click', function() {
-                // 移除所有 active 状态
-                document.querySelectorAll('[data-tab]').forEach(b => b.classList.remove('active'));
-                document.querySelectorAll('.tab-content').forEach(c => c.style.display = 'none');
+    <!-- 保存按钮 -->
+    <div class="save-bar">
+        <button class="save-btn" onclick="saveAll()" id="saveBtn">💾 保存所有配置</button>
+    </div>
 
-                // 添加当前 active 状态
-                this.classList.add('active');
-                const tabId = 'tab-' + this.dataset.tab;
-                document.getElementById(tabId).style.display = 'block';
+    <!-- Toast 提示 -->
+    <div class="toast" id="toast"></div>
+
+    <script>
+        let jwt = localStorage.getItem('feclaw_jwt');
+        let currentChannel = 'web';
+        let originalValues = {};
+
+        const host = window.location.host;
+        const hashMatch = host.match(/^([a-f0-9]{4})\./);
+        const agentHash = hashMatch ? hashMatch[1] : null;
+        document.getElementById('agentHash').textContent = 'Agent: ' + agentHash;
+
+        if (!jwt) {
+            window.location.href = '/login';
+        } else {
+            loadSettings();
+        }
+
+        function logout() {
+            localStorage.removeItem('feclaw_jwt');
+            window.location.href = '/login';
+        }
+
+        async function loadSettings() {
+            try {
+                const res = await fetch('/api/settings', {
+                    headers: { 'Authorization': 'Bearer ' + jwt }
+                });
+
+                if (res.status === 401) {
+                    logout();
+                    return;
+                }
+
+                const data = await res.json();
+                applySettings(data);
+                saveOriginalValues();
+            } catch (e) {
+                showToast('加载配置失败: ' + e.message, true);
+            }
+        }
+
+        function applySettings(data) {
+            // 全局配置
+            document.getElementById('heartbeat_interval').value = data.global['heartbeat.interval'] || 900;
+            document.getElementById('session_auto_load').checked = data.global['session.auto_load'] !== false;
+            document.getElementById('session_summary_trigger_count').value = data.global['session.summary_trigger_count'] || 50;
+
+            // Web 渠道配置
+            document.getElementById('web_streaming').checked = data.web['streaming'] !== false;
+            document.getElementById('web_show_tool_calls').checked = data.web['show_tool_calls'] === true;
+            document.getElementById('web_deep_thinking').checked = data.web['deep_thinking'] === true;
+
+            // 微信渠道配置（流式输出强制关闭）
+            document.getElementById('wechat_streaming').checked = false;
+            document.getElementById('wechat_show_tool_calls').checked = data.wechat['show_tool_calls'] === true;
+            document.getElementById('wechat_deep_thinking').checked = data.wechat['deep_thinking'] === true;
+        }
+
+        function saveOriginalValues() {
+            originalValues = {
+                'heartbeat.interval': document.getElementById('heartbeat_interval').value,
+                'session.auto_load': document.getElementById('session_auto_load').checked,
+                'session.summary_trigger_count': document.getElementById('session_summary_trigger_count').value,
+                'web.streaming': document.getElementById('web_streaming').checked,
+                'web.show_tool_calls': document.getElementById('web_show_tool_calls').checked,
+                'web.deep_thinking': document.getElementById('web_deep_thinking').checked,
+                'wechat.show_tool_calls': document.getElementById('wechat_show_tool_calls').checked,
+                'wechat.deep_thinking': document.getElementById('wechat_deep_thinking').checked
+            };
+        }
+
+        function switchChannel(channel) {
+            currentChannel = channel;
+            document.querySelectorAll('.channel-tab').forEach(tab => {
+                tab.classList.toggle('active', tab.dataset.channel === channel);
             });
-        });
+            document.getElementById('web-config').style.display = channel === 'web' ? 'grid' : 'none';
+            document.getElementById('wechat-config').style.display = channel === 'wechat' ? 'grid' : 'none';
+        }
+
+        async function saveAll() {
+            const saveBtn = document.getElementById('saveBtn');
+            saveBtn.disabled = true;
+            saveBtn.textContent = '保存中...';
+
+            const updates = [
+                // 全局配置
+                { key: 'heartbeat.interval', value: document.getElementById('heartbeat_interval').value },
+                { key: 'session.auto_load', value: document.getElementById('session_auto_load').checked.toString() },
+                { key: 'session.summary_trigger_count', value: document.getElementById('session_summary_trigger_count').value },
+                // Web 渠道配置
+                { key: 'streaming', value: document.getElementById('web_streaming').checked.toString(), channel: 'web' },
+                { key: 'show_tool_calls', value: document.getElementById('web_show_tool_calls').checked.toString(), channel: 'web' },
+                { key: 'deep_thinking', value: document.getElementById('web_deep_thinking').checked.toString(), channel: 'web' },
+                // 微信渠道配置（流式输出强制关闭）
+                { key: 'streaming', value: 'false', channel: 'wechat' },
+                { key: 'show_tool_calls', value: document.getElementById('wechat_show_tool_calls').checked.toString(), channel: 'wechat' },
+                { key: 'deep_thinking', value: document.getElementById('wechat_deep_thinking').checked.toString(), channel: 'wechat' }
+            ];
+
+            let errors = [];
+            for (const update of updates) {
+                try {
+                    const res = await fetch('/api/settings', {
+                        method: 'PUT',
+                        headers: {
+                            'Authorization': 'Bearer ' + jwt,
+                            'Content-Type': 'application/json'
+                        },
+                        body: JSON.stringify(update)
+                    });
+
+                    if (!res.ok) {
+                        const err = await res.json();
+                        errors.push(err.detail || '未知错误');
+                    }
+                } catch (e) {
+                    errors.push(e.message);
+                }
+            }
+
+            saveBtn.disabled = false;
+            saveBtn.textContent = '💾 保存所有配置';
+
+            if (errors.length > 0) {
+                showToast('部分配置保存失败', true);
+            } else {
+                showToast('配置已保存');
+                saveOriginalValues();
+            }
+        }
+
+        function showToast(message, isError = false) {
+            const toast = document.getElementById('toast');
+            toast.textContent = message;
+            toast.className = 'toast ' + (isError ? 'error' : '');
+            toast.classList.add('show');
+            setTimeout(() => toast.classList.remove('show'), 3000);
+        }
     </script>
 </body>
 </html>

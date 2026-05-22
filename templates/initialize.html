@@ -1,213 +1,118 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
+    <script src="/static/js/auth.js"></script>
+    <script>
+        // 阻塞式检查认证，未认证则不渲染页面
+        Auth.checkAuthBeforeRender().then(authenticated => {
+            if (!authenticated) {
+                // 阻止页面渲染
+                document.write('<div style="display:none">');
+            }
+        });
+    </script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>初始化 Agent - FeClaw</title>
-    <!-- 液态玻璃风格 CSS -->
-    <link rel="stylesheet" href="/static/css/base.css">
-    <link rel="stylesheet" href="/static/css/glass.css">
-    <link rel="stylesheet" href="/static/css/components.css">
-    <link rel="stylesheet" href="/static/css/layouts.css">
-    <link rel="stylesheet" href="/static/css/animations.css">
-    <link rel="stylesheet" href="/static/css/responsive.css">
-    <link rel="stylesheet" href="/static/css/themes.css">
+    <title>FeClaw - 初始化</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            background: linear-gradient(135deg, #0f0f23 0%, #1a1a2e 100%);
+            color: #e0e0e0;
+            min-height: 100vh;
+            display: flex; align-items: center; justify-content: center;
+        }
+        .container { max-width: 500px; width: 100%; padding: 20px; }
+        .card {
+            background: #1a1a2e;
+            border-radius: 16px;
+            padding: 40px;
+            border: 1px solid #2a2a4a;
+        }
+        h1 { font-size: 24px; margin-bottom: 10px; text-align: center; }
+        p { color: #888; margin-bottom: 30px; text-align: center; }
+        .input-group { margin-bottom: 20px; }
+        label { display: block; margin-bottom: 8px; color: #888; font-size: 14px; }
+        input {
+            width: 100%;
+            padding: 12px 16px;
+            background: #0f0f1a;
+            border: 1px solid #2a2a4a;
+            border-radius: 8px;
+            color: #fff;
+            font-size: 16px;
+        }
+        input:focus { outline: none; border-color: #667eea; }
+        button {
+            width: 100%;
+            padding: 14px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            border: none;
+            border-radius: 8px;
+            color: white;
+            font-size: 16px;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        button:hover { opacity: 0.9; }
+        .back { display: block; text-align: center; margin-top: 20px; color: #667eea; text-decoration: none; }
+    </style>
 </head>
 <body>
-    <div class="page page-enter">
-        <!-- 导航栏 -->
-        <nav class="glass-nav">
-            <div class="container flex justify-between items-center">
-                <a href="/" class="navbar-brand">
-                    <span class="brand-icon">
-                        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M12 2L2 7l10 5 10-5-10-5z"/>
-                            <path d="M2 17l10 5 10-5"/>
-                            <path d="M2 12l10 5 10-5"/>
-                        </svg>
-                    </span>
-                    FeClaw
-                </a>
-                <div class="navbar-nav">
-                    <a href="/dashboard" class="nav-link active">控制台</a>
-                    <a href="/settings" class="nav-link">设置</a>
-                </div>
+    <div class="container">
+        <div class="card">
+            <h1>🔐 验证身份</h1>
+            <p>请输入 Agent 发送给您的登录码</p>
+            <div class="input-group">
+                <label>6 位验证码</label>
+                <input type="text" id="totpInput" placeholder="000000" maxlength="6" autocomplete="off">
             </div>
-        </nav>
-
-        <!-- 初始化表单 -->
-        <section class="section">
-            <div class="container container-md">
-                <div class="glass-panel animate-scale-in">
-                    <!-- 步骤指示器 -->
-                    <div class="flex justify-center mb-xl">
-                        <div class="flex items-center gap-sm">
-                            <div class="glass-badge glass-badge-blue">1</div>
-                            <div class="glass-divider" style="width: 40px;"></div>
-                            <div class="glass-badge">2</div>
-                            <div class="glass-divider" style="width: 40px;"></div>
-                            <div class="glass-badge">3</div>
-                        </div>
-                    </div>
-
-                    <div class="text-center mb-xl">
-                        <h2>初始化 Agent</h2>
-                        <p class="text-secondary">配置您的智能助手，开始使用 FeClaw</p>
-                    </div>
-
-                    <form class="form">
-                        <!-- 基本信息 -->
-                        <div class="glass-card mb-lg">
-                            <div class="card-header">
-                                <h4 class="card-title">基本信息</h4>
-                            </div>
-                            <div class="card-body">
-                                <div class="input-group">
-                                    <label for="agent_name">Agent 名称</label>
-                                    <input type="text" id="agent_name" name="name" class="glass-input" placeholder="给您的 Agent 起个名字" required>
-                                </div>
-
-                                <div class="input-group">
-                                    <label for="agent_description">描述</label>
-                                    <textarea id="agent_description" name="description" class="glass-input" placeholder="描述这个 Agent 的用途和能力"></textarea>
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- 模型配置 -->
-                        <div class="glass-card mb-lg">
-                            <div class="card-header">
-                                <h4 class="card-title">模型配置</h4>
-                            </div>
-                            <div class="card-body">
-                                <div class="input-group">
-                                    <label for="model">选择模型</label>
-                                    <select id="model" name="model" class="glass-input">
-                                        <option value="claude-opus-4-6">Claude Opus 4.6 (最强大)</option>
-                                        <option value="claude-sonnet-4-6">Claude Sonnet 4.6 (推荐)</option>
-                                        <option value="claude-haiku-4-5">Claude Haiku 4.5 (快速)</option>
-                                    </select>
-                                </div>
-
-                                <div class="form-row">
-                                    <div class="input-group">
-                                        <label for="temperature">Temperature</label>
-                                        <input type="number" id="temperature" name="temperature" class="glass-input" value="0.7" min="0" max="1" step="0.1">
-                                    </div>
-                                    <div class="input-group">
-                                        <label for="max_tokens">最大输出</label>
-                                        <input type="number" id="max_tokens" name="max_tokens" class="glass-input" value="4096" min="256" max="8192">
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- 预设模板 -->
-                        <div class="glass-card mb-lg">
-                            <div class="card-header">
-                                <h4 class="card-title">预设模板</h4>
-                            </div>
-                            <div class="card-body">
-                                <div class="grid grid-cols-3 gap-md">
-                                    <label class="glass-card glass-card-sm hover-lift cursor-pointer">
-                                        <input type="radio" name="preset" value="general" class="hidden">
-                                        <div class="flex flex-col items-center text-center">
-                                            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                                <circle cx="12" cy="12" r="10"/>
-                                                <path d="M12 16v-4"/>
-                                                <path d="M12 8h.01"/>
-                                            </svg>
-                                            <span class="mt-sm">通用助手</span>
-                                        </div>
-                                    </label>
-
-                                    <label class="glass-card glass-card-sm hover-lift cursor-pointer">
-                                        <input type="radio" name="preset" value="code" class="hidden">
-                                        <div class="flex flex-col items-center text-center">
-                                            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                                <polyline points="16 18 22 12 16 6"/>
-                                                <polyline points="8 6 2 12 8 18"/>
-                                            </svg>
-                                            <span class="mt-sm">代码专家</span>
-                                        </div>
-                                    </label>
-
-                                    <label class="glass-card glass-card-sm hover-lift cursor-pointer">
-                                        <input type="radio" name="preset" value="research" class="hidden">
-                                        <div class="flex flex-col items-center text-center">
-                                            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                                <circle cx="11" cy="11" r="8"/>
-                                                <path d="m21 21-4.35-4.35"/>
-                                            </svg>
-                                            <span class="mt-sm">研究助手</span>
-                                        </div>
-                                    </label>
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- 工具配置 -->
-                        <div class="glass-card mb-lg">
-                            <div class="card-header">
-                                <h4 class="card-title">工具配置</h4>
-                            </div>
-                            <div class="card-body">
-                                <div class="flex flex-col gap-md">
-                                    <label class="flex items-center gap-md hover-bg p-md rounded-md">
-                                        <input type="checkbox" name="tools" value="web_search" checked>
-                                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                            <circle cx="12" cy="12" r="10"/>
-                                            <line x1="2" y1="12" x2="22" y2="12"/>
-                                            <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
-                                        </svg>
-                                        <span>联网搜索</span>
-                                    </label>
-
-                                    <label class="flex items-center gap-md hover-bg p-md rounded-md">
-                                        <input type="checkbox" name="tools" value="file_ops" checked>
-                                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-                                            <polyline points="14 2 14 8 20 8"/>
-                                        </svg>
-                                        <span>文件操作</span>
-                                    </label>
-
-                                    <label class="flex items-center gap-md hover-bg p-md rounded-md">
-                                        <input type="checkbox" name="tools" value="code_exec">
-                                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                            <polyline points="16 18 22 12 16 6"/>
-                                            <polyline points="8 6 2 12 8 18"/>
-                                        </svg>
-                                        <span>代码执行</span>
-                                    </label>
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- 操作按钮 -->
-                        <div class="form-actions">
-                            <a href="/dashboard" class="glass-button">取消</a>
-                            <button type="submit" class="glass-button glass-button-primary">
-                                创建 Agent
-                            </button>
-                        </div>
-                    </form>
-                </div>
-            </div>
-        </section>
+            <button onclick="verify()">验证并登录</button>
+            <a href="/" class="back">← 返回主页</a>
+        </div>
     </div>
-
     <script>
-        // 预设模板选择样式
-        document.querySelectorAll('input[name="preset"]').forEach(input => {
-            input.addEventListener('change', function() {
-                document.querySelectorAll('input[name="preset"]').forEach(i => {
-                    i.closest('.glass-card').classList.remove('glass-card-active');
+        const host = window.location.host;
+        const hashMatch = host.match(/^([a-f0-9]{4})\./);
+        const agentHash = hashMatch ? hashMatch[1] : null;
+        const urlParams = new URLSearchParams(window.location.search);
+        const totpParam = urlParams.get('totp');
+        
+        if (totpParam) {
+            document.getElementById('totpInput').value = totpParam;
+        }
+        
+        async function verify() {
+            const code = document.getElementById('totpInput').value;
+            if (code.length !== 6) {
+                alert('请输入 6 位验证码');
+                return;
+            }
+            
+            try {
+                const res = await fetch('/api/totp/verify', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ agent_hash: agentHash, code: code })
                 });
-                if (this.checked) {
-                    this.closest('.glass-card').classList.add('glass-card-active');
+                
+                if (res.ok) {
+                    const data = await res.json();
+                    // 使用 Auth.setAuth 存储认证信息
+                    Auth.setAuth(data.token, data.expires_at, { agent_hash: data.agent_hash });
+                    window.location.href = '/';
+                } else {
+                    const err = await res.json();
+                    alert('验证失败: ' + (err.detail || '未知错误'));
                 }
-            });
+            } catch (e) {
+                alert('请求失败: ' + e.message);
+            }
+        }
+        
+        document.getElementById('totpInput').addEventListener('keypress', e => {
+            if (e.key === 'Enter') verify();
         });
     </script>
 </body>
