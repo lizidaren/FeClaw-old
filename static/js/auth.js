@@ -326,7 +326,19 @@ const Auth = {
   // ========== Token 管理 ==========
 
   getToken() {
-    return localStorage.getItem(this.JWT_KEY);
+    let token = localStorage.getItem(this.JWT_KEY);
+    if (!token) {
+      token = this.getTokenFromCookie();
+      if (token) {
+        localStorage.setItem(this.JWT_KEY, token);
+      }
+    }
+    return token;
+  },
+
+  getTokenFromCookie() {
+    const match = document.cookie.match(new RegExp('(^| )feclaw_jwt=([^;]+)'));
+    return match ? decodeURIComponent(match[2]) : null;
   },
 
   setToken(token) {

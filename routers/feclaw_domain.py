@@ -399,6 +399,7 @@ async def home(request: Request):
     """主页 - 根据域名返回不同页面"""
     host = _get_domain(request)
     logger.info(f"Home page request: host={host}")
+    logger.warning(f"[DOMAIN_DEBUG] X-Forwarded-Host={request.headers.get('X-Forwarded-Host', 'N/A')}")
 
     # 判断是否为 Agent 子域名（如 5178.feclaw.chat）
     agent_hash = extract_hash_from_host(host)
