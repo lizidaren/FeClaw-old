@@ -16,6 +16,27 @@ import asyncio
 logger = logging.getLogger(__name__)
 
 
+async def _parse_sse_events(response):
+    """字节级 SSE 解析器，SSE 事件到达时立即 yield data 字段内容。
+
+    相比 aiter_lines() 的行级缓冲，字节级解析能在每个事件到达时立即处理，
+    避免多个事件合并输出，实现真正的逐 token 流式效果。
+    """
+    buffer = b""
+    async for chunk in response.aiter_bytes():
+        buffer += chunk
+        while True:
+            double_newline = buffer.find(b"\n\n")
+            if double_newline == -1:
+                break
+            event_bytes = buffer[:double_newline]
+            buffer = buffer[double_newline + 2:]
+            event_text = event_bytes.decode("utf-8", errors="replace")
+            for line in event_text.split("\n"):
+                stripped = line.strip()
+                if stripped.startswith("data: "):
+                    yield stripped[6:]
+
 
 def _extract_balanced_json(text: str) -> Optional[str]:
     """
@@ -617,11 +638,7 @@ class LLMService:
             ) as response:
                 response.raise_for_status()
                 
-                async for line in response.aiter_lines():
-                    if not line.startswith("data: "):
-                        continue
-                    
-                    data = line[6:]
+                async for data in _parse_sse_events(response):
                     if data == "[DONE]":
                         break
                     
