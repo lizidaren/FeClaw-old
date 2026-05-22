@@ -894,6 +894,34 @@
                                 await new Promise(r => setTimeout(r, 0));
                             }
                             
+                            if (eventType === 'thinking') {
+                                // Agent 思考中，显示思考提示
+                                const thinkEl = document.createElement('div');
+                                thinkEl.className = 'thinking-indicator';
+                                thinkEl.textContent = '🤔 ' + (data.content || '思考中...');
+                                document.getElementById('messagesContainer').appendChild(thinkEl);
+                            }
+                            
+                            if (eventType === 'tool') {
+                                // 工具调用
+                                const toolEl = document.createElement('div');
+                                toolEl.className = 'tool-call';
+                                toolEl.innerHTML = '🔧 ' + escapeHtml(data.tool_name || data.content || '执行工具');
+                                document.getElementById('messagesContainer').appendChild(toolEl);
+                                scrollToBottom();
+                            }
+                            
+                            if (eventType === 'tool_result') {
+                                // 工具执行结果
+                                const resultEl = document.createElement('div');
+                                resultEl.className = 'tool-result';
+                                const resultText = data.content || '';
+                                const preview = resultText.length > 100 ? resultText.slice(0, 100) + '...' : resultText;
+                                resultEl.innerHTML = '✅ ' + escapeHtml(preview);
+                                document.getElementById('messagesContainer').appendChild(resultEl);
+                                scrollToBottom();
+                            }
+                            
                             if (eventType === 'done') {
                                 currentSessionId = data.session_id;
                             }
