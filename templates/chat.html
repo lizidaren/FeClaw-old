@@ -772,17 +772,29 @@
             `).join('');
             
             // 渲染 LaTeX 公式
-            if (window.renderMathInElement) {
+            if (typeof katex !== 'undefined') {
                 try {
-                    renderMathInElement(container, {
-                        delimiters: [
-                            {left: '$$', right: '$$', display: true},
-                            {left: '\\[', right: '\\]', display: true},
-                            {left: '$', right: '$', display: false},
-                            {left: '\\(', right: '\\)', display: false}
-                        ],
-                        throwOnError: false
-                    });
+                    var allMsgs = container.querySelectorAll('.message');
+                    for (var mi = 0; mi < allMsgs.length; mi++) {
+                        var html = allMsgs[mi].innerHTML;
+                        html = html.replace(/\$\$([\s\S]*?)\$\$/g, function(_, eq) {
+                            try { return katex.renderToString(eq, {displayMode: true, throwOnError: false}); }
+                            catch(e) { return '$$' + eq + '$$'; }
+                        });
+                        html = html.replace(/\\\[([\s\S]*?)\\\]/g, function(_, eq) {
+                            try { return katex.renderToString(eq, {displayMode: true, throwOnError: false}); }
+                            catch(e) { return '\\[' + eq + '\\]'; }
+                        });
+                        html = html.replace(/\$([^$\n]+?)\$/g, function(_, eq) {
+                            try { return katex.renderToString(eq, {displayMode: false, throwOnError: false}); }
+                            catch(e) { return '$' + eq + '$'; }
+                        });
+                        html = html.replace(/\\\(([^)]+?)\\\)/g, function(_, eq) {
+                            try { return katex.renderToString(eq, {displayMode: false, throwOnError: false}); }
+                            catch(e) { return '\\(' + eq + '\\)'; }
+                        });
+                        allMsgs[mi].innerHTML = html;
+                    }
                 } catch(e) {}
             }
             
@@ -944,18 +956,29 @@
             const cursor = el.querySelector('.typing-cursor');
             const isAssistant = el.classList.contains('assistant');
             el.innerHTML = isAssistant ? renderMarkdown(content) : escapeHtml(content);
-            // 渲染 LaTeX 公式
-            if (window.renderMathInElement) {
+            // 渲染 LaTeX 公式（使用 katex.renderToString 正则替换）
+            if (typeof katex !== 'undefined') {
                 try {
-                    renderMathInElement(el, {
-                        delimiters: [
-                            {left: '$$', right: '$$', display: true},
-                            {left: '\\[', right: '\\]', display: true},
-                            {left: '$', right: '$', display: false},
-                            {left: '\\(', right: '\\)', display: false}
-                        ],
-                        throwOnError: false
+                    var html = el.innerHTML;
+                    // 块公式 $$...$$ 或 \[...\]
+                    html = html.replace(/\$\$([\s\S]*?)\$\$/g, function(_, eq) {
+                        try { return katex.renderToString(eq, {displayMode: true, throwOnError: false}); }
+                        catch(e) { return '$$' + eq + '$$'; }
                     });
+                    html = html.replace(/\\\[([\s\S]*?)\\\]/g, function(_, eq) {
+                        try { return katex.renderToString(eq, {displayMode: true, throwOnError: false}); }
+                        catch(e) { return '\\[' + eq + '\\]'; }
+                    });
+                    // 行内公式 $...$ 或 \(...\)
+                    html = html.replace(/\$([^$\n]+?)\$/g, function(_, eq) {
+                        try { return katex.renderToString(eq, {displayMode: false, throwOnError: false}); }
+                        catch(e) { return '$' + eq + '$'; }
+                    });
+                    html = html.replace(/\\\(([^)]+?)\\\)/g, function(_, eq) {
+                        try { return katex.renderToString(eq, {displayMode: false, throwOnError: false}); }
+                        catch(e) { return '\\(' + eq + '\\)'; }
+                    });
+                    el.innerHTML = html;
                 } catch(e) {}
             }
             if (cursor) el.appendChild(cursor);
