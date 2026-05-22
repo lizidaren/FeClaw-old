@@ -853,6 +853,13 @@
                     throw new Error(`HTTP ${response.status}`);
                 }
                 
+                // 检查是否支持 ReadableStream
+                if (!response.body || !response.body.getReader) {
+                    // 不支持流式，直接读取全部内容
+                    setStreaming(false);
+                    throw new Error('浏览器不支持流式读取');
+                }
+                
                 // 读取流
                 const reader = response.body.getReader();
                 const decoder = new TextDecoder();
