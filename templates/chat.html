@@ -889,6 +889,9 @@
                             if (eventType === 'token' && data.content) {
                                 fullContent += data.content;
                                 updateMessage(aiMessageEl, fullContent);
+                                // 让出控制权给浏览器，及时渲染每个 token
+                                await new Promise(r => setTimeout(r, 0));
+                            }
                             }
                             
                             if (eventType === 'done') {
