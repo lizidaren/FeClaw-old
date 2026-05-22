@@ -25,6 +25,7 @@ from urllib.parse import unquote
 from models.database import SessionLocal, StaticSite
 from services.storage_service import StorageService
 from services.static_site_service import StaticSiteService
+from routers.feclaw_domain import _get_domain
 
 
 router = APIRouter(tags=["静态网站公开访问"])
@@ -277,7 +278,7 @@ async def serve_static_file(request: Request, file_path: str = ""):
         raise HTTPException(status_code=404, detail="Use app static files")
     
     # 解析子域名
-    host = request.headers.get("host", "")
+    host = _get_domain(request)
     subdomain = parse_subdomain(host)
     
     if not subdomain:

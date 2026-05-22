@@ -62,6 +62,14 @@ def extract_hash_from_host(host: str) -> Optional[str]:
     return None
 
 
+def _get_domain(request: Request) -> str:
+    """获取请求域名，优先 X-Forwarded-Host（CDN 代理），回退 Host"""
+    forwarded = request.headers.get("X-Forwarded-Host", "")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.headers.get("host", "")
+
+
 def get_agent_info(agent_hash: str) -> Optional[dict]:
     """获取 Agent 信息"""
     db = SessionLocal()
@@ -389,7 +397,7 @@ async def get_sts_credential(request: Request, user: User = Depends(get_current_
 @router.get("/", response_class=HTMLResponse)
 async def home(request: Request):
     """主页 - 根据域名返回不同页面"""
-    host = request.headers.get("host", "")
+    host = _get_domain(request)
     logger.info(f"Home page request: host={host}")
 
     # 判断是否为 Agent 子域名（如 5178.feclaw.chat）
@@ -424,7 +432,7 @@ async def dashboard_page(request: Request):
     """控制台页面（新 UI，需登录）"""
     if not await get_user_for_page(request):
         return RedirectResponse(url="/login", status_code=302)
-    host = request.headers.get("host", "")
+    host = _get_domain(request)
     agent_hash = extract_hash_from_host(host)
     return templates.TemplateResponse(request, "dashboard.html", {"request": request, "agent_hash": agent_hash})
 
@@ -521,7 +529,7 @@ class InitializeRequest(BaseModel):
 @router.get("/api/agent/status")
 async def get_agent_status_api(request: Request, user: User = Depends(get_current_user)) -> dict:
     """获取 Agent 状态（JWT 鉴权）"""
-    agent_hash = extract_hash_from_host(request.headers.get("host", ""))
+    agent_hash = extract_hash_from_host(_get_domain(request))
     if not agent_hash:
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="Invalid agent hash")
@@ -574,7 +582,7 @@ async def get_agent_status_api(request: Request, user: User = Depends(get_curren
 @router.post("/api/agent/initialize")
 async def initialize_agent_api(request: Request, body: InitializeRequest, user: User = Depends(get_current_user)) -> dict:
     """初始化 Agent（JWT 鉴权）"""
-    agent_hash = extract_hash_from_host(request.headers.get("host", ""))
+    agent_hash = extract_hash_from_host(_get_domain(request))
     if not agent_hash:
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="Invalid agent hash")
@@ -623,7 +631,7 @@ async def initialize_agent_api(request: Request, body: InitializeRequest, user: 
 @router.get("/api/settings")
 async def get_settings_api(request: Request, user: User = Depends(get_current_user)) -> dict:
     """获取所有配置（JWT 鉴权）"""
-    agent_hash = extract_hash_from_host(request.headers.get("host", ""))
+    agent_hash = extract_hash_from_host(_get_domain(request))
     if not agent_hash:
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="Invalid agent hash")
@@ -669,7 +677,7 @@ class SettingsUpdateRequest(BaseModel):
 @router.put("/api/settings")
 async def update_settings_api(request: Request, body: SettingsUpdateRequest, user: User = Depends(get_current_user)) -> dict:
     """更新配置（JWT 鉴权）"""
-    agent_hash = extract_hash_from_host(request.headers.get("host", ""))
+    agent_hash = extract_hash_from_host(_get_domain(request))
     if not agent_hash:
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="Invalid agent hash")
