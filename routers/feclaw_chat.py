@@ -1,12 +1,16 @@
 """
 FeClaw 流式聊天路由
 
-POST /api/chat/stream - 流式聊天
+POST /api/chat/stream - 流式聊天 (SSE)
+WS /api/chat/ws - 流式聊天 (WebSocket)
 GET /api/chat/sessions - 获取会话列表
 GET /api/chat/sessions/{session_id} - 获取会话详情
 DELETE /api/chat/sessions/{session_id} - 删除会话
 """
-from fastapi import APIRouter, Depends, HTTPException
+import json
+import asyncio
+import logging
+from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from typing import Optional, List
@@ -15,7 +19,7 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 from models.database import SessionLocal
 from services.feclaw_chat_service import FeClawChatService
-from utils.auth import get_current_user_id
+from utils.auth import get_current_user_id, decode_jwt_token
 
 
 # 数据库依赖
@@ -105,6 +109,127 @@ async def chat_stream(
             "X-Accel-Buffering": "no"
         }
     )
+
+
+def _parse_sse(sse_str: str):
+    """解析 SSE 格式字符串，返回 (event_type, data_dict)"""
+    lines = sse_str.strip().split("\n")
+    event_type = None
+    data = None
+    for line in lines:
+        if line.startswith("event: "):
+            event_type = line[7:]
+        elif line.startswith("data: "):
+            try:
+                data = json.loads(line[6:])
+            except json.JSONDecodeError:
+                data = {}
+    return event_type, data
+
+
+@router.websocket("/api/chat/ws")
+async def chat_websocket(websocket: WebSocket):
+    """
+    WebSocket 流式聊天端点
+
+    连接后发送 JSON:
+      {"content": "你好", "session_id": "sess_xxx", "image_url": "data:image/..."}
+
+    接收 JSON 事件:
+      {"type": "token", "content": "..."}
+      {"type": "thinking", "content": "..."}
+      {"type": "tool", "content": "...", "tool_name": "..."}
+      {"type": "tool_result", "content": "...", "tool_name": "..."}
+      {"type": "done", "session_id": "...", "usage": {...}}
+      {"type": "error", "code": "...", "message": "..."}
+
+    认证方式: header Authorization: Bearer xxx 或 query ?token=xxx
+    """
+    logger = logging.getLogger(__name__)
+    await websocket.accept()
+
+    # JWT 认证
+    token = None
+    auth_header = websocket.headers.get("authorization", "")
+    if auth_header.startswith("Bearer "):
+        token = auth_header[7:]
+    if not token:
+        token = websocket.query_params.get("token", "")
+
+    if not token:
+        await websocket.send_json({"type": "error", "code": "AUTH_ERROR", "message": "未提供认证令牌"})
+        await websocket.close(code=4001)
+        return
+
+    payload = decode_jwt_token(token)
+    if not payload or not payload.get("user_id"):
+        await websocket.send_json({"type": "error", "code": "AUTH_ERROR", "message": "令牌无效或已过期"})
+        await websocket.close(code=4001)
+        return
+
+    user_id: int = payload["user_id"]
+    db = SessionLocal()
+
+    async def heartbeat():
+        """每 30 秒 ping 一次保持连接"""
+        while True:
+            try:
+                await asyncio.sleep(30)
+                await websocket.send_json({"type": "ping"})
+            except Exception:
+                break
+
+    heartbeat_task = asyncio.create_task(heartbeat())
+
+    try:
+        while True:
+            # 接收消息
+            try:
+                data = await websocket.receive_json()
+            except WebSocketDisconnect:
+                logger.info(f"[WS] user={user_id} disconnected")
+                break
+
+            content = data.get("content", "")
+            session_id = data.get("session_id")
+            image_url = data.get("image_url")
+
+            if not content and not image_url:
+                await websocket.send_json({"type": "error", "code": "EMPTY_INPUT", "message": "消息内容为空"})
+                continue
+
+            logger.info(f"[WS] user_id={user_id}, content={content[:50] if content else ''}..., image_url={'yes' if image_url else 'no'}")
+
+            chat_service = FeClawChatService(db, user_id=user_id)
+
+            try:
+                async for sse_str in chat_service.chat_stream(content, session_id, image_url):
+                    event_type, event_data = _parse_sse(sse_str)
+                    if event_type:
+                        payload = {"type": event_type}
+                        if event_data:
+                            payload.update(event_data)
+                        try:
+                            await websocket.send_json(payload)
+                        except Exception:
+                            # 连接已断开
+                            return
+            except Exception as e:
+                logger.error(f"[WS] chat_stream error: {e}")
+                try:
+                    await websocket.send_json({"type": "error", "code": "STREAM_ERROR", "message": str(e)})
+                except Exception:
+                    pass
+
+    except WebSocketDisconnect:
+        logger.info(f"[WS] user={user_id} disconnected during processing")
+    finally:
+        heartbeat_task.cancel()
+        try:
+            await heartbeat_task
+        except asyncio.CancelledError:
+            pass
+        db.close()
 
 
 @router.get("/api/chat/sessions", response_model=List[SessionResponse])

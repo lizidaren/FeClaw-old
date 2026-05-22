@@ -625,6 +625,10 @@
     </div>
 
     <script>
+        // ======== 配置 ========
+        const USE_WEBSOCKET = true;  // 改为 false 回退到 SSE
+        const WS_URL = (location.protocol === 'https:' ? 'wss://' : 'ws://') + window.location.host + '/api/chat/ws';
+
         // 状态
         let jwt = (typeof Auth !== 'undefined') ? Auth.getToken() : localStorage.getItem('feclaw_jwt');
         let currentSessionId = null;
@@ -802,8 +806,141 @@
             scrollToBottom();
         }
 
+        // WebSocket 发送消息
+        async function sendMessageWS() {
+            const input = document.getElementById('inputField');
+            const content = input.value.trim();
+
+            // 如果没有内容且没有图片，不发送
+            if ((!content && !selectedImageBase64) || isStreaming) return;
+
+            // 清空输入
+            input.value = '';
+            input.style.height = 'auto';
+
+            // 显示用户消息
+            appendMessage('user', content, false, selectedImageBase64);
+
+            // 保存图片数据用于发送
+            const imageData = selectedImageBase64;
+
+            // 清除选中的图片
+            clearSelectedImage();
+
+            // 显示 AI 消息占位
+            const aiMessageEl = appendMessage('assistant', '', true);
+
+            // 禁用发送按钮
+            setStreaming(true);
+
+            let ws = null;
+            let fullContent = '';
+            let retries = 0;
+            let doneReceived = false;
+            const MAX_RETRIES = 3;
+
+            function connect() {
+                return new Promise((resolve, reject) => {
+                    const url = WS_URL + '?token=' + encodeURIComponent(jwt);
+                    ws = new WebSocket(url);
+
+                    ws.onopen = () => {
+                        retries = 0;
+                        ws.send(JSON.stringify({
+                            content: content || '',
+                            session_id: currentSessionId,
+                            image_url: imageData
+                        }));
+                    };
+
+                    ws.onmessage = (event) => {
+                        try {
+                            const msg = JSON.parse(event.data);
+
+                            if (msg.type === 'token') {
+                                fullContent += msg.content || '';
+                                updateMessage(aiMessageEl, fullContent);
+                            } else if (msg.type === 'thinking') {
+                                const thinkEl = document.createElement('div');
+                                thinkEl.className = 'thinking-indicator';
+                                thinkEl.textContent = '🤔 ' + (msg.content || '思考中...');
+                                document.getElementById('messagesContainer').appendChild(thinkEl);
+                            } else if (msg.type === 'tool') {
+                                const toolEl = document.createElement('div');
+                                toolEl.className = 'tool-call';
+                                toolEl.innerHTML = '🔧 ' + escapeHtml(msg.tool_name || msg.content || '执行工具');
+                                document.getElementById('messagesContainer').appendChild(toolEl);
+                                scrollToBottom();
+                            } else if (msg.type === 'tool_result') {
+                                const resultEl = document.createElement('div');
+                                resultEl.className = 'tool-result';
+                                const resultText = msg.content || '';
+                                const preview = resultText.length > 100 ? resultText.slice(0, 100) + '...' : resultText;
+                                resultEl.innerHTML = '✅ ' + escapeHtml(preview);
+                                document.getElementById('messagesContainer').appendChild(resultEl);
+                                scrollToBottom();
+                            } else if (msg.type === 'done') {
+                                doneReceived = true;
+                                currentSessionId = msg.session_id;
+                                removeCursor(aiMessageEl);
+                                loadSessions();
+                                cleanup();
+                                resolve();
+                            } else if (msg.type === 'error') {
+                                showError(msg.message || '发送失败');
+                                aiMessageEl.remove();
+                                cleanup();
+                                reject(new Error(msg.message));
+                            }
+                            // ping 忽略
+                        } catch (e) {
+                            console.error('WS 消息解析失败:', e, event.data);
+                        }
+                    };
+
+                    ws.onerror = (err) => {
+                        console.error('WebSocket error:', err);
+                    };
+
+                    ws.onclose = (event) => {
+                        if (doneReceived) return;
+                        if (retries < MAX_RETRIES) {
+                            retries++;
+                            console.log(`WS 断线，重试 ${retries}/${MAX_RETRIES}...`);
+                            setTimeout(() => {
+                                connect().then(resolve).catch(reject);
+                            }, 1000);
+                        } else {
+                            showError('连接失败，请检查网络后重试');
+                            aiMessageEl.remove();
+                            cleanup();
+                            reject(new Error('max retries'));
+                        }
+                    };
+                });
+            }
+
+            function cleanup() {
+                setStreaming(false);
+                if (ws && ws.readyState === WebSocket.OPEN) {
+                    ws.close();
+                }
+            }
+
+            try {
+                await connect();
+            } catch (error) {
+                console.error('WebSocket 发送失败:', error);
+                cleanup();
+            }
+        }
+
         // 发送消息
         async function sendMessage() {
+            if (USE_WEBSOCKET) {
+                return sendMessageWS();
+            }
+
             const input = document.getElementById('inputField');
             const content = input.value.trim();
             
