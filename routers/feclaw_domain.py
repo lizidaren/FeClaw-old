@@ -597,7 +597,10 @@ async def chat_page(request: Request, agent: Optional[int] = Query(None)):
             db.close()
     if not await get_user_for_page(request):
         return RedirectResponse(url="/login", status_code=302)
-    return templates.TemplateResponse(request, "chat.html", {"request": request})
+    # 从子域名提取 agent_hash
+    host = _get_domain(request)
+    agent_hash = extract_hash_from_host(host)
+    return templates.TemplateResponse(request, "chat.html", {"request": request, "agent_hash": agent_hash})
 
 
 @router.get("/settings", response_class=HTMLResponse)
