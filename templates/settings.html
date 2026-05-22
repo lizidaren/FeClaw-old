@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>设置 - FeClaw (内测中)</title>
+    <title>设置 - FeClaw</title>
     <!-- 液态玻璃风格 CSS -->
     <link rel="stylesheet" href="/static/css/base.css">
     <link rel="stylesheet" href="/static/css/glass.css">
@@ -12,23 +12,8 @@
     <link rel="stylesheet" href="/static/css/animations.css">
     <link rel="stylesheet" href="/static/css/responsive.css">
     <link rel="stylesheet" href="/static/css/themes.css">
-    <!-- 认证检查（必须在页面渲染前执行） -->
-    <script src="/static/js/auth.js"></script>
-    <script>
-        (async function() {
-            const loggedIn = await Auth.checkAuthBeforeRender();
-            if (!loggedIn) {
-                document.write('<div style="display:flex;align-items:center;justify-content:center;height:100vh;background:#1a1a2e;color:#fff;font-family:sans-serif;"><p>正在跳转到登录页...</p></div>');
-            }
-        })();
-    </script>
 </head>
 <body>
-    <!-- 内测提示横幅 -->
-    <div style="background:linear-gradient(90deg,#667eea,#764ba2);color:#fff;text-align:center;padding:8px;font-size:14px;position:fixed;top:0;left:0;right:0;z-index:9999;">
-        🔬 FeClaw 当前处于<strong>内测阶段</strong>，功能可能不稳定，欢迎反馈问题！
-    </div>
-    <div style="height:36px;"></div>
     <div class="page page-enter">
         <!-- 导航栏 -->
         <nav class="glass-nav">
@@ -328,8 +313,15 @@
                                     <h4 class="card-title">登录历史</h4>
                                 </div>
                                 <div class="card-body">
-                                    <div class="flex flex-col gap-sm" id="login-history">
-                                        <p class="text-muted" style="font-size: var(--text-sm);">加载中...</p>
+                                    <div class="flex flex-col gap-sm">
+                                        <div class="flex justify-between items-center p-sm">
+                                            <span class="text-secondary">2024-05-10 16:30 · Chrome</span>
+                                            <div class="glass-badge glass-badge-green">成功</div>
+                                        </div>
+                                        <div class="flex justify-between items-center p-sm">
+                                            <span class="text-secondary">2024-05-09 10:15 · Safari</span>
+                                            <div class="glass-badge glass-badge-green">成功</div>
+                                        </div>
                                     </div>
                                 </div>
                             </div>
@@ -344,80 +336,16 @@
         // Tab 切换
         document.querySelectorAll('[data-tab]').forEach(button => {
             button.addEventListener('click', function() {
+                // 移除所有 active 状态
                 document.querySelectorAll('[data-tab]').forEach(b => b.classList.remove('active'));
                 document.querySelectorAll('.tab-content').forEach(c => c.style.display = 'none');
+
+                // 添加当前 active 状态
                 this.classList.add('active');
                 const tabId = 'tab-' + this.dataset.tab;
                 document.getElementById(tabId).style.display = 'block';
             });
         });
-
-        async function loadSettings() {
-            const token = localStorage.getItem('feclaw_jwt');
-            try {
-                const resp = await fetch('/api/settings', {
-                    headers: { 'Authorization': 'Bearer ' + token }
-                });
-                if (!resp.ok) return;
-                const data = await resp.json();
-                // 填充已知配置项到表单
-                var global = data.global || {};
-                var web = data.web || {};
-
-                var nameEl = document.getElementById('display_name');
-                if (nameEl && global.agent_name) nameEl.value = global.agent_name;
-
-                var themeSelect = document.querySelector('#tab-preferences select');
-                if (themeSelect && global.theme) themeSelect.value = global.theme;
-            } catch(e) {
-                console.error('Failed to load settings:', e);
-            }
-        }
-
-        async function saveSettings(section, data) {
-            const token = localStorage.getItem('feclaw_jwt');
-            try {
-                const resp = await fetch('/api/settings', {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
-                    body: JSON.stringify(data)
-                });
-                if (resp.ok) {
-                    var btn = document.querySelector('#tab-' + section + ' .glass-button-primary');
-                    if (btn) {
-                        var orig = btn.textContent;
-                        btn.textContent = '已保存';
-                        setTimeout(function() { btn.textContent = orig; }, 2000);
-                    }
-                } else {
-                    alert('保存失败');
-                }
-            } catch(e) {
-                alert('网络错误: ' + e.message);
-            }
-        }
-
-        // 个人资料保存
-        var profileForm = document.querySelector('#tab-profile form');
-        if (profileForm) {
-            profileForm.addEventListener('submit', async function(e) {
-                e.preventDefault();
-                var name = document.getElementById('display_name').value;
-                await saveSettings('profile', { key: 'agent_name', value: name, channel: null });
-            });
-        }
-
-        // 偏好保存
-        var prefsSaveBtn = document.querySelector('#tab-preferences .glass-button-primary');
-        if (prefsSaveBtn) {
-            prefsSaveBtn.addEventListener('click', async function() {
-                var theme = document.querySelector('#tab-preferences select').value;
-                await saveSettings('preferences', { key: 'theme', value: theme, channel: null });
-            });
-        }
-
-        // Page load
-        loadSettings();
     </script>
 </body>
 </html>

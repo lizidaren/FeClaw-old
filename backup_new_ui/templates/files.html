@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>文件管理 - FeClaw (内测中)</title>
+    <!-- 液态玻璃风格 CSS -->
+    <link rel="stylesheet" href="/static/css/base.css">
+    <link rel="stylesheet" href="/static/css/glass.css">
+    <link rel="stylesheet" href="/static/css/components.css">
+    <link rel="stylesheet" href="/static/css/layouts.css">
+    <link rel="stylesheet" href="/static/css/animations.css">
+    <link rel="stylesheet" href="/static/css/responsive.css">
+    <link rel="stylesheet" href="/static/css/themes.css">
+    <!-- 认证检查（必须在页面渲染前执行） -->
+    <script src="/static/js/auth.js"></script>
+    <script>
+        (async function() {
+            const loggedIn = await Auth.checkAuthBeforeRender();
+            if (!loggedIn) {
+                document.write('<div style="display:flex;align-items:center;justify-content:center;height:100vh;background:#1a1a2e;color:#fff;font-family:sans-serif;"><p>正在跳转到登录页...</p></div>');
+            }
+        })();
+    </script>
+</head>
+<body>
+    <!-- 内测提示横幅 -->
+    <div style="background:linear-gradient(90deg,#667eea,#764ba2);color:#fff;text-align:center;padding:8px;font-size:14px;position:fixed;top:0;left:0;right:0;z-index:9999;">
+        🔬 FeClaw 当前处于<strong>内测阶段</strong>，功能可能不稳定，欢迎反馈问题！
+    </div>
+    <div style="height:36px;"></div>
+    <div class="page page-enter">
+        <!-- 导航栏 -->
+        <nav class="glass-nav">
+            <div class="container flex justify-between items-center">
+                <a href="/" class="navbar-brand">
+                    <span class="brand-icon">
+                        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M12 2L2 7l10 5 10-5-10-5z"/>
+                            <path d="M2 17l10 5 10-5"/>
+                            <path d="M2 12l10 5 10-5"/>
+                        </svg>
+                    </span>
+                    FeClaw
+                </a>
+                <div class="navbar-nav">
+                    <a href="/chat" class="nav-link">聊天</a>
+                    <a href="/files" class="nav-link active">文件</a>
+                    <a href="/dashboard" class="nav-link">控制台</a>
+                    <a href="/settings" class="nav-link">设置</a>
+                </div>
+            </div>
+        </nav>
+
+        <!-- 主内容区 -->
+        <section class="section">
+            <div class="container">
+                <!-- 操作栏 -->
+                <div class="glass-card mb-lg">
+                    <div class="flex justify-between items-center">
+                        <div class="flex items-center gap-md">
+                            <!-- 路径导航 -->
+                            <div class="flex items-center gap-sm" id="breadcrumb">
+                                <a href="#" class="glass-button glass-button-sm" onclick="navigateTo('')">
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+                                        <polyline points="9 22 9 12 15 12 15 22"/>
+                                    </svg>
+                                </a>
+                            </div>
+                        </div>
+
+                        <div class="flex gap-md">
+                            <!-- 搜索 -->
+                            <div class="input-icon-wrapper">
+                                <svg class="input-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <circle cx="11" cy="11" r="8"/>
+                                    <path d="m21 21-4.35-4.35"/>
+                                </svg>
+                                <input type="text" class="glass-input" placeholder="搜索文件..." style="width: 200px;">
+                            </div>
+
+                            <!-- 操作按钮 -->
+                            <button class="glass-button glass-button-primary" onclick="createFile()">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <line x1="12" y1="5" x2="12" y2="19"/>
+                                    <line x1="5" y1="12" x2="19" y2="12"/>
+                                </svg>
+                                新建
+                            </button>
+                            <button class="glass-button" onclick="document.getElementById('upload-input').click()">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                                    <polyline points="17 8 12 3 7 8"/>
+                                    <line x1="12" y1="3" x2="12" y2="15"/>
+                                </svg>
+                                上传
+                            </button>
+                            <input type="file" id="upload-input" style="display:none;" onchange="uploadFile(this)">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 文件列表 -->
+                <div class="glass-panel">
+                    <table class="w-full">
+                        <thead>
+                            <tr class="border-bottom" style="border-bottom: 1px solid var(--border-subtle);">
+                                <th class="p-md text-left text-muted" style="font-size: var(--text-sm);">名称</th>
+                                <th class="p-md text-left text-muted" style="font-size: var(--text-sm);">大小</th>
+                                <th class="p-md text-left text-muted" style="font-size: var(--text-sm);">修改时间</th>
+                                <th class="p-md text-left text-muted" style="font-size: var(--text-sm);">操作</th>
+                            </tr>
+                        </thead>
+                        <tbody id="file-list-body">
+                            <tr><td colspan="4" class="p-md text-center text-muted">加载中...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <!-- 存储统计 -->
+                <div class="grid grid-cols-3 gap-lg mt-lg">
+                    <div class="glass-card">
+                        <div class="flex items-center gap-md">
+                            <div class="glass-badge glass-badge-blue">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
+                                </svg>
+                            </div>
+                            <div>
+                                <p class="text-muted" style="font-size: var(--text-xs);">已使用</p>
+                                <p class="text-primary font-medium">12.5 MB</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="glass-card">
+                        <div class="flex items-center gap-md">
+                            <div class="glass-badge glass-badge-green">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+                                </svg>
+                            </div>
+                            <div>
+                                <p class="text-muted" style="font-size: var(--text-xs);">文件数</p>
+                                <p class="text-primary font-medium">24 个</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="glass-card">
+                        <div class="flex items-center gap-md">
+                            <div class="glass-badge glass-badge-red">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+                                </svg>
+                            </div>
+                            <div>
+                                <p class="text-muted" style="font-size: var(--text-xs);">文件夹</p>
+                                <p class="text-primary font-medium">8 个</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </div>
+
+    <script>
+        var currentPath = '';
+
+        function formatSize(bytes) {
+            if (!bytes || bytes === 0) return '-';
+            var k = 1024;
+            var sizes = ['B', 'KB', 'MB', 'GB'];
+            var i = Math.floor(Math.log(bytes) / Math.log(k));
+            return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+        }
+
+        function formatDate(dateStr) {
+            if (!dateStr) return '-';
+            return dateStr.replace('T', ' ').substring(0, 16);
+        }
+
+        function getFileIcon(type, name) {
+            if (type === 'dir') {
+                return '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent-blue)" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>';
+            }
+            var ext = (name || '').split('.').pop().toLowerCase();
+            var colors = { py: 'var(--accent-green)', js: 'var(--accent-yellow)', css: 'var(--accent-purple)', json: 'var(--text-muted)' };
+            var color = colors[ext] || 'var(--text-muted)';
+            return '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="' + color + '" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>';
+        }
+
+        async function loadFiles() {
+            var token = localStorage.getItem('feclaw_jwt');
+            var tbody = document.getElementById('file-list-body');
+
+            try {
+                var resp = await fetch('/api/files?path=' + encodeURIComponent(currentPath), {
+                    headers: { 'Authorization': 'Bearer ' + token }
+                });
+
+                if (!resp.ok) {
+                    tbody.innerHTML = '<tr><td colspan="4" class="p-md text-center text-muted">加载失败</td></tr>';
+                    return;
+                }
+
+                var data = await resp.json();
+                var files = data.files || [];
+
+                if (files.length === 0) {
+                    tbody.innerHTML = '<tr><td colspan="4" class="p-md text-center text-muted">空文件夹</td></tr>';
+                    return;
+                }
+
+                tbody.innerHTML = '';
+                files.forEach(function(f) {
+                    var tr = document.createElement('tr');
+                    tr.className = 'hover-bg';
+                    tr.style.cursor = 'pointer';
+
+                    // 名称列
+                    var tdName = document.createElement('td');
+                    tdName.className = 'p-md';
+                    if (f.type === 'dir') {
+                        tdName.onclick = function() { navigateTo(f.path); };
+                    }
+                    var divRow = document.createElement('div');
+                    divRow.className = 'flex items-center gap-md';
+
+                    var iconSpan = document.createElement('span');
+                    iconSpan.innerHTML = getFileIcon(f.type, f.name);
+                    divRow.appendChild(iconSpan);
+
+                    var nameSpan = document.createElement('span');
+                    nameSpan.className = 'text-primary';
+                    nameSpan.textContent = f.name;
+                    divRow.appendChild(nameSpan);
+
+                    tdName.appendChild(divRow);
+                    tr.appendChild(tdName);
+
+                    // 大小列
+                    var tdSize = document.createElement('td');
+                    tdSize.className = 'p-md text-muted';
+                    tdSize.textContent = formatSize(f.size);
+                    tr.appendChild(tdSize);
+
+                    // 时间列
+                    var tdDate = document.createElement('td');
+                    tdDate.className = 'p-md text-muted';
+                    tdDate.textContent = formatDate(f.updated_at);
+                    tr.appendChild(tdDate);
+
+                    // 操作列
+                    var tdActions = document.createElement('td');
+                    tdActions.className = 'p-md';
+                    var divActions = document.createElement('div');
+                    divActions.className = 'flex gap-sm';
+
+                    if (f.type !== 'dir') {
+                        var btnEdit = document.createElement('button');
+                        btnEdit.className = 'glass-button btn-icon btn-icon-sm';
+                        btnEdit.title = '编辑';
+                        btnEdit.onclick = function() { editFile(f.path); };
+                        btnEdit.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>';
+                        divActions.appendChild(btnEdit);
+                    }
+
+                    var btnDelete = document.createElement('button');
+                    btnDelete.className = 'glass-button btn-icon btn-icon-sm';
+                    btnDelete.title = '删除';
+                    btnDelete.onclick = function() { deleteFile(f.path); };
+                    btnDelete.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>';
+                    divActions.appendChild(btnDelete);
+
+                    tdActions.appendChild(divActions);
+                    tr.appendChild(tdActions);
+
+                    tbody.appendChild(tr);
+                });
+
+                // Update stats
+                var fileCount = files.filter(function(f) { return f.type === 'file'; }).length;
+                var dirCount = files.filter(function(f) { return f.type === 'dir'; }).length;
+                var totalSize = files.reduce(function(acc, f) { return acc + (f.size || 0); }, 0);
+
+                var statsCards = document.querySelectorAll('.grid.grid-cols-3 .text-primary');
+                if (statsCards.length >= 3) {
+                    statsCards[0].textContent = formatSize(totalSize);
+                    statsCards[1].textContent = fileCount + ' 个';
+                    statsCards[2].textContent = dirCount + ' 个';
+                }
+            } catch(e) {
+                var tr = document.createElement('tr');
+                var td = document.createElement('td');
+                td.colSpan = 4;
+                td.className = 'p-md text-center text-muted';
+                td.textContent = '加载失败: ' + e.message;
+                tr.appendChild(td);
+                tbody.innerHTML = '';
+                tbody.appendChild(tr);
+            }
+        }
+
+        function navigateTo(path) {
+            currentPath = path;
+            updateBreadcrumb(path);
+            loadFiles();
+        }
+
+        function updateBreadcrumb(path) {
+            var bc = document.getElementById('breadcrumb');
+            var parts = path ? path.split('/').filter(Boolean) : [];
+            bc.innerHTML = '';
+            // Home
+            var home = document.createElement('a');
+            home.href = '#';
+            home.className = 'glass-button glass-button-sm';
+            home.onclick = function(e) { e.preventDefault(); navigateTo(''); };
+            home.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>';
+            bc.appendChild(home);
+            var cum = '';
+            parts.forEach(function(part) {
+                var sep = document.createElement('span');
+                sep.className = 'text-muted';
+                sep.textContent = '/';
+                bc.appendChild(sep);
+                cum += '/' + part;
+                var link = document.createElement('a');
+                link.href = '#';
+                link.className = 'glass-button glass-button-sm';
+                link.textContent = part;
+                link.onclick = (function(p) { return function(e) { e.preventDefault(); navigateTo(p); }; })(cum.substring(1));
+                bc.appendChild(link);
+            });
+        }
+
+        async function createFile() {
+            var name = prompt('输入文件/文件夹名称（以 / 结尾为文件夹）:');
+            if (!name) return;
+            var token = localStorage.getItem('feclaw_jwt');
+            var isDir = name.endsWith('/');
+            var fullPath = currentPath ? currentPath + '/' + name.replace(/\/$/, '') : name.replace(/\/$/, '');
+            try {
+                var method = 'PUT';
+                var body = isDir ? JSON.stringify({ path: fullPath, type: 'dir' }) : JSON.stringify({ path: fullPath, content: '' });
+                var resp = await fetch('/api/file?path=' + encodeURIComponent(fullPath), {
+                    method: method,
+                    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+                    body: body
+                });
+                if (resp.ok) { loadFiles(); }
+                else { alert('创建失败'); }
+            } catch(e) { alert('网络错误: ' + e.message); }
+        }
+
+        async function uploadFile(input) {
+            var file = input.files[0];
+            if (!file) return;
+            var token = localStorage.getItem('feclaw_jwt');
+            var fullPath = currentPath ? currentPath + '/' + file.name : file.name;
+            var reader = new FileReader();
+            reader.onload = async function() {
+                try {
+                    var resp = await fetch('/api/file?path=' + encodeURIComponent(fullPath), {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+                        body: JSON.stringify({ content: reader.result })
+                    });
+                    if (resp.ok) { loadFiles(); }
+                    else { alert('上传失败'); }
+                } catch(e) { alert('网络错误: ' + e.message); }
+            };
+            reader.readAsText(file);
+            input.value = '';
+        }
+
+        async function deleteFile(path) {
+            if (!confirm('确定要删除 ' + path + ' ?')) return;
+            var token = localStorage.getItem('feclaw_jwt');
+            try {
+                var resp = await fetch('/api/file?path=' + encodeURIComponent(path), {
+                    method: 'DELETE',
+                    headers: { 'Authorization': 'Bearer ' + token }
+                });
+                if (resp.ok) { loadFiles(); }
+                else { alert('删除失败'); }
+            } catch(e) { alert('网络错误: ' + e.message); }
+        }
+
+        async function editFile(path) {
+            var token = localStorage.getItem('feclaw_jwt');
+            try {
+                var resp = await fetch('/api/file?path=' + encodeURIComponent(path), {
+                    headers: { 'Authorization': 'Bearer ' + token }
+                });
+                if (!resp.ok) { alert('读取文件失败'); return; }
+                var data = await resp.json();
+                var newContent = prompt('编辑文件内容:', data.content || '');
+                if (newContent === null) return;
+                var putResp = await fetch('/api/file?path=' + encodeURIComponent(path), {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+                    body: JSON.stringify({ content: newContent })
+                });
+                if (putResp.ok) { loadFiles(); }
+                else { alert('保存失败'); }
+            } catch(e) { alert('网络错误: ' + e.message); }
+        }
+
+        // Page load
+        updateBreadcrumb('');
+        loadFiles();
+    </script>
+</body>
+</html>

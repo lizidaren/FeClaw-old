@@ -12,15 +12,6 @@
     <link rel="stylesheet" href="/static/css/animations.css">
     <link rel="stylesheet" href="/static/css/responsive.css">
     <link rel="stylesheet" href="/static/css/themes.css">
-    <script src="/static/js/auth.js"></script>
-    <script>
-        (async function() {
-            const loggedIn = await Auth.checkAuthBeforeRender();
-            if (!loggedIn) {
-                document.body.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100vh;background:#1a1a2e;color:#fff;font-family:sans-serif;"><p>正在跳转到登录页...</p></div>';
-            }
-        })();
-    </script>
 </head>
 <body>
     <div class="page page-enter">
@@ -64,7 +55,7 @@
                         <p class="text-secondary">配置您的智能助手，开始使用 FeClaw</p>
                     </div>
 
-                    <form class="form" id="initForm">
+                    <form class="form">
                         <!-- 基本信息 -->
                         <div class="glass-card mb-lg">
                             <div class="card-header">
@@ -193,13 +184,10 @@
                             </div>
                         </div>
 
-                        <!-- persona 预设内容（隐藏） -->
-                        <input type="hidden" name="persona" id="persona">
-
                         <!-- 操作按钮 -->
                         <div class="form-actions">
                             <a href="/dashboard" class="glass-button">取消</a>
-                            <button type="submit" class="glass-button glass-button-primary" id="submitBtn">
+                            <button type="submit" class="glass-button glass-button-primary">
                                 创建 Agent
                             </button>
                         </div>
@@ -210,68 +198,16 @@
     </div>
 
     <script>
-        // Preset → persona 映射
-        var personaMap = {
-            'general': '# 通用助手\n\n我是一个智能助手，帮助你完成各种任务。\n\n## 能力\n- 对话问答\n- 文档编写\n- 信息整理\n',
-            'code': '# 代码专家\n\n我是一个代码专家，专注于编程相关任务。\n\n## 能力\n- 代码优化和重构\n- Bug 排查\n- 架构设计\n- 多语言支持\n',
-            'research': '# 研究助手\n\n我是一个研究助手，帮助进行文献调研和数据分析。\n\n## 能力\n- 文献检索\n- 数据分析\n- 报告撰写\n'
-        };
-
-        // 预设模板选择样式 + 更新 persona
-        document.querySelectorAll('input[name="preset"]').forEach(function(input) {
+        // 预设模板选择样式
+        document.querySelectorAll('input[name="preset"]').forEach(input => {
             input.addEventListener('change', function() {
-                document.querySelectorAll('input[name="preset"]').forEach(function(i) {
+                document.querySelectorAll('input[name="preset"]').forEach(i => {
                     i.closest('.glass-card').classList.remove('glass-card-active');
                 });
                 if (this.checked) {
                     this.closest('.glass-card').classList.add('glass-card-active');
-                    document.getElementById('persona').value = personaMap[this.value] || '';
                 }
             });
-        });
-
-        // 表单提交
-        document.getElementById('initForm').addEventListener('submit', async function(e) {
-            e.preventDefault();
-            var formData = new FormData(this);
-            var token = localStorage.getItem('feclaw_jwt');
-
-            var body = {
-                name: formData.get('name'),
-                persona: formData.get('persona') || personaMap['general']
-            };
-
-            if (formData.get('description')) {
-                body.description = formData.get('description');
-            }
-
-            var submitBtn = document.getElementById('submitBtn');
-            submitBtn.disabled = true;
-            submitBtn.textContent = '创建中...';
-
-            try {
-                var resp = await fetch('/api/agent/initialize', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Authorization': 'Bearer ' + token
-                    },
-                    body: JSON.stringify(body)
-                });
-
-                if (resp.ok) {
-                    window.location.href = '/dashboard';
-                } else {
-                    var err = await resp.json();
-                    alert('初始化失败: ' + (err.detail || '未知错误'));
-                    submitBtn.disabled = false;
-                    submitBtn.textContent = '创建 Agent';
-                }
-            } catch(err) {
-                alert('网络错误: ' + err.message);
-                submitBtn.disabled = false;
-                submitBtn.textContent = '创建 Agent';
-            }
         });
     </script>
 </body>

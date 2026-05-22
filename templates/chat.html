@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>聊天 - FeClaw (内测中)</title>
+    <title>聊天 - FeClaw</title>
     <!-- 液态玻璃风格 CSS -->
     <link rel="stylesheet" href="/static/css/base.css">
     <link rel="stylesheet" href="/static/css/glass.css">
@@ -12,23 +12,8 @@
     <link rel="stylesheet" href="/static/css/animations.css">
     <link rel="stylesheet" href="/static/css/responsive.css">
     <link rel="stylesheet" href="/static/css/themes.css">
-    <!-- 认证检查（必须在页面渲染前执行） -->
-    <script src="/static/js/auth.js"></script>
-    <script>
-        (async function() {
-            const loggedIn = await Auth.checkAuthBeforeRender();
-            if (!loggedIn) {
-                document.write('<div style="display:flex;align-items:center;justify-content:center;height:100vh;background:#1a1a2e;color:#fff;font-family:sans-serif;"><p>正在跳转到登录页...</p></div>');
-            }
-        })();
-    </script>
 </head>
 <body>
-    <!-- 内测提示横幅 -->
-    <div style="background:linear-gradient(90deg,#667eea,#764ba2);color:#fff;text-align:center;padding:8px;font-size:14px;position:fixed;top:0;left:0;right:0;z-index:9999;">
-        🔬 FeClaw 当前处于<strong>内测阶段</strong>，功能可能不稳定，欢迎反馈问题！
-    </div>
-    <div style="height:36px;"></div>
     <div class="page page-enter">
         <!-- 侧边栏布局 -->
         <div class="sidebar-layout">
@@ -52,8 +37,10 @@
                     <!-- Agent 选择 -->
                     <div class="px-lg py-md">
                         <label class="text-muted" style="font-size: var(--text-xs);">当前 Agent</label>
-                        <select class="glass-input mt-sm" id="agent-select">
-                            <option>加载中...</option>
+                        <select class="glass-input mt-sm">
+                            <option>代码助手</option>
+                            <option>研究助手</option>
+                            <option>通用助手</option>
                         </select>
                     </div>
 
@@ -61,15 +48,18 @@
                     <div class="px-lg py-md flex-1 overflow-auto">
                         <div class="flex justify-between items-center mb-md">
                             <span class="text-muted" style="font-size: var(--text-xs);">历史对话</span>
-                            <button class="glass-button glass-button-sm" onclick="newChat()">
+                            <button class="glass-button glass-button-sm">
                                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                     <line x1="12" y1="5" x2="12" y2="19"/>
                                     <line x1="5" y1="12" x2="19" y2="12"/>
                                 </svg>
                             </button>
                         </div>
-                        <div class="sidebar-nav" id="session-list">
-                            <a href="#" class="sidebar-link text-muted">加载中...</a>
+                        <div class="sidebar-nav">
+                            <a href="#" class="sidebar-link active">代码优化讨论</a>
+                            <a href="#" class="sidebar-link">API 设计方案</a>
+                            <a href="#" class="sidebar-link">数据库优化</a>
+                            <a href="#" class="sidebar-link">文档编写</a>
                         </div>
                     </div>
 
@@ -109,11 +99,72 @@
                 <!-- 对话区域 -->
                 <div class="flex-1 overflow-auto p-lg" id="chat-container">
                     <!-- 消息列表 -->
-                    <div class="flex flex-col gap-lg stagger-children" id="chat-messages">
-                        <!-- 欢迎消息 -->
-                        <div class="flex justify-center">
-                            <div class="glass-card glass-card-sm" style="text-align:center;">
-                                <p class="text-secondary">在下方输入消息开始对话</p>
+                    <div class="flex flex-col gap-lg stagger-children">
+                        <!-- 用户消息 -->
+                        <div class="flex justify-end">
+                            <div class="glass-card glass-card-sm max-w-70">
+                                <p class="text-primary">请帮我优化这段 Python 代码的性能</p>
+                                <span class="text-hint mt-sm" style="font-size: var(--text-xs);">10:30</span>
+                            </div>
+                        </div>
+
+                        <!-- AI 消息 -->
+                        <div class="flex justify-start">
+                            <div class="glass-card glass-card-sm max-w-70">
+                                <div class="flex items-center gap-md mb-md">
+                                    <div class="avatar avatar-sm">AI</div>
+                                    <span class="text-primary font-medium">代码助手</span>
+                                </div>
+                                <p class="text-secondary">好的，请提供您需要优化的代码片段，我会帮您分析并提供优化建议。</p>
+                                <span class="text-hint mt-sm" style="font-size: var(--text-xs);">10:31</span>
+                            </div>
+                        </div>
+
+                        <!-- 用户消息 -->
+                        <div class="flex justify-end">
+                            <div class="glass-card glass-card-sm max-w-70">
+                                <pre style="background: var(--bg-secondary); padding: var(--spacing-md); border-radius: var(--radius-sm); overflow-x: auto;"><code>def process_data(items):
+    result = []
+    for item in items:
+        if item['status'] == 'active':
+            result.append(transform(item))
+    return result</code></pre>
+                                <span class="text-hint mt-sm" style="font-size: var(--text-xs);">10:32</span>
+                            </div>
+                        </div>
+
+                        <!-- AI 消息 -->
+                        <div class="flex justify-start">
+                            <div class="glass-card glass-card-sm max-w-70">
+                                <div class="flex items-center gap-md mb-md">
+                                    <div class="avatar avatar-sm">AI</div>
+                                    <span class="text-primary font-medium">代码助手</span>
+                                </div>
+                                <p class="text-secondary mb-md">针对您的代码，我提供以下优化建议：</p>
+                                <pre style="background: var(--bg-secondary); padding: var(--spacing-md); border-radius: var(--radius-sm); overflow-x: auto;"><code># 优化版本 - 使用列表推导式
+def process_data(items):
+    return [transform(item) for item in items if item['status'] == 'active']
+
+# 或使用生成器（适用于大数据）
+def process_data(items):
+    return (transform(item) for item in items if item['status'] == 'active')</code></pre>
+                                <div class="glass-divider mt-md"></div>
+                                <div class="mt-md flex gap-md">
+                                    <button class="glass-button glass-button-sm">
+                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                            <path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"/>
+                                        </svg>
+                                        有用
+                                    </button>
+                                    <button class="glass-button glass-button-sm">
+                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                                            <path d="M14 2v6h6"/>
+                                        </svg>
+                                        复制
+                                    </button>
+                                </div>
+                                <span class="text-hint mt-md" style="font-size: var(--text-xs);">10:33</span>
                             </div>
                         </div>
 
@@ -170,11 +221,6 @@
     </div>
 
     <script>
-        // 从域名提取 agent hash
-        const host = window.location.host;
-        const hashMatch = host.match(/^([a-f0-9]{4})\./);
-        const currentAgentHash = hashMatch ? hashMatch[1] : null;
-
         // 自动调整输入框高度
         const input = document.getElementById('message-input');
         input.addEventListener('input', function() {
@@ -182,263 +228,26 @@
             this.style.height = Math.min(this.scrollHeight, 120) + 'px';
         });
 
-        // 加载 Agent 列表
-        async function loadAgents() {
-            const token = localStorage.getItem('feclaw_jwt');
-            const select = document.getElementById('agent-select');
-            if (!select) return;
-
-            try {
-                const resp = await fetch('/api/console/agents', {
-                    headers: { 'Authorization': `Bearer ${token}` }
-                });
-                if (resp.ok) {
-                    const data = await resp.json();
-                    const agents = data.agents || [];
-                    select.innerHTML = agents.map(a =>
-                        `<option value="${a.id}" ${a.hash === currentAgentHash ? 'selected' : ''}>${escapeHtml(a.name || 'Agent ' + a.hash)}</option>`
-                    ).join('');
-                    if (agents.length === 0) {
-                        select.innerHTML = '<option>暂无 Agent</option>';
-                    }
-                }
-            } catch(e) {
-                console.error('Failed to load agents:', e);
-            }
-        }
-
-        // 加载历史会话
-        async function loadSessions() {
-            const token = localStorage.getItem('feclaw_jwt');
-            const container = document.getElementById('session-list');
-            if (!container) return;
-
-            try {
-                const resp = await fetch('/api/chat/sessions', {
-                    headers: { 'Authorization': `Bearer ${token}` }
-                });
-                if (resp.ok) {
-                    const sessions = await resp.json();
-                    container.innerHTML = '';
-                    if (!sessions || sessions.length === 0) {
-                        container.innerHTML = '<a href="#" class="sidebar-link text-muted">暂无对话</a>';
-                        return;
-                    }
-                    sessions.slice(0, 20).forEach(s => {
-                        const a = document.createElement('a');
-                        a.href = `?session=${s.session_id}`;
-                        a.className = 'sidebar-link';
-                        a.textContent = (s.last_message || s.topic || '对话').substring(0, 30);
-                        a.onclick = function(e) {
-                            e.preventDefault();
-                            loadSession(s.session_id);
-                        };
-                        container.appendChild(a);
-                    });
-                }
-            } catch(e) {
-                console.error('Failed to load sessions:', e);
-            }
-        }
-
-        async function loadSession(sessionId) {
-            const token = localStorage.getItem('feclaw_jwt');
-            try {
-                const resp = await fetch(`/api/chat/sessions/${sessionId}`, {
-                    headers: { 'Authorization': `Bearer ${token}` }
-                });
-                if (!resp.ok) return;
-                const data = await resp.json();
-                const container = document.getElementById('chat-messages');
-                // Clear existing messages
-                container.querySelectorAll('.flex').forEach(el => {
-                    if (!el.closest('#loading-message')) el.remove();
-                });
-                // Render messages
-                (data.messages || []).forEach(msg => {
-                    addMessage(msg.role, msg.content);
-                });
-                loadSessions(); // refresh sidebar highlight
-            } catch(e) {
-                console.error('Failed to load session:', e);
-            }
-        }
-
-        function newChat() {
-            const container = document.getElementById('chat-messages');
-            container.querySelectorAll('.flex').forEach(el => {
-                if (!el.closest('#loading-message')) el.remove();
-            });
-            window.history.replaceState({}, '', '/chat');
-        }
-
-        function escapeHtml(text) {
-            const div = document.createElement('div');
-            div.textContent = text;
-            return div.innerHTML;
-        }
-
-        // 添加消息到对话区
-        function addMessage(role, content) {
-            const container = document.getElementById('chat-messages');
-            const msgDiv = document.createElement('div');
-            const isUser = role === 'user';
-            const isSystem = role === 'system';
-
-            msgDiv.className = isUser ? 'flex justify-end' : 'flex justify-start';
-
-            const card = document.createElement('div');
-            card.className = 'glass-card glass-card-sm';
-            if (!isSystem) {
-                card.classList.add('max-w-70');
-            }
-
-            const p = document.createElement('p');
-            p.className = isSystem ? 'text-muted' : (isUser ? 'text-primary' : 'text-secondary');
-            p.textContent = content;
-
-            if (!isSystem && !isUser) {
-                card.id = 'ai-msg-last';
-            }
-
-            card.appendChild(p);
-            msgDiv.appendChild(card);
-            container.appendChild(msgDiv);
-            container.scrollTop = container.scrollHeight;
-        }
-
-        // 更新最后一条AI消息
-        function updateLastMessage(content) {
-            const el = document.getElementById('ai-msg-last');
-            if (el) {
-                el.querySelector('p').textContent = content;
-                const container = document.getElementById('chat-messages');
-                container.scrollTop = container.scrollHeight;
-            }
-        }
-
-        function showLoading() {
-            document.getElementById('loading-message').style.display = 'flex';
-        }
-
-        function hideLoading() {
-            document.getElementById('loading-message').style.display = 'none';
-        }
-
-        // 发送消息（SSE 流式）
-        async function sendMessage() {
+        // 发送消息
+        document.getElementById('send-button').addEventListener('click', function() {
             const message = input.value.trim();
-            if (!message) return;
-
-            addMessage('user', message);
-            input.value = '';
-            input.style.height = 'auto';
-            showLoading();
-
-            const token = localStorage.getItem('feclaw_jwt');
-            try {
-                const response = await fetch('/api/chat/stream', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Authorization': `Bearer ${token}`
-                    },
-                    body: JSON.stringify({
-                        agent_hash: currentAgentHash,
-                        content: message
-                    })
-                });
-
-                if (!response.ok) {
-                    hideLoading();
-                    addMessage('system', '发送失败，请重试');
-                    return;
-                }
-
-                const reader = response.body.getReader();
-                const decoder = new TextDecoder();
-                let aiMessage = '';
-                let currentEvent = 'message';
-                let buffer = '';
-
-                // 预先创建 AI 消息占位
-                addMessage('ai', '');
-
-                while (true) {
-                    const { done, value } = await reader.read();
-                    if (done) break;
-                    buffer += decoder.decode(value, { stream: true });
-
-                    // 按 \n\n 分隔事件边界
-                    const parts = buffer.split('\n\n');
-                    // 最后一部分可能不完整，留在 buffer 中
-                    buffer = parts.pop();
-
-                    for (const part of parts) {
-                        const lines = part.split('\n');
-                        for (const line of lines) {
-                            if (line.startsWith('event: ')) {
-                                currentEvent = line.slice(7).trim();
-                            } else if (line.startsWith('data: ')) {
-                                try {
-                                    const data = JSON.parse(line.slice(6));
-                                    if (currentEvent === 'token') {
-                                        const content = data.content || '';
-                                        aiMessage += content;
-                                        updateLastMessage(aiMessage);
-                                    } else if (currentEvent === 'done') {
-                                        hideLoading();
-                                    } else if (currentEvent === 'error') {
-                                        hideLoading();
-                                        addMessage('system', data.content || '服务器错误');
-                                    }
-                                } catch(e) {}
-                            }
-                        }
-                    }
-                }
-
-                // 处理流结束后 buffer 中剩余的最后一个事件
-                if (buffer.trim()) {
-                    const lines = buffer.split('\n');
-                    for (const line of lines) {
-                        if (line.startsWith('event: ')) {
-                            currentEvent = line.slice(7).trim();
-                        } else if (line.startsWith('data: ')) {
-                            try {
-                                const data = JSON.parse(line.slice(6));
-                                if (currentEvent === 'done') {
-                                    hideLoading();
-                                } else if (currentEvent === 'error') {
-                                    hideLoading();
-                                    addMessage('system', data.content || '服务器错误');
-                                }
-                            } catch(e) {}
-                        }
-                    }
-                }
-
-                hideLoading();
-            } catch(e) {
-                hideLoading();
-                addMessage('system', '发送失败，请重试');
+            if (message) {
+                // 显示加载状态
+                document.getElementById('loading-message').style.display = 'flex';
+                // 这里应该发送消息到后端
+                console.log('发送消息:', message);
+                input.value = '';
+                input.style.height = 'auto';
             }
-        }
-
-        // 发送按钮
-        document.getElementById('send-button').addEventListener('click', sendMessage);
+        });
 
         // Enter 发送（Shift+Enter 换行）
         input.addEventListener('keydown', function(e) {
             if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
-                sendMessage();
+                document.getElementById('send-button').click();
             }
         });
-
-        // 页面加载时初始化
-        loadAgents();
-        loadSessions();
     </script>
 </body>
 </html>

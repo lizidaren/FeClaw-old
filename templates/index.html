@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>FeClaw - AI Agent Platform (内测中)</title>
+    <title>FeClaw - AI Agent Platform</title>
     <!-- 液态玻璃风格 CSS -->
     <link rel="stylesheet" href="/static/css/base.css">
     <link rel="stylesheet" href="/static/css/glass.css">
@@ -12,36 +12,8 @@
     <link rel="stylesheet" href="/static/css/animations.css">
     <link rel="stylesheet" href="/static/css/responsive.css">
     <link rel="stylesheet" href="/static/css/themes.css">
-    <script src="/static/js/auth.js"></script>
-    <script>
-        // 检查 URL 中是否有 OAuth 回调带来的 token 并保存
-        (async function() {
-            var params = new URLSearchParams(window.location.search);
-            var token = params.get('token');
-            if (token) {
-                // 先清除 URL 中的 token，避免泄露
-                params.delete('token');
-                var newUrl = window.location.pathname + (params.toString() ? '?' + params.toString() : '');
-                window.history.replaceState({}, '', newUrl);
-                // token 来自 OAuth 回调，直接存储（auth.js 后续请求会验证）
-                localStorage.setItem('feclaw_jwt', token);
-            localStorage.removeItem('feclaw_jwt_expires_at');
-                // 同时设置 cookie，供服务端页面路由认证使用
-                document.cookie = 'feclaw_jwt=' + token + '; path=/; SameSite=Lax; max-age=' + (60*60*24*7);
-                // 跳转到控制台
-                window.location.href = '/dashboard';
-            }
-        })();
-    </script>
 </head>
 <body>
-    <!-- 内测提示横幅 -->
-    <div id="betaBanner" style="background:linear-gradient(90deg,#667eea,#764ba2);color:#fff;text-align:center;padding:8px;font-size:14px;position:fixed;top:0;left:0;right:0;z-index:9999;">
-        🔬 FeClaw 当前处于<strong>内测阶段</strong>，功能可能不稳定，欢迎反馈问题！
-        <button onclick="document.getElementById('betaBanner').style.display='none'"
-                style="position:absolute;right:8px;top:50%;transform:translateY(-50%);background:none;border:none;color:#fff;cursor:pointer;font-size:18px;">✕</button>
-    </div>
-    <div style="height:36px;"></div>
     <div class="page page-enter">
         <!-- 导航栏 -->
         <nav class="glass-nav">
