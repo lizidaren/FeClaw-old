@@ -624,9 +624,13 @@ class LLMService:
         if tools:
             payload["tools"] = tools
         
-        # 深度思考（仅 deepseek 支持）
-        if provider_name == "deepseek" and reasoning_effort in ("high", "max"):
-            payload["thinking"] = {"type": "enabled"}
+        # DeepSeek 深度思考控制：默认启用（thinking），需显式关闭
+        if provider_name == "deepseek":
+            if reasoning_effort in ("high", "max"):
+                payload["thinking"] = {"type": "enabled"}
+            elif reasoning_effort == "off":
+                payload["thinking"] = {"type": "disabled"}
+            # reasoning_effort=None 时不传参，保持 DeepSeek 默认行为
         
         # 记录统计
         asyncio.create_task(self._record_stat(provider_name, model or "deepseek-chat", request_type))
