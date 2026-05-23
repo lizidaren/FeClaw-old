@@ -632,6 +632,7 @@ class LLMService:
         asyncio.create_task(self._record_stat(provider_name, model or "deepseek-chat", request_type))
         
         full_content = ""
+        full_reasoning = ""
         tool_calls_data = None
         
         async with httpx.AsyncClient(timeout=300.0) as client:
@@ -659,9 +660,10 @@ class LLMService:
                             full_content += content_chunk
                             yield {"type": "token", "content": content_chunk}
                         
-                        # 深度思考过程（仅 deepseek）
+                        # 深度思考过程（deepseek 必须在下一轮传回 reasoning_content）
                         reasoning_chunk = delta.get("reasoning_content", "")
                         if reasoning_chunk:
+                            full_reasoning += reasoning_chunk
                             yield {"type": "token", "content": reasoning_chunk}
                         
                         # 处理 tool_calls（在流的最后部分）
@@ -696,6 +698,7 @@ class LLMService:
         yield {
             "type": "done",
             "content": full_content,
+            "reasoning_content": full_reasoning,
             "tool_calls": tool_calls_data
         }
     

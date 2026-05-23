@@ -153,12 +153,17 @@ class AgentService:
                 return
 
             # 有工具调用，执行工具
-            # 先添加 assistant 消息（带 tool_calls）
-            working_messages.append({
+            # 先添加 assistant 消息（带 tool_calls 和 reasoning_content）
+            assistant_msg = {
                 "role": "assistant",
                 "content": full_content if full_content else None,
                 "tool_calls": tool_calls
-            })
+            }
+            # DeepSeek 要求：如果 response 包含 reasoning_content，后续请求必须传回
+            reasoning_content = event.get("reasoning_content", "")
+            if reasoning_content:
+                assistant_msg["reasoning_content"] = reasoning_content
+            working_messages.append(assistant_msg)
 
             # 发送工具调用步骤（简洁提示）
             if tool_calls:
