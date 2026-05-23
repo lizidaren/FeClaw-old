@@ -616,13 +616,6 @@ async def _download_and_save_image_to_vfs(image_url: str, user_id: int, agent_ha
             logger.info(f"[WeChat] Image deduplicated: reusing {existing_path}")
             return existing_path
 
-        # 确保目录存在
-        images_dir = f"/workspace/images"
-        try:
-            vfs.execute(f"mkdir -p {images_dir}")
-        except:
-            pass
-
         # 生成文件名
         timestamp = int(time.time() * 1000)
         filename = f"temp_{timestamp}.png"
