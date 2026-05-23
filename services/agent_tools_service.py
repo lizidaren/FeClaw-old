@@ -2684,8 +2684,10 @@ class AgentToolsService:
         启动子Agent处理任务（支持视觉分析和通用任务）
 
         Args:
-            model: 模型名称，如 "doubao-seed-2-0-pro-260215"。传入 "auto" 可智能推荐最适合的模型
-            reasoning_effort: 深度思考强度，如 "high"。model="auto" 时会自动设置
+            model: 模型名称，如 "doubao-seed-2-0-pro-260215"，"doubao-seed-2-0-lite-260215"
+                  "auto" 默认使用 lite 模型，Agent 可根据提示词文档自行覆盖
+            reasoning_effort: 深度思考强度。"high"/"medium"/"low" 开启深度思考，
+                             "off" 显式关闭（推荐），不传默认关闭
             task: 任务描述
             image_base64: 图片Base64编码（可选）
             image_path: VFS图片路径（可选，如 "workspace/images/temp_xxx.png"）
@@ -2708,21 +2710,27 @@ class AgentToolsService:
             子Agent的处理结果（如果 include_stats=True，会包含执行统计信息）
             如果 summarize_output=True 且输出超长，返回摘要而非完整输出
         """
-        # ========== 智能模型推荐功能 ==========
-        # 如果 model 为 "auto" 或 None，自动推荐最适合的模型
+        # ========== 模型选择 ==========
+        # model="auto" 时使用默认轻量模型，由 Agent 根据提示词文档自行决定是否覆盖
+        # 不再使用关键词匹配推荐逻辑（过于死板）
         model_recommendation_reason = None
         if model == "auto" or model is None or model == "":
-            from services.subagent_presets import recommend_model_for_task
-            recommended_model, recommended_reasoning, model_recommendation_reason = recommend_model_for_task(
-                task=task,
-                preset_role=preset_role
-            )
-            model = recommended_model
-            # 如果 reasoning_effort 为空或 "auto"，使用推荐的 reasoning_effort
-            if reasoning_effort == "auto" or reasoning_effort == "" or reasoning_effort is None:
-                reasoning_effort = recommended_reasoning or "medium"
-            
-            logger.info(f"[spawn_subagent] Smart model recommendation: {model}, reasoning={reasoning_effort}, reason={model_recommendation_reason}")
+            model = "doubao-seed-2-0-lite-260215"
+            reasoning_effort = None
+
+        # 处理 reasoning_effort 显式选项
+        if reasoning_effort in ("off", "none", "disabled", ""):
+            reasoning_effort = None  # None = 不传 extra_body = 关闭
+        elif reasoning_effort == "high":
+            pass  # 保持 high
+        elif reasoning_effort == "medium":
+            pass  # 保持 medium
+        elif reasoning_effort == "low":
+            pass  # 保持 low
+        elif reasoning_effort is None:
+            pass  # 未设置 = 关闭
+        else:
+            reasoning_effort = None  # 未知值默认关闭
         
         # 设置超时时间（默认 600 秒）
         actual_timeout = timeout_seconds if timeout_seconds else 600
