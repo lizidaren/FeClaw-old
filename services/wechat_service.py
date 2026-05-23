@@ -33,12 +33,19 @@ ILINK_CDN_BASE = "https://novac2c.cdn.weixin.qq.com/c2c"
 async def _download_wechat_image_from_media(media) -> bytes:
     """从 WeChat CDN 下载并解密图片（iLink 协议）"""
     import aiohttp
+    from urllib.parse import quote
 
     if not media:
         raise ValueError("Missing media for image download")
 
-    # Use media.download_url directly - it already contains the encrypt_query_param
-    download_url = media.download_url
+    # CDNMedia 可能没有 download_url，只有 encrypt_query_param
+    if hasattr(media, 'download_url') and media.download_url:
+        download_url = media.download_url
+    elif hasattr(media, 'encrypt_query_param') and media.encrypt_query_param:
+        download_url = f"https://novac2c.cdn.weixin.qq.com/c2c/download?encrypted_query_param={quote(media.encrypt_query_param)}"
+    else:
+        raise ValueError("CDNMedia has neither download_url nor encrypt_query_param")
+
     timeout = aiohttp.ClientTimeout(total=30)
 
     async with aiohttp.ClientSession(timeout=timeout) as session:
