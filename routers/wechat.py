@@ -1061,6 +1061,7 @@ async def setup_message_handler():
 
         async def _send_single(text: str):
             """发送单条消息（第一条 pre_tool）"""
+            print(f"[WX_DEBUG] _send_single CALLED: text={text[:80]!r}", flush=True)
             nonlocal msg_count
             msg_count += 1
             await wechat_service.send_message(
