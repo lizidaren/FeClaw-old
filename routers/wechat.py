@@ -759,10 +759,11 @@ async def setup_message_handler():
                                     key = decode_aes_key(aes_key)
                                     plaintext = decrypt_aes_ecb(ciphertext, key)
                                     logger.debug(f"[WeChat] Decrypted to {len(plaintext)} bytes")
-                                    if internal_user_id:
+                                    if internal_user_id and binding and binding.agent_hash:
                                         vfs_path = await _download_and_save_image_to_vfs(
                                             f"data:image/png;base64,{base64.b64encode(plaintext).decode()}",
-                                            internal_user_id
+                                            internal_user_id,
+                                            agent_hash=binding.agent_hash
                                         )
                                         if vfs_path:
                                             image_url = vfs_path
