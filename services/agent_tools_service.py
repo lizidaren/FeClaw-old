@@ -907,7 +907,12 @@ class AgentToolsService:
                         "messages": [{"role": "user", "content": query}],
                         "stream": False,
                         "model": "ernie-3.5-8k",
-                        "enable_deep_search": True
+                        "web_search": {
+                            "enable": True,
+                            "enable_citation": True,
+                            "search_num": 10,
+                            "reference_num": 5
+                        }
                     }
                 )
                 resp.raise_for_status()
@@ -1336,7 +1341,12 @@ class AgentToolsService:
                         "messages": [{"role": "user", "content": query}],
                         "stream": False,
                         "model": "ernie-3.5-8k",
-                        "enable_deep_search": True
+                        "web_search": {
+                            "enable": True,
+                            "enable_citation": True,
+                            "search_num": 10,
+                            "reference_num": 5
+                        }
                     }
                 )
                 resp.raise_for_status()
@@ -2686,9 +2696,19 @@ class AgentToolsService:
         启动子Agent处理任务（支持视觉分析和通用任务）
 
         Args:
-            model: 模型名称，如 "doubao-seed-2-0-pro-260215"，"doubao-seed-2-0-lite-260215"
-                  "auto" 默认使用 lite 模型，Agent 可根据提示词文档自行覆盖
-            reasoning_effort: 深度思考强度。"high"/"medium"/"low" 开启深度思考，
+            model: 模型名称。可用模型：
+                  - `doubao-seed-2-0-lite-260215` — 豆包 lite（默认，速度适中，质量好）
+                  - `doubao-seed-2-0-pro-260215` — 豆包 pro（更强但更慢）
+                  - `qwen3-vl-flash` — Qwen3 VL Flash（🏆 最快，首token 1s，推荐）
+                  - `qwen3-vl-plus` — Qwen3 VL Plus（更强，稍慢）
+                  - `qwen3.6-flash` — Qwen3.6 Flash（纯文本，极快）
+                  - `glm-4v-flash` — GLM-4V-flash（快速，纯文本质量好）
+                  - `glm-4.6v` — GLM-4.6V（强推理但慢）
+                  - `kimi-k2.5` — Kimi K2.5（质量好，速度中等）
+                  - `kimi-k2.6` — Kimi K2.6（更强但很慢）
+                  - `auto` — 智能推荐（默认使用 lite 模型）
+                  Agent 可根据任务复杂度和提示词文档自行选择
+            reasoning_effort: 深度思考强度。"high"/"medium"/"low" 开启，
                              "off" 显式关闭（推荐），不传默认关闭
             task: 任务描述
             image_base64: 图片Base64编码（可选）

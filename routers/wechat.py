@@ -676,6 +676,15 @@ async def setup_message_handler():
             if extra:
                 line += f" | {extra}"
             print(line, flush=True)
+        # 性能计时
+        _t0 = _time.time()
+        _timing = {"entry": _t0}
+        def _log_perf(stage: str):
+            elapsed = _time.time() - _t0
+            print(f"[PERF] handle_wechat_message: {stage} ({elapsed:.2f}s from entry)")
+            _timing[stage] = elapsed
+
+        _log_perf("msg_received")
         def _write_trace_json():
             try:
                 _trace_file = os.path.join(_trace_dir, "trace.json")
@@ -738,7 +747,7 @@ async def setup_message_handler():
                 "msg_text": msg.get("text", "")[:50] if msg.get("text") else None
             }
             logger.debug(f"[WeChat] 消息调试: {json.dumps(debug_msg, ensure_ascii=False)}")
-            logger.debug(f"[WeChat] DEBUG raw images: {images}, extracted url: {image_url}")
+            logger.debug(f"[WeChat] DEBUG raw images: {images if 'images' in dir() and 'images' in locals() else '(not set)'}, extracted url: {image_url}")
             logger.debug(f"[WeChat] DEBUG raw keys: {list(raw_msg.keys()) if isinstance(raw_msg, dict) else 'not dict'}")
 
             logger.debug(f"[WeChat] handle_wechat_message: START for {from_user_id}")
@@ -866,8 +875,28 @@ async def setup_message_handler():
                                         if vfs_path:
                                             _trace("分支: VFS 保存成功", vfs_path=vfs_path)
                                             image_url = vfs_path
+                                            
+                                            # Pre-LLM: 用 Qwen3 VL Flash 快速描述图片
+                                            image_desc = None
+                                            try:
+                                                from services.image_describer import describe_image
+                                                _trace("Pre-LLM 描述开始")
+                                                image_desc = await describe_image(plaintext, timeout=15.0)
+                                                if image_desc:
+                                                    _log_perf("pre_llm_desc_done")
+                                                    logger.info(f"[PERF] Pre-LLM desc: OK ({len(image_desc)} chars)")
+                                                else:
+                                                    logger.info("[PERF] Pre-LLM desc: empty result")
+                                            except Exception as e:
+                                                _trace("Pre-LLM 描述异常", error=str(e)[:60])
+
                                             # 用 prefix 格式作为 user_input，这样保存到历史记录时更清晰
-                                            user_input = f'用户给你发送了一张图片，已保存到"{vfs_path}"。\n请使用 spawn_subagent 工具识别图片内容，或等待用户指示。'
+                                            user_input = (
+                                                f'用户给你发送了一张图片，已保存到"{vfs_path}"。\n'
+                                                + (f'图片概述: {image_desc}\n\n' if image_desc else '')
+                                                + '（以上为预识别描述。如需详细分析图片中的文字/内容，请使用 spawn_subagent 子Agent；\n'
+                                                + '若仅为根据图片信息进行检索，则无需额外处理。）'
+                                            )
                                             logger.debug(f"[WeChat] Image saved to VFS: {vfs_path}")
                                             # 更新数据库中的消息内容（使用同样格式）
                                             # 使用 internal_user_id 查找 binding（更可靠）
@@ -913,8 +942,22 @@ async def setup_message_handler():
                 # 如果 CDN 下载没执行但有 image_url（已由 wechat_service 保存），构造消息
                 if image_url:
                     _trace("分支: 有 image_url, 构造 VFS 路径消息", image_url=image_url)
-                    user_input = f'用户给你发送了一张图片，已保存到"{image_url}"。\n请使用 spawn_subagent 工具识别图片内容，或等待用户指示。'
-                    logger.debug(f"[WeChat] Using pre-saved image at {image_url}")
+                if image_url:
+                    _trace("分支: 有 image_url, 构造 VFS 路径消息", image_url=image_url)
+                                        # Pre-LLM: 使用 wechat_service 传递的描述
+                    image_desc = msg.get("_image_description")
+                    if image_desc:
+                        logger.info(f"[PERF] Using pre-LLM desc from wechat_service ({len(image_desc)} chars)")
+                        _log_perf("pre_llm_desc_done")
+                    else:
+                        logger.info("[PERF] No pre-LLM desc available from wechat_service")
+                    user_input = (
+                        f'用户给你发送了一张图片，已保存到"' + image_url + '"。\n'
+                        + (f'图片概述: ' + image_desc + '\n\n' if image_desc else '')
+                        + "（以上为预识别描述。如需详细分析图片中的文字/内容，请使用 spawn_subagent 子Agent；\n"
+                        + "若仅为根据图片信息进行检索，则无需额外处理。）"
+                    )
+                    logger.debug(f"[WeChat] Using pre-saved image at {image_url}" + (f", described ({len(image_desc)} chars)" if image_desc else ""))
                 else:
                     _trace("分支: 无 image_url, 图片处理失败, 告知用户并返回")
                     # 图片下载失败，告知用户并且不转发给 Agent
@@ -965,6 +1008,8 @@ async def setup_message_handler():
                 logger.warning(f"[WeChat] send_typing error: {e}")
             logger.debug(f"[WeChat] handle_wechat_message: typing sent for {from_user_id}")
 
+            _log_perf("pre_llm_complete")
+            print(f"[PERF] handle_wechat_message: calling stream_ai_service (total: {_time.time()-_t0:.2f}s)")
             logger.debug(f"[WeChat] handle_wechat_message: calling stream_ai_service for {from_user_id}")
             _trace("调用 stream_ai_service", user_id=binding.user_id, agent_hash=binding.agent_hash)
             try:
@@ -1323,7 +1368,8 @@ async def setup_message_handler():
                 logger.info(f"[WeChat] Auto-saved current session as {autosave_session_id}")
 
             logger.info(f"[WeChat] stream_ai_service: invoking agent.chat_with_tools for user {user_id}")
-
+            _llm_start = _time.time()
+            
             # 使用 AgentService 的 chat_with_tools 方法（支持工具调用，流式 yield 步骤）
             try:
                 logger.debug(f"[WeChat] stream_ai_service: starting streaming loop for user {user_id}")
@@ -1432,6 +1478,7 @@ async def setup_message_handler():
 
                 logger.debug(f"[WeChat] stream_ai_service: streaming loop completed for user {user_id}")
                 logger.info(f"[WeChat] stream_ai_service: completed for user {user_id}, total messages: {msg_count}")
+                print(f"[PERF] stream_ai_service: llm_generation ({_time.time()-_llm_start:.1f}s)", flush=True)
             except Exception as e:
                 logger.debug(f"[WeChat] stream_ai_service: error during streaming loop for user {user_id}: {e}")
                 logger.debug(f"[WeChat] stream_ai_service: traceback:\n{traceback.format_exc()}")

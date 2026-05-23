@@ -138,19 +138,45 @@ class FeClawChatService:
         session = self.get_or_create_session(session_id)
         
         # 图片处理（与微信端相同的逻辑）
-        # 如果有图片，保存到 VFS，然后告诉 Agent 图片路径
+        # 如果有图片，保存到 VFS，然后告诉 Agent 图片路径和快速描述
         actual_user_input = user_input
         if image_url:
             # 下载图片并保存到用户VFS工作区
             vfs_path = await _download_and_save_image_to_vfs(image_url, self.user_id, agent_hash=self.agent_hash)
             if vfs_path:
-                # 告诉Agent图片已保存的路径，Agent会用spawn_subagent处理
-                prefix = "\n【用户上传图片】\n图片路径: " + vfs_path
+                # Pre-LLM: 用 Qwen3 VL Flash 快速描述图片
+                image_desc = None
+                try:
+                    from services.image_describer import describe_image_from_path
+                    # 构建实际文件系统路径
+                    from config import settings
+                    import os
+                    fs_path = os.path.join(settings.VFS_ROOT, self.agent_hash, vfs_path.lstrip('/'))
+                    if not os.path.exists(fs_path):
+                        fs_path = os.path.join(settings.VFS_ROOT, f"agents/{self.agent_hash}", vfs_path.lstrip('/'))
+                    if os.path.exists(fs_path):
+                        image_desc = await describe_image_from_path(fs_path, timeout=15.0)
+                except Exception as e:
+                    logger.warning(f"[FeClaw] Pre-LLM image description failed: {e}")
+
+                # 构建带描述的提示词
+                prefix_parts = [
+                    "\n【用户上传图片】",
+                    f"图片路径: {vfs_path}",
+                ]
+                if image_desc:
+                    prefix_parts.append(f"图片概述: {image_desc}")
+                    prefix_parts.append("")
+                    prefix_parts.append("（以上为预识别描述。如需详细分析图片中的文字/内容，请使用 spawn_subagent 子Agent；")
+                    prefix_parts.append("若仅为根据图片信息进行检索，则无需额外处理。）")
+                
+                prefix = "\n".join(prefix_parts)
+                
                 if user_input:
                     actual_user_input = prefix + "\n\n" + user_input
                 else:
                     actual_user_input = prefix
-                logger.info(f"[FeClaw] Image saved to VFS: {vfs_path}")
+                logger.info(f"[FeClaw] Image saved to VFS: {vfs_path}" + (f", described ({len(image_desc)} chars)" if image_desc else ""))
             else:
                 # 保存失败，提示用户
                 actual_user_input = f"【图片上传失败】\n\n{user_input}" if user_input else "【图片上传失败】"

@@ -22,7 +22,7 @@ import aiohttp
 
 from models.database import SessionLocal, WeChatBinding, WeChatMessage
 from services.wechatbot_sdk import WeChatBot, Credentials, IncomingMessage
-from services.wechatbot_sdk.crypto import decrypt_aes_ecb
+from services.wechatbot_sdk.crypto import decrypt_aes_ecb, decode_aes_key
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +61,7 @@ async def _download_wechat_image_from_media(media, aes_key_override: str | None 
 
     # 保存原始加密数据到 /tmp/wechat_cdn/
     import time as _time
-    ts = int(_time.time() * 1000)
+    ts = int(time.time() * 1000)
     cdn_dir = "/tmp/wechat_cdn"
     os.makedirs(cdn_dir, exist_ok=True)
     _enc_path = os.path.join(cdn_dir, f"cdn_{ts}_encrypted.bin")
@@ -195,6 +195,7 @@ class DatabaseBackedClient(WeChatBot):
             logger.error("[WeChat] Error saving credentials: {}".format(e))
         finally:
             db.close()
+
 
 
 class WeChatService:
@@ -997,9 +998,27 @@ class WeChatService:
                                 storage.put_object(cos_key, img_bytes)
                                 saved_image_path = f"/workspace/{filename}"
                                 logger.info(f"[WeChat] Saved image to {cos_key}")
+                                # Pre-LLM: 4 维度并行预识别
+                                _img_desc = None
+                                try:
+                                    from services.image_describer import describe_image_4d
+                                    _t0 = time.time()
+                                    _img_desc = await describe_image_4d(img_bytes, timeout=15.0)
+                                    _elapsed = time.time() - _t0
+                                    if _img_desc:
+                                        print(f"[PERF] wechat_service: 4d_parallel ({_elapsed:.1f}s, {len(_img_desc)} chars)", flush=True)
+                                except Exception as e:
+                                    print(f"[DEBUG] 4D desc failed in wechat_service: {e}", flush=True)
                     except Exception as e:
                         logger.error(f"[WeChat] Failed to save image: {e}", exc_info=True)
 
+                # 构造消息 dict
+                _img_desc_kv = {}
+                try:
+                    if _img_desc:
+                        _img_desc_kv["_image_description"] = _img_desc
+                except NameError:
+                    pass
                 await self._on_message({
                     "msg_type": msg_type,
                     "from_user_id": from_user_id,
@@ -1013,6 +1032,7 @@ class WeChatService:
                     "image_url": saved_image_path or image_url,
                     "_media_info": _media_info,
                     "_trace_id": _trace_id,
+                    **_img_desc_kv,
                 })
 
         except Exception as e:

@@ -96,7 +96,7 @@ class Settings(BaseSettings):
     KIMI_MODEL: str = "moonshot-v1-8k"
     # L3 研究级搜索：百度千帆（~40s，深度分析）
     BAIDU_SEARCH_API_KEY: str = ""
-    BAIDU_SEARCH_URL: str = "https://qianfan.baidubce.com/v2/app/conversation/runs"
+    BAIDU_SEARCH_URL: str = "https://qianfan.baidubce.com/v2/chat/completions"
 
     # 豆包 / 火山引擎配置
     DOUBAO_BASE_URL: str = "https://ark.cn-beijing.volces.com/api/v3"

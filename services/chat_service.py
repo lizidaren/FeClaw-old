@@ -274,10 +274,12 @@ class ChatService:
             parts.append(f"【图片处理】\n{image_processing}")
         else:
             parts.append("""【图片处理】
-当用户发送图片时，图片会保存到 VFS 工作区路径下。
-你可以使用 spawn_subagent 工具启动子 Agent 来识别图片内容（OCR、图像理解等）。
-收到图片后，先确认图片内容，再根据用户指示执行后续操作。
-如需对图片进行编辑、转换等操作，可以使用 bash 工具调用相应命令处理。
+当用户发送图片时：
+1. 图片会保存到 VFS 工作区路径下（"图片路径"）。
+2. 系统已用 Qwen3 VL Flash 对图片进行快速预识别，提供"图片概述"作为参考。
+3. 收到图片后，根据用户需求决定：
+   - 如需解题或详细分析图中的文字/内容 -> 使用 spawn_subagent 启动 VLM 子 Agent
+   - 若仅为根据图片信息进行检索 -> 直接基于概述回复，无需额外处理
 
 【模型选择参考】
 在调用 spawn_subagent 时，如何选择合适的模型和 reasoning_effort 参数，请参考 /public/feclaw/model_selection.md 文档。
