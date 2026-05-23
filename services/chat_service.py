@@ -276,13 +276,22 @@ class ChatService:
             parts.append("""【图片处理】
 当用户发送图片时：
 1. 图片会保存到 VFS 工作区路径下（"图片路径"）。
-2. 系统已用 Qwen3 VL Flash 对图片进行快速预识别，提供"图片概述"作为参考。
+2. 系统已用 4 维度并行预识别对图片进行分析，提供"图片概述"作为参考（含场景/文字/风格/意图）。
 3. 收到图片后，根据用户需求决定：
    - 如需解题或详细分析图中的文字/内容 -> 使用 spawn_subagent 启动 VLM 子 Agent
    - 若仅为根据图片信息进行检索 -> 直接基于概述回复，无需额外处理
 
 【模型选择参考】
-在调用 spawn_subagent 时，如何选择合适的模型和 reasoning_effort 参数，请参考 /public/feclaw/model_selection.md 文档。
+spawn_subagent 的 model 参数可选以下模型：
+  - `qwen3.6-35b-a3b` — 当前最快视觉模型，MoE 3B激活（推荐）
+  - `qwen3-vl-flash` — 快速备选，准确稳定
+  - `doubao-seed-2-0-lite-260215` — 默认 auto 模型
+  - `glm-4v-flash` — 快速备选（智谱）
+  - `kimi-k2.5` — 质量好，速度中等
+  - `qwen3.6-flash` — 纯文本极快
+  - `auto` — 自动选择轻量模型
+
+reasoning_effort 建议：一般预识别/OCR 用 "off"；复杂推理用 "high"。
 """)
 
         return "\n\n".join(parts)
