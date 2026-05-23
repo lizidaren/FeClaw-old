@@ -619,7 +619,7 @@ async def _download_and_save_image_to_vfs(image_url: str, user_id: int, agent_ha
         # 生成文件名
         timestamp = int(time.time() * 1000)
         filename = f"temp_{timestamp}.png"
-        vfs_path = f"{images_dir}/{filename}"
+        vfs_path = f"/workspace/images/{filename}"
 
         # 写入文件
         from services.storage_service import StorageService
