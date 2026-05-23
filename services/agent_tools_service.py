@@ -2773,9 +2773,11 @@ class AgentToolsService:
 
         # 如果提供了 image_path但没有 image_base64，则读取文件并转换
         if image_path and not image_base64:
-            # VFS路径如 "/images/temp_xxx.png"
+            # VFS路径如 "workspace/images/temp_xxx.png" 或 "/workspace/images/temp_xxx.png"
             # 映射到COS key: agents/{agent_hash}/workspace/images/...
-            cos_key = f"{settings.TENCENT_COS_PREFIX}agents/{self.agent_hash}{image_path}"
+            # 确保 path 以 / 开头，否则 agents/{hash}{path} 会少一个斜杠
+            normalized = image_path if image_path.startswith("/") else f"/{image_path}"
+            cos_key = f"{settings.TENCENT_COS_PREFIX}agents/{self.agent_hash}{normalized}"
             try:
                 from services.storage_service import StorageService
                 storage = StorageService()
