@@ -997,7 +997,8 @@ class AgentToolsService:
         """清空搜索缓存"""
         cls._search_cache.clear()
 
-    @tool(description="多引擎并行网页搜索，同时查询 Kimi + Bing CN + DuckDuckGo，聚合去重后返回，覆盖率更高", category="web")
+    # multi_web_search 已禁用，请使用 web_search 工具
+    # @tool(description="多引擎并行网页搜索，同时查询 Kimi + Bing CN + DuckDuckGo，聚合去重后返回，覆盖率更高", category="web")
     def multi_web_search(
         self,
         query: str,
