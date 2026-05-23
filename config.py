@@ -87,10 +87,9 @@ class Settings(BaseSettings):
     WECHAT_ILINK_API_KEY: str = ""
 
     # 联网搜索配置（三级搜索架构）
-    # L1 极简搜索：腾讯搜狗（~1s，原始结果 → DeepSeek 清洗，~15s）
+    # L1 极简搜索：腾讯搜索（~1s，原始结果）
     TENCENT_SEARCH_API_KEY: str = ""
     TENCENT_SEARCH_URL: str = "https://api.wsa.cloud.tencent.com/SearchPro"
-    DEEPSEEK_SEARCH_MODEL: str = "deepseek-v4-flash"
     # L2 高级搜索：Kimi（~15s，LLM 总结）
     KIMI_API_KEY: str = ""
     KIMI_BASE_URL: str = "https://api.moonshot.cn/v1"
