@@ -851,7 +851,8 @@ class AgentToolsService:
                         json={
                             "model": settings.KIMI_MODEL,
                             "messages": messages,
-                            "tools": [KIMI_WEB_SEARCH_TOOL]
+                            "tools": [KIMI_WEB_SEARCH_TOOL],
+                            "thinking": {"type": "disabled"}  # $web_search 必须禁用思考
                         }
                     )
                     resp.raise_for_status()
