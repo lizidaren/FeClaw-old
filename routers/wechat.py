@@ -1338,38 +1338,20 @@ async def setup_message_handler():
                         accumulated_tokens += step.content
                     
                     elif step.step_type == "final":
-                        # 发送累积的 token（如果有）
-                        if accumulated_tokens:
-                            if system_warning_sent:
-                                buffer.append(accumulated_tokens)
-                            else:
-                                if buffer:
-                                    await _flush_buffer()
-                                await wechat_service.send_message(
-                                    to_user_id=to_user_id,
-                                    text=accumulated_tokens,
-                                    context_token=context_token
-                                )
-                                logger.info(f"[WeChat] Sent accumulated tokens to {to_user_id}")
-                            accumulated_tokens = ""
-                        
-                        # 最后总结：如果系统警告已发送，所有内容合并为一条
-                        if system_warning_sent:
-                            # final 也进入 buffer，最后一起发送
-                            if step.content:
-                                buffer.append(step.content)
-                        else:
-                            # 正常模式：先发送当前组的内容，再发送 final
-                            if buffer:
-                                await _flush_buffer()
-                            if step.content:
-                                logger.debug(f"[WeChat] stream_ai_service: sending final to {to_user_id}")
-                                await wechat_service.send_message(
-                                    to_user_id=to_user_id,
-                                    text=step.content,
-                                    context_token=context_token
-                                )
-                                logger.info(f"[WeChat] Sent final reply to {to_user_id}")
+                        # 把结论文本加入 buffer，与工具调用结果合并成一条消息
+                        if step.content:
+                            buffer.append(step.content)
+                        # 最后 flush buffer（如果 buffer 非空）
+                        if buffer:
+                            await _flush_buffer()
+                        elif accumulated_tokens:
+                            # 没有 buffer 但有 accumulated_tokens（纯文本对话）
+                            await wechat_service.send_message(
+                                to_user_id=to_user_id,
+                                text=accumulated_tokens,
+                                context_token=context_token
+                            )
+                        accumulated_tokens = ""
 
                     elif step.step_type == "pre_tool":
                         # 发送累积的 token（如果有）
@@ -1390,16 +1372,9 @@ async def setup_message_handler():
                         # 第一个 pre_tool 单独发送
                         if not first_pre_tool_sent:
                             first_pre_tool_sent = True
-                            # pre_tool 内容中可能包含重复的用户友好语（已通过 accumulated_tokens 发出）
-                            # 所以只将 tool call 部分放入 buffer
-                            tc = step.content
-                            for m in ["🔧", "---\n🔧"]:
-                                idx = tc.find(m)
-                                if idx >= 0:
-                                    tc = tc[idx:].strip()
-                                    break
-                            if tc:
-                                buffer.append(tc)
+                            # 不发送也不缓冲：accumulated_tokens 已发出友好语，
+                            # pre_tool 的内容（tool call 声明）对用户无额外价值
+                            pass
                         elif system_warning_sent:
                             # 系统警告已发送，后续所有内容都进入 buffer
                             buffer.append(step.content)
