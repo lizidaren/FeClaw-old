@@ -712,6 +712,7 @@ async def setup_message_handler():
             # 预先查找绑定（CDN 下载需要 user_id）
             binding = wechat_service.get_binding_by_ilink_user_id(from_user_id)
             internal_user_id = binding.user_id if binding else None
+            print(f"[WX_DEBUG] binding lookup: from_user_id={from_user_id[:20]!r}, binding={'有' if binding else '无'}, internal_user_id={internal_user_id}", flush=True)
 
             # 如果是图片但没有 image_url，检查是否有 media 信息可以下载
             if is_image:
