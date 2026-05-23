@@ -60,7 +60,6 @@ async def _download_wechat_image_from_media(media, aes_key_override: str | None 
             ciphertext = await resp.read()
 
     # 保存原始加密数据到 /tmp/wechat_cdn/
-    import time as _time
     ts = int(time.time() * 1000)
     cdn_dir = "/tmp/wechat_cdn"
     os.makedirs(cdn_dir, exist_ok=True)
@@ -1014,11 +1013,8 @@ class WeChatService:
 
                 # 构造消息 dict
                 _img_desc_kv = {}
-                try:
-                    if _img_desc:
-                        _img_desc_kv["_image_description"] = _img_desc
-                except NameError:
-                    pass
+                if _img_desc:
+                    _img_desc_kv["_image_description"] = _img_desc
                 await self._on_message({
                     "msg_type": msg_type,
                     "from_user_id": from_user_id,

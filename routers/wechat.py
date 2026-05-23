@@ -942,9 +942,7 @@ async def setup_message_handler():
                 # 如果 CDN 下载没执行但有 image_url（已由 wechat_service 保存），构造消息
                 if image_url:
                     _trace("分支: 有 image_url, 构造 VFS 路径消息", image_url=image_url)
-                if image_url:
-                    _trace("分支: 有 image_url, 构造 VFS 路径消息", image_url=image_url)
-                                        # Pre-LLM: 使用 wechat_service 传递的描述
+                    # Pre-LLM: 使用 wechat_service 传递的描述
                     image_desc = msg.get("_image_description")
                     if image_desc:
                         logger.info(f"[PERF] Using pre-LLM desc from wechat_service ({len(image_desc)} chars)")

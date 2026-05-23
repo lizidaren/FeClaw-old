@@ -9,12 +9,12 @@
 - 比 qwen3-vl-flash 快 20%，生成速度翻倍（241.8 vs 112.3 tks/s）
 """
 
-import json
 import logging
 import base64
 import time
 from typing import Optional
 
+import os
 import asyncio
 import httpx
 
@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 # Qwen3.6-35b-a3b API 配置（MoE 架构，3B 激活参数，经实测为所有千问视觉模型中速度最优）
 QWEN_VL_BASE = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
-QWEN_VL_KEY = "sk-350794ee23df4d5ebbb3c5c7f166d6fe"
+QWEN_VL_KEY: str = os.getenv("QWEN_VL_KEY", "sk-350794ee23df4d5ebbb3c5c7f166d6fe")
 QWEN_VL_MODEL = "qwen3.6-35b-a3b"
 
 # 快速描述提示词：简短、客观、不联想
@@ -202,13 +202,14 @@ async def describe_image_4d(image_data: bytes, timeout: float = 15.0) -> str:
         _call_4d(PROMPTS_4D["文字"]),
         _call_4d(PROMPTS_4D["风格"]),
         _call_4d(PROMPTS_4D["意图"]),
+        return_exceptions=True,
     )
     elapsed = time.time() - t0
 
     labels = ["场景", "文字", "风格", "意图"]
     parts = []
     for label, result in zip(labels, results):
-        if result:
+        if isinstance(result, str) and result:
             parts.append(f"【{label}】{result}")
 
     combined = "\n".join(parts)
@@ -231,7 +232,6 @@ async def describe_image_from_path_4d(image_path: str, timeout: float = 15.0) ->
 
 def describe_image_sync(image_data: bytes, timeout: float = 15.0) -> Optional[str]:
     """同步版本。"""
-    import asyncio
     try:
         return asyncio.run(describe_image(image_data, timeout=timeout))
     except Exception as e:
