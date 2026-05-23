@@ -54,7 +54,7 @@ async def _download_wechat_image_from_media(media) -> bytes:
                 raise RuntimeError(f"CDN download failed: HTTP {resp.status}")
             ciphertext = await resp.read()
 
-    key = base64.b64decode(media.key3)  # key3 is already base64 encoded
+    key = decode_aes_key(media.aes_key)  # aes_key from CDNMedia dataclass
     return decrypt_aes_ecb(ciphertext, key)
 
 
