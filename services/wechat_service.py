@@ -1585,6 +1585,7 @@ class WeChatService:
                 existing.ilink_user_id = login_data.get("ilink_user_id", "")
                 existing.base_url = login_data.get("base_url", "")
                 existing.status = "active"
+                existing.agent_hash = login_data.get("agent_hash", existing.agent_hash or "")
                 existing.bound_at = datetime.now()
                 db.commit()
                 binding_id = existing.id
@@ -1598,6 +1599,7 @@ class WeChatService:
                 ilink_bot_id=login_data.get("ilink_bot_id", ""),
                 ilink_user_id=login_data.get("ilink_user_id", ""),
                 base_url=login_data.get("base_url", ""),
+                agent_hash=login_data.get("agent_hash", ""),
                 status="active",
             )
             db.add(binding)
