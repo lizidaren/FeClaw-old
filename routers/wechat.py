@@ -744,6 +744,7 @@ async def setup_message_handler():
                         aes_key = (media_info.get("aes_key") if isinstance(media_info, dict) else getattr(media_info, 'aes_key', None)) or getattr(media, 'aes_key', None) or None
                         print(f"[WX_DEBUG] CDN check: encrypt_query_param={'有' if encrypt_query_param else '无'}({repr(encrypt_query_param[:20] if encrypt_query_param else None)}), aes_key={'有' if aes_key else '无'}({repr(aes_key[:20] if aes_key else None)})", flush=True)
                         if encrypt_query_param and aes_key:
+                            print("[WX_DEBUG] CDN:进入下载块", flush=True)
                             try:
                                 from urllib.parse import quote
                                 cdn_url = f"https://novac2c.cdn.weixin.qq.com/c2c/download?encrypted_query_param={quote(encrypt_query_param)}"
