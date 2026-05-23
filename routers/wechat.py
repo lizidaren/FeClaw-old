@@ -662,8 +662,47 @@ async def setup_message_handler():
     async def handle_wechat_message(msg: dict):
         """处理微信消息"""
         import json as _json  # noqa
-        print(f"[WX_DEBUG] handle_wechat_message: ct={msg.get('content_type')} url={msg.get('image_url')} media={str(msg.get('_media_info'))[:200]}", flush=True)
+        import time as _time
+        _trace_ts = int(_time.time() * 1000)
+        _trace_dir = f"/tmp/wechat_trace/{_trace_ts}"
+        os.makedirs(_trace_dir, exist_ok=True)
+        _trace_log = []
+        def _trace(desc, **kv):
+            entry = {"step": desc}
+            entry.update(kv)
+            _trace_log.append(entry)
+            extra = " | ".join(f"{k}={v}" for k, v in kv.items()) if kv else ""
+            line = f"[WX_TRACE] {desc}"
+            if extra:
+                line += f" | {extra}"
+            print(line, flush=True)
+        def _write_trace_json():
+            try:
+                _trace_file = os.path.join(_trace_dir, "trace.json")
+                _safe_msg = {}
+                for _k, _v in msg.items():
+                    try:
+                        if isinstance(_v, bytes):
+                            _safe_msg[_k] = f"<bytes len={len(_v)}>"
+                        elif isinstance(_v, (str, int, float, bool, type(None))):
+                            _safe_msg[_k] = _v
+                        else:
+                            _safe_msg[_k] = str(_v)[:500]
+                    except Exception:
+                        _safe_msg[_k] = "<unserializable>"
+                with open(_trace_file, "w", encoding="utf-8") as _f:
+                    _json.dump({"timestamp": _trace_ts, "trace": _trace_log, "msg": _safe_msg}, _f, ensure_ascii=False, indent=2, default=str)
+                _raw_file = os.path.join(_trace_dir, "full_msg.json")
+                with open(_raw_file, "w", encoding="utf-8") as _f:
+                    _json.dump(msg, _f, ensure_ascii=False, indent=2, default=str)
+            except Exception:
+                pass
+        _trace("handle_wechat_message 入口",
+               ct=msg.get('content_type'),
+               url=str(msg.get('image_url'))[:80] if msg.get('image_url') else None,
+               media=str(msg.get('_media_info'))[:200] if msg.get('_media_info') else None)
         try:
+            _trace("try 外层开始")
             msg_type = msg.get("msg_type")
             from_user_id = msg.get("from_user_id")
             content = msg.get("content", {})
@@ -680,6 +719,16 @@ async def setup_message_handler():
                 # 回退：从 raw 消息中提取（旧 SDK 格式）
                 images = raw_msg.get("images", [])
                 image_url = images[0].get("url") if images else None
+                _trace("分支: image_url为空, 从raw提取", image_url=str(image_url)[:80] if image_url else None)
+            else:
+                _trace("分支: image_url 已有值", image_url=str(image_url)[:80])
+            _trace("关键变量提取完成",
+                   from_user_id=str(from_user_id)[:30] if from_user_id else None,
+                   content_type=content_type,
+                   is_image=(content_type == "image"),
+                   user_input_raw=str(msg.get("text", ""))[:50] if msg.get("text") else None,
+                   image_url=str(image_url)[:80] if image_url else None,
+                   msg_type=msg_type)
             # 调试：打印完整的msg内容
             import json
             debug_msg = {
@@ -696,14 +745,19 @@ async def setup_message_handler():
 
             # 只处理用户消息
             if msg_type != 1:
+                _trace("分支: msg_type != 1, 忽略返回", msg_type=msg_type)
                 logger.info(f"[WeChat] Ignoring non-user message type: {msg_type}")
+                _trace("return 前: 非用户消息类型")
+                _write_trace_json()
                 return
 
             # 获取用户输入
             if isinstance(content, dict):
                 user_input = content.get("text", "")
+                _trace("分支: content 是 dict", user_input=user_input[:50] if user_input else "")
             else:
                 user_input = str(content)
+                _trace("分支: content 不是 dict, str()转换", user_input=user_input[:50])
 
             # 判断是否为图片消息（content_type == "image" 表示 SDK 检测到图片）
             is_image = content_type == "image"
@@ -712,29 +766,44 @@ async def setup_message_handler():
             # 预先查找绑定（CDN 下载需要 user_id）
             binding = wechat_service.get_binding_by_ilink_user_id(from_user_id)
             internal_user_id = binding.user_id if binding else None
-            print(f"[WX_DEBUG] binding lookup: from_user_id={from_user_id[:20]!r}, binding={'有' if binding else '无'}, internal_user_id={internal_user_id}", flush=True)
+            _trace("binding 查找结果",
+                   from_user_id=str(from_user_id)[:30] if from_user_id else None,
+                   binding_found=binding is not None,
+                   internal_user_id=internal_user_id,
+                   agent_hash=binding.agent_hash if binding else None)
 
             # 如果是图片但没有 image_url，检查是否有 media 信息可以下载
             if is_image:
+                _trace("分支: is_image=True, 进入图片处理")
                 # Debug: save msg dict to pickle for offline debugging (gated by env var)
                 if os.environ.get("FECLAW_DEBUG_PICKLE"):
+                    _trace("分支: FECLAW_DEBUG_PICKLE 已设置, 保存 pickle")
                     try:
+                        _trace("try pickle dump 开始", path='/tmp/wechat_image_msg.pkl')
                         with open('/tmp/wechat_image_msg.pkl', 'wb') as f:
                             pickle.dump(msg, f)
+                        _trace("try pickle dump 成功")
                         logger.debug(f"[WeChat] Pickled msg to /tmp/wechat_image_msg.pkl, content_type={msg.get('content_type')}")
                     except Exception as e:
+                        _trace("except pickle dump 失败", error=str(e)[:100])
                         logger.debug(f"[WeChat] Pickle failed: {e}")
 
                 if not image_url:
+                    _trace("分支: is_image 但 image_url 为空, 检查 CDN media")
                     media_info = msg.get("_media_info")
                     media = None
                     logger.debug(f"[WeChat] Image detected, media_info={media_info is not None}, is_image={is_image}")
                     if media_info:
+                        _trace("分支: media_info 存在", media_info_type=str(type(media_info)))
                         logger.debug(f"[WeChat] CDN media_info: type={type(media_info)}")
                         if isinstance(media_info, dict):
                             media = media_info.get("media")
+                            _trace("分支: media_info 是 dict", media_type=str(type(media)) if media else "None")
                         else:
                             media = getattr(media_info, 'media', None)
+                            _trace("分支: media_info 是 object", media_type=str(type(media)) if media else "None")
+                    else:
+                        _trace("分支: media_info 不存在")
                     # CDN 下载：使用 media.encrypt_query_param 和 media.aes_key
                     if media:
                         encrypt_query_param = getattr(media, 'encrypt_query_param', None)
@@ -742,10 +811,13 @@ async def setup_message_handler():
                         # image_item.aeskey → ImageContent.aes_key (优先)
                         # image_item.media.aes_key → CDNMedia.aes_key (可能为空字符串)
                         aes_key = (media_info.get("aes_key") if isinstance(media_info, dict) else getattr(media_info, 'aes_key', None)) or getattr(media, 'aes_key', None) or None
-                        print(f"[WX_DEBUG] CDN check: encrypt_query_param={'有' if encrypt_query_param else '无'}({repr(encrypt_query_param[:20] if encrypt_query_param else None)}), aes_key={'有' if aes_key else '无'}({repr(aes_key[:20] if aes_key else None)})", flush=True)
+                        _trace("CDN 参数提取",
+                               encrypt_query_param=repr(encrypt_query_param[:20] if encrypt_query_param else None),
+                               aes_key=repr(aes_key[:20] if aes_key else None))
                         if encrypt_query_param and aes_key:
-                            print("[WX_DEBUG] CDN:进入下载块", flush=True)
+                            _trace("分支: encrypt_query_param 和 aes_key 都有, 进入 CDN 下载")
                             try:
+                                _trace("try CDN 下载开始")
                                 from urllib.parse import quote
                                 cdn_url = f"https://novac2c.cdn.weixin.qq.com/c2c/download?encrypted_query_param={quote(encrypt_query_param)}"
                                 logger.debug(f"[WeChat] CDN URL: {cdn_url[:80]}...")
@@ -754,13 +826,16 @@ async def setup_message_handler():
                                         ciphertext = await resp.read()
                                         logger.debug(f"[WeChat] Downloaded {len(ciphertext)} bytes, status={resp.status}")
                                 if ciphertext and len(ciphertext) > 100:
+                                    _trace("分支: CDN 下载成功", ciphertext_len=len(ciphertext), status=resp.status)
                                     import time as _time
                                     ts = int(_time.time() * 1000)
                                     cdn_dir = "/tmp/wechat_cdn"
                                     os.makedirs(cdn_dir, exist_ok=True)
                                     _enc_path = os.path.join(cdn_dir, f"cdn_{ts}_encrypted.bin")
+                                    _trace("save 前: 写入加密 CDN 数据", path=_enc_path, size=len(ciphertext))
                                     with open(_enc_path, "wb") as f:
                                         f.write(ciphertext)
+                                    _trace("save 后: 加密 CDN 数据已保存")
                                     logger.info(f"[WeChat] Saved encrypted CDN data: {_enc_path} ({len(ciphertext)} bytes)")
 
                                     import base64
@@ -768,19 +843,28 @@ async def setup_message_handler():
                                     from services.wechatbot_sdk.crypto import decode_aes_key
                                     key = decode_aes_key(aes_key)
                                     plaintext = decrypt_aes_ecb(ciphertext, key)
+                                    _trace("CDN 解密完成", plaintext_len=len(plaintext))
                                     logger.debug(f"[WeChat] Decrypted to {len(plaintext)} bytes")
 
                                     _dec_path = os.path.join(cdn_dir, f"cdn_{ts}_decrypted.png")
+                                    _trace("save 前: 写入解密 CDN 数据", path=_dec_path, size=len(plaintext))
                                     with open(_dec_path, "wb") as f:
                                         f.write(plaintext)
+                                    _trace("save 后: 解密 CDN 数据已保存")
                                     logger.info(f"[WeChat] Saved decrypted CDN data: {_dec_path} ({len(plaintext)} bytes)")
                                     if internal_user_id and binding and binding.agent_hash:
+                                        _trace("分支: 有 internal_user_id/agent_hash, VFS 保存图片",
+                                               internal_user_id=internal_user_id,
+                                               agent_hash=binding.agent_hash)
+                                        _trace("save 前: _download_and_save_image_to_vfs")
                                         vfs_path = await _download_and_save_image_to_vfs(
                                             f"data:image/png;base64,{base64.b64encode(plaintext).decode()}",
                                             internal_user_id,
                                             agent_hash=binding.agent_hash
                                         )
+                                        _trace("save 后: _download_and_save_image_to_vfs", vfs_path=vfs_path)
                                         if vfs_path:
+                                            _trace("分支: VFS 保存成功", vfs_path=vfs_path)
                                             image_url = vfs_path
                                             # 用 prefix 格式作为 user_input，这样保存到历史记录时更清晰
                                             user_input = f'用户给你发送了一张图片，已保存到"{vfs_path}"。\n请使用 spawn_subagent 工具识别图片内容，或等待用户指示。'
@@ -788,30 +872,51 @@ async def setup_message_handler():
                                             # 更新数据库中的消息内容（使用同样格式）
                                             # 使用 internal_user_id 查找 binding（更可靠）
                                             if internal_user_id:
+                                                _trace("分支: internal_user_id 存在, 更新 DB 消息")
                                                 binding_for_update = wechat_service.get_binding_by_user(internal_user_id)
                                                 if binding_for_update:
+                                                    _trace("分支: binding_for_update 存在, 执行 update_message_content")
                                                     wechat_service.update_message_content(
                                                         binding_for_update.id,
                                                         "[image]",
                                                         user_input
                                                     )
                                                 else:
+                                                    _trace("分支: binding_for_update 不存在")
                                                     logger.debug(f"[WeChat] No binding found for internal_user_id={internal_user_id}")
                                             else:
+                                                _trace("分支: internal_user_id 为空")
                                                 logger.debug(f"[WeChat] internal_user_id is None")
+                                        else:
+                                            _trace("分支: VFS 保存失败")
+                                    else:
+                                        _trace("分支: 缺少 internal_user_id/agent_hash, 跳过 VFS 保存",
+                                               internal_user_id=internal_user_id,
+                                               has_binding=binding is not None,
+                                               has_agent_hash=bool(binding.agent_hash if binding else None))
                                 else:
+                                    _trace("分支: CDN 下载内容无效", ciphertext_len=len(ciphertext) if ciphertext else 0)
                                     logger.debug(f"[WeChat] Download failed or token expired")
                             except Exception as e:
+                                _trace("except CDN 下载异常", error=str(e)[:100])
                                 logger.debug(f"[WeChat] Download error: {e}")
                         else:
+                            _trace("分支: encrypt_query_param 或 aes_key 缺失")
                             logger.debug(f"[WeChat] media missing download_url or key3")
+                    else:
+                        _trace("分支: media 不存在")
+                else:
+                    _trace("分支: is_image 但 image_url 已存在, 跳过 CDN")
 
             if is_image and (not user_input or user_input in ("[image]", "[图片]")):
+                _trace("分支: 图片消息 user_input 为空或占位符", user_input=user_input, image_url=str(image_url)[:80] if image_url else None)
                 # 如果 CDN 下载没执行但有 image_url（已由 wechat_service 保存），构造消息
                 if image_url:
+                    _trace("分支: 有 image_url, 构造 VFS 路径消息", image_url=image_url)
                     user_input = f'用户给你发送了一张图片，已保存到"{image_url}"。\n请使用 spawn_subagent 工具识别图片内容，或等待用户指示。'
                     logger.debug(f"[WeChat] Using pre-saved image at {image_url}")
                 else:
+                    _trace("分支: 无 image_url, 图片处理失败, 告知用户并返回")
                     # 图片下载失败，告知用户并且不转发给 Agent
                     await wechat_service.send_message(
                         to_user_id=from_user_id,
@@ -819,11 +924,16 @@ async def setup_message_handler():
                         context_token=context_token
                     )
                     logger.debug(f"[WeChat] handle_wechat_message: DONE (image download failed) for {from_user_id}")
+                    _trace("return 前: 图片下载失败")
+                    _write_trace_json()
                     return
 
             if not user_input and not is_image:
                 # 空消息：忽略
+                _trace("分支: 空消息且非图片, 忽略返回")
                 logger.debug(f"[WeChat] handle_wechat_message: empty message, ignoring for {from_user_id}")
+                _trace("return 前: 空消息")
+                _write_trace_json()
                 return
 
             logger.debug(f"[WeChat] Received message from {from_user_id}: {user_input[:50] if user_input else '[image]'}...")
@@ -831,25 +941,34 @@ async def setup_message_handler():
 
             # 绑定已在前面查找过
             if not binding:
+                _trace("分支: binding 不存在, 忽略返回", from_user_id=str(from_user_id)[:30] if from_user_id else None)
                 logger.warning(f"[WeChat] No binding for openid: {from_user_id}")
+                _trace("return 前: binding 不存在")
+                _write_trace_json()
                 return
             logger.debug(f"[WeChat] handle_wechat_message: binding found for {from_user_id}")
 
             # 发送 typing 状态（带超时保护，避免阻塞）
             logger.debug(f"[WeChat] handle_wechat_message: sending typing for {from_user_id}")
             try:
+                _trace("try send_typing 开始")
                 await asyncio.wait_for(
                     wechat_service.send_typing(from_user_id, context_token),
                     timeout=10.0
                 )
+                _trace("try send_typing 成功")
             except asyncio.TimeoutError:
+                _trace("except send_typing 超时")
                 logger.warning(f"[WeChat] send_typing timed out for {from_user_id}")
             except Exception as e:
+                _trace("except send_typing 异常", error=str(e)[:100])
                 logger.warning(f"[WeChat] send_typing error: {e}")
             logger.debug(f"[WeChat] handle_wechat_message: typing sent for {from_user_id}")
 
             logger.debug(f"[WeChat] handle_wechat_message: calling stream_ai_service for {from_user_id}")
+            _trace("调用 stream_ai_service", user_id=binding.user_id, agent_hash=binding.agent_hash)
             try:
+                _trace("try stream_ai_service 开始")
                 await asyncio.wait_for(
                     stream_ai_service(
                         binding.user_id,
@@ -861,7 +980,9 @@ async def setup_message_handler():
                     ),
                     timeout=300.0
                 )
+                _trace("try stream_ai_service 成功")
             except asyncio.TimeoutError:
+                _trace("except stream_ai_service 超时")
                 logger.debug(f"[WeChat] AI service timed out for {from_user_id}")
                 logger.error(f"[WeChat] AI service timed out for {from_user_id}")
                 await wechat_service.send_message(
@@ -870,6 +991,7 @@ async def setup_message_handler():
                     context_token=context_token
                 )
             except Exception as e:
+                _trace("except stream_ai_service 异常", error=str(e)[:100])
                 logger.debug(f"[WeChat] AI service error for {from_user_id}: {e}")
                 logger.debug(f"[WeChat] AI service error traceback:\n{traceback.format_exc()}")
                 logger.error(f"[WeChat] AI service error: {e}")
@@ -878,12 +1000,17 @@ async def setup_message_handler():
                     text="抱歉，AI 服务暂时不可用，请稍后再试。",
                     context_token=context_token
                 )
+            _trace("handle_wechat_message 正常结束", from_user_id=str(from_user_id)[:30] if from_user_id else None)
             logger.debug(f"[WeChat] handle_wechat_message: DONE for {from_user_id}")
 
         except Exception as e:
+            _trace("except 外层异常", error=str(e)[:200])
             logger.debug(f"[WeChat] Error handling message: {e}")
             logger.debug(f"[WeChat] Error handling message traceback:\n{traceback.format_exc()}")
             logger.error(f"[WeChat] Error handling message: {e}")
+        finally:
+            _trace("finally: 写入 trace JSON 到磁盘", trace_dir=_trace_dir, steps=len(_trace_log))
+            _write_trace_json()
 
     async def stream_ai_service(user_id: int, user_input: str, to_user_id: str, context_token: Optional[str], image_url: Optional[str] = None, agent_hash: str = None):
         """
