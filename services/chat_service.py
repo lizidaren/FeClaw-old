@@ -277,7 +277,11 @@ class ChatService:
 当用户发送图片时，图片会保存到 VFS 工作区路径下。
 你可以使用 spawn_subagent 工具启动子 Agent 来识别图片内容（OCR、图像理解等）。
 收到图片后，先确认图片内容，再根据用户指示执行后续操作。
-如需对图片进行编辑、转换等操作，可以使用 bash 工具调用相应命令处理。""")
+如需对图片进行编辑、转换等操作，可以使用 bash 工具调用相应命令处理。
+
+【模型选择参考】
+在调用 spawn_subagent 时，如何选择合适的模型和 reasoning_effort 参数，请参考 /public/feclaw/model_selection.md 文档。
+""")
 
         return "\n\n".join(parts)
     
