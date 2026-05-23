@@ -131,7 +131,8 @@ class AgentService:
                     messages=working_messages,
                     provider=settings.AGENT_LLM_PROVIDER,
                     model=settings.AGENT_LLM_MODEL,
-                    tools=tool_definitions
+                    tools=tool_definitions,
+                    reasoning_effort=settings.AGENT_LLM_REASONING_EFFORT,
                 ):
                     if event["type"] == "token":
                         # 流式输出文本片段

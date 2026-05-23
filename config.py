@@ -50,6 +50,7 @@ class Settings(BaseSettings):
     # Agent 模型配置
     AGENT_LLM_PROVIDER: str = "deepseek"
     AGENT_LLM_MODEL: str = "deepseek-chat"
+    AGENT_LLM_REASONING_EFFORT: str = "off"  # "off" | "high" | "max"（仅 deepseek 有效）
     DEFAULT_RECOGNITION_MODEL: str = "glm-4v-flash"
 
     # OAuth Client 配置（FeClaw 作为 OAuth Client 接入 FirstEntrancePlatform）

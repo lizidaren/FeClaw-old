@@ -596,7 +596,8 @@ class LLMService:
         provider: Optional[str] = None,
         model: Optional[str] = None,
         tools: Optional[List[Dict[str, Any]]] = None,
-        request_type: str = "agent_tool_stream"
+        request_type: str = "agent_tool_stream",
+        reasoning_effort: Optional[str] = None,
     ) -> AsyncGenerator[Dict[str, Any], None]:
         """
         流式调用LLM支持工具调用
@@ -622,6 +623,10 @@ class LLMService:
         
         if tools:
             payload["tools"] = tools
+        
+        # 深度思考（仅 deepseek 支持）
+        if provider_name == "deepseek" and reasoning_effort in ("high", "max"):
+            payload["thinking"] = {"type": "enabled"}
         
         # 记录统计
         asyncio.create_task(self._record_stat(provider_name, model or "deepseek-chat", request_type))
@@ -653,6 +658,11 @@ class LLMService:
                         if content_chunk:
                             full_content += content_chunk
                             yield {"type": "token", "content": content_chunk}
+                        
+                        # 深度思考过程（仅 deepseek）
+                        reasoning_chunk = delta.get("reasoning_content", "")
+                        if reasoning_chunk:
+                            yield {"type": "token", "content": reasoning_chunk}
                         
                         # 处理 tool_calls（在流的最后部分）
                         delta_tool_calls = delta.get("tool_calls", None)
