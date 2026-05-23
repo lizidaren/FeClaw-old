@@ -804,7 +804,7 @@ async def setup_message_handler():
                         else:
                             logger.debug(f"[WeChat] media missing download_url or key3")
 
-            if is_image and not user_input:
+            if is_image and (not user_input or user_input in ("[image]", "[图片]")):
                 # 如果 CDN 下载没执行但有 image_url（已由 wechat_service 保存），构造消息
                 if image_url:
                     user_input = f'用户给你发送了一张图片，已保存到"{image_url}"。\n请使用 spawn_subagent 工具识别图片内容，或等待用户指示。'
