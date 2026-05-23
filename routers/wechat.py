@@ -752,12 +752,26 @@ async def setup_message_handler():
                                         ciphertext = await resp.read()
                                         logger.debug(f"[WeChat] Downloaded {len(ciphertext)} bytes, status={resp.status}")
                                 if ciphertext and len(ciphertext) > 100:
+                                    import time as _time
+                                    ts = int(_time.time() * 1000)
+                                    cdn_dir = "/tmp/wechat_cdn"
+                                    os.makedirs(cdn_dir, exist_ok=True)
+                                    _enc_path = os.path.join(cdn_dir, f"cdn_{ts}_encrypted.bin")
+                                    with open(_enc_path, "wb") as f:
+                                        f.write(ciphertext)
+                                    logger.info(f"[WeChat] Saved encrypted CDN data: {_enc_path} ({len(ciphertext)} bytes)")
+
                                     import base64
                                     from services.wechatbot_sdk.crypto import decrypt_aes_ecb
                                     from services.wechatbot_sdk.crypto import decode_aes_key
                                     key = decode_aes_key(aes_key)
                                     plaintext = decrypt_aes_ecb(ciphertext, key)
                                     logger.debug(f"[WeChat] Decrypted to {len(plaintext)} bytes")
+
+                                    _dec_path = os.path.join(cdn_dir, f"cdn_{ts}_decrypted.png")
+                                    with open(_dec_path, "wb") as f:
+                                        f.write(plaintext)
+                                    logger.info(f"[WeChat] Saved decrypted CDN data: {_dec_path} ({len(plaintext)} bytes)")
                                     if internal_user_id and binding and binding.agent_hash:
                                         vfs_path = await _download_and_save_image_to_vfs(
                                             f"data:image/png;base64,{base64.b64encode(plaintext).decode()}",
@@ -1147,6 +1161,31 @@ async def setup_message_handler():
                 user_content = user_input
 
             messages.append({"role": "user", "content": user_content})
+
+            # ========== 调试日志：保存 API 请求数据 ==========
+            try:
+                import time as _time
+                ts = int(_time.time() * 1000)
+                debug_dir = f"/tmp/wechat_debug/{ts}"
+                os.makedirs(debug_dir, exist_ok=True)
+                import json as _json
+                debug_data = {
+                    "user_id": user_id,
+                    "to_user_id": to_user_id,
+                    "user_input": user_input,
+                    "image_url": image_url,
+                    "user_content": user_content if isinstance(user_content, str) else repr(user_content),
+                    "messages": [
+                        {k: v for k, v in m.items() if k != "content"} | {"content": m["content"] if isinstance(m["content"], str) else repr(m["content"])}
+                        for m in messages
+                    ],
+                }
+                with open(os.path.join(debug_dir, "request.json"), "w", encoding="utf-8") as f:
+                    _json.dump(debug_data, f, ensure_ascii=False, indent=2)
+                logger.info(f"[WeChat] Debug data saved to {debug_dir}/request.json")
+            except Exception:
+                pass
+            # ========== 调试日志结束 ==========
 
             # 如果有auto-save，通知用户
             if autosave_session_id:

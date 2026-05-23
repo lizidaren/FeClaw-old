@@ -59,12 +59,30 @@ async def _download_wechat_image_from_media(media, aes_key_override: str | None 
                 raise RuntimeError(f"CDN download failed: HTTP {resp.status}")
             ciphertext = await resp.read()
 
+    # 保存原始加密数据到 /tmp/wechat_cdn/
+    import time as _time
+    ts = int(_time.time() * 1000)
+    cdn_dir = "/tmp/wechat_cdn"
+    os.makedirs(cdn_dir, exist_ok=True)
+    _enc_path = os.path.join(cdn_dir, f"cdn_{ts}_encrypted.bin")
+    with open(_enc_path, "wb") as f:
+        f.write(ciphertext)
+    logger.info(f"[WeChat] Saved encrypted CDN data: {_enc_path} ({len(ciphertext)} bytes)")
+
     # aes_key 优先取 override（ImageContent 层级）
     aes_key = aes_key_override or getattr(media, 'aes_key', None)
     if not aes_key:
         raise ValueError("aes_key is empty (neither CDNMedia.aes_key nor override provided)")
     key = decode_aes_key(aes_key)
-    return decrypt_aes_ecb(ciphertext, key)
+    plaintext = decrypt_aes_ecb(ciphertext, key)
+
+    # 保存解密后的数据
+    _dec_path = os.path.join(cdn_dir, f"cdn_{ts}_decrypted.png")
+    with open(_dec_path, "wb") as f:
+        f.write(plaintext)
+    logger.info(f"[WeChat] Saved decrypted CDN data: {_dec_path} ({len(plaintext)} bytes)")
+
+    return plaintext
 
 
 

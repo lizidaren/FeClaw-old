@@ -214,9 +214,9 @@ class AgentToolsService:
 
     @tool(description="列出 workspace 目录下的文件", category="file")
     def file_list(self, dir: str = "") -> str:
-        """列出 COS 目录"""
-        if ".." in dir or (dir and dir.startswith("/")):
-            return "Error: 路径不允许 .. 或绝对路径"
+        """列出 workspace 目录下的文件"""
+        if ".." in dir:
+            return "Error: 路径不允许 .."
 
         # 使用 VFS 解析路径并列出目录
         cos_prefix, err = self._vfs._resolve_to_dir_prefix(dir)
