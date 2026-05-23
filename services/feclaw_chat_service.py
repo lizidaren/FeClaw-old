@@ -192,6 +192,8 @@ class FeClawChatService:
             elif event.type == ChatEventType.TOOL_CALL:
                 # 工具调用
                 yield f"event: tool\ndata: {json.dumps({'content': event.content, 'tool_name': event.tool_name}, ensure_ascii=False)}\n\n"
+                # 工具调用后可能长时间无数据（工具执行中），加填充强制 CDN flush 已输出的内容
+                yield f": flush {' ' * 2048}\n\n"
             
             elif event.type == ChatEventType.TOOL_RESULT:
                 # 工具结果
@@ -204,8 +206,8 @@ class FeClawChatService:
                 }
             
             elif event.type == ChatEventType.KEEPALIVE:
-                # 心跳注释（对前端透明，但保持 CDN 连接活跃）
-                yield ": keepalive\n\n"
+                # 心跳注释（加填充字节强制触发 CDN flush）
+                yield ": keepalive " + ("x" * 1024) + "\n\n"
             
             elif event.type == ChatEventType.ERROR:
                 yield f"event: error\ndata: {json.dumps({'code': 'LLM_ERROR', 'message': event.error_message}, ensure_ascii=False)}\n\n"
