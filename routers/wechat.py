@@ -792,14 +792,19 @@ async def setup_message_handler():
                             logger.debug(f"[WeChat] media missing download_url or key3")
 
             if is_image and not user_input:
-                # 图片无指令：直接回复确认
-                await wechat_service.send_message(
-                    to_user_id=from_user_id,
-                    text="图片已收到，有什么需要做的吗？",
-                    context_token=context_token
-                )
-                logger.debug(f"[WeChat] handle_wechat_message: DONE (image ack) for {from_user_id}")
-                return
+                # 如果 CDN 下载没执行但有 image_url（已由 wechat_service 保存），构造消息
+                if image_url:
+                    user_input = f'用户给你发送了一张图片，已保存到"{image_url}"。\n请使用 spawn_subagent 工具识别图片内容，或等待用户指示。'
+                    logger.debug(f"[WeChat] Using pre-saved image at {image_url}")
+                else:
+                    # 纯图片无指令、无路径：回复确认但不转发给 Agent
+                    await wechat_service.send_message(
+                        to_user_id=from_user_id,
+                        text="图片已收到，有什么需要做的吗？",
+                        context_token=context_token
+                    )
+                    logger.debug(f"[WeChat] handle_wechat_message: DONE (image ack) for {from_user_id}")
+                    return
 
             if not user_input and not is_image:
                 # 空消息：忽略
