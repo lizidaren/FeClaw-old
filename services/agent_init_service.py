@@ -137,7 +137,7 @@ class AgentInitService:
         "end_conversation", "list_conversations", "load_conversation",
         "generate_summary", "search_sessions", "auto_suggest_session",
         "edit", "spawn_subagent", "list_subagent_roles", "create_share_link", "generate_totp",
-        "text_extract", "text_summarize", "text_translate", "image_generate", "html_render"
+        "text_summarize", "text_translate", "image_generate", "html_render"
     ]
 
     # 回复风格选项

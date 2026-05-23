@@ -295,66 +295,6 @@ class AgentToolsService:
 
     # ========== 文本工具（P2）==========
 
-    @tool(description="从图片中提取文字（OCR）。传入 VFS 中的图片路径，返回图片中的文字内容。", category="code")
-    def text_extract(self, image_path: str) -> str:
-        """
-        从图片中提取文字（OCR），使用 Doubao Vision API。
-
-        Args:
-            image_path: VFS 中的图片路径
-
-        Returns:
-            提取的文字内容
-        """
-        import base64
-
-        if not settings.DOUBAO_API_KEY:
-            return "Error: DOUBAO_API_KEY 未配置"
-
-        # 读取图片文件（原始字节）
-        cos_key = f"{settings.TENCENT_COS_PREFIX}agents/{self.agent_hash}{image_path}"
-        try:
-            from services.storage_service import StorageService
-            storage = StorageService()
-            content = storage.get_file_content(key=cos_key)
-            if not content:
-                return f"Error: 文件不存在或读取失败 {image_path}"
-            image_base64 = base64.b64encode(content).decode("utf-8")
-        except Exception as e:
-            return f"Error: 读取图片失败 {image_path}: {e}"
-
-        # 判断图片 MIME 类型
-        ext = os.path.splitext(image_path)[1].lower()
-        mime_map = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".bmp": "image/bmp"}
-        mime_type = mime_map.get(ext, "image/png")
-        data_url = f"data:{mime_type};base64,{image_base64}"
-
-        try:
-            with httpx.Client(timeout=60.0) as client:
-                response = client.post(
-                    f"{settings.DOUBAO_BASE_URL}/chat/completions",
-                    headers={
-                        "Authorization": f"Bearer {settings.DOUBAO_API_KEY}",
-                        "Content-Type": "application/json"
-                    },
-                    json={
-                        "model": "doubao-seed-2-0-lite-260215",
-                        "messages": [
-                            {"role": "user", "content": [
-                                {"type": "image_url", "image_url": {"url": data_url}},
-                                {"type": "text", "text": "请提取这张图片中的所有文字。只需要返回提取的文字内容，不要添加任何解释或说明。"}
-                            ]}
-                        ]
-                    }
-                )
-                response.raise_for_status()
-                result = response.json()
-                text = result.get("choices", [{}])[0].get("message", {}).get("content", "")
-                return text.strip() or "(未识别到文字)"
-        except Exception as e:
-            logger.error(f"[text_extract] OCR 失败: {e}")
-            return f"Error: OCR 失败: {e}"
-
     @tool(description="对长文本生成简洁摘要。传入需要总结的文本，返回精简后的摘要。", category="code")
     def text_summarize(self, content: str) -> str:
         """
