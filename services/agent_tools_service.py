@@ -759,16 +759,20 @@ class AgentToolsService:
     
     async def _search_tencent(self, query: str) -> str:
         """
-        L1 极简搜索：腾讯搜狗
-        - 速度：~1s
-        - 返回：原始搜索结果（多条）
+        L1 极简搜索：腾讯搜狗 → DeepSeek 清洗
+        - 速度：~15s
+        - 流程：腾讯搜索原始结果 → DeepSeek v4 flash 整理
+        - 返回：结构化摘要
         """
         import json
         
         if not settings.TENCENT_SEARCH_API_KEY:
             return "Error: 腾讯搜索 API Key 未配置（TENCENT_SEARCH_API_KEY）"
+        if not settings.DEEPSEEK_API_KEY:
+            return "Error: DeepSeek API Key 未配置，无法进行搜索结果清洗"
         
         try:
+            # Step 1: 腾讯搜索获取原始结果
             async with httpx.AsyncClient(timeout=30.0) as client:
                 resp = await client.post(
                     settings.TENCENT_SEARCH_URL,
@@ -782,45 +786,68 @@ class AgentToolsService:
                 data = resp.json()
                 
                 if "Response" not in data:
-                    return f"Error: 响应格式异常"
+                    return f"Error: 腾讯搜索响应格式异常"
                 
                 response_data = data["Response"]
                 
-                # 检查错误
                 if "Error" in response_data:
-                    return f"Error: {response_data['Error'].get('Code', 'Unknown')}: {response_data['Error'].get('Message', '')}"
+                    return f"Error: 腾讯搜索 {response_data['Error'].get('Code', 'Unknown')}: {response_data['Error'].get('Message', '')}"
                 
                 pages = response_data.get("Pages", [])
                 if not pages:
                     return f"未找到与「{query}」相关的结果"
                 
-                # 格式化结果
-                results = []
-                for i, page in enumerate(pages[:8], 1):
+                # 格式化原始结果
+                raw_items = []
+                for page in pages[:8]:
                     try:
-                        page_data = json.loads(page)
-                        title = page_data.get("title", "")
-                        passage = page_data.get("passage", "")
-                        url = page_data.get("url", "")
-                        site = page_data.get("site", "")
-                        score = page_data.get("score", 0)
-                        
-                        results.append(
-                            f"【{i}】{title}\n"
-                            f"   评分: {score:.2f} | 来源: {site}\n"
-                            f"   {passage}\n"
-                            f"   链接: {url}"
+                        pd = json.loads(page)
+                        raw_items.append(
+                            f"结果{len(raw_items)+1} [{pd.get('site', '?')}] (评分:{pd.get('score', 0):.2f}):\n"
+                            f"标题: {pd.get('title', '')}\n"
+                            f"摘要: {pd.get('passage', '')}\n"
+                            f"链接: {pd.get('url', '')}"
                         )
                     except:
                         continue
                 
-                if not results:
+                if not raw_items:
                     return f"未找到与「{query}」相关的结果"
                 
-                return f"🔍 搜索「{query}」(腾讯搜狗)\n\n" + "\n\n".join(results)
+                raw_text = "\n\n".join(raw_items)
+            
+            # Step 2: DeepSeek v4 flash 清洗整理
+            model = settings.DEEPSEEK_SEARCH_MODEL
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                ds_resp = await client.post(
+                    "https://api.deepseek.com/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {settings.DEEPSEEK_API_KEY}",
+                        "Content-Type": "application/json"
+                    },
+                    json={
+                        "model": model,
+                        "messages": [
+                            {"role": "system", "content": "按用户要求完成信息整理"},
+                            {"role": "user", "content": f"整理以下信息并格式化输出，保证全面，不要遗漏细节\n\n{raw_text}"}
+                        ],
+                        "stream": False
+                    },
+                    timeout=60.0
+                )
+                ds_resp.raise_for_status()
+                ds_data = ds_resp.json()
+                cleaned = ds_data.get("choices", [{}])[0].get("message", {}).get("content", "")
+                
+                if cleaned:
+                    return f"🔍 搜索「{query}」\n\n{cleaned}"
+                else:
+                    return f"🔍 搜索「{query}」(腾讯搜狗)\n\n" + "\n\n".join(
+                        item.split("\n摘要: ")[0] for item in raw_items
+                    )
                 
         except Exception as e:
-            return f"Error: 腾讯搜索失败: {e}"
+            return f"Error: 搜索清洗失败: {e}"
     
     async def _search_kimi(self, query: str) -> str:
         """
