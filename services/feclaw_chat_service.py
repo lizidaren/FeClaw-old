@@ -70,14 +70,14 @@ async def _download_and_save_image_to_vfs(image_url: str, user_id: int, agent_ha
         # 生成文件名
         timestamp = int(time.time() * 1000)
         filename = f"temp_{timestamp}.png"
-        vfs_path = f"/images/{filename}"
+        vfs_path = f"/workspace/images/{filename}"
 
         # 写入文件
         storage = StorageService()
         if agent_hash:
-            abs_key = f"feclaw/agents/{agent_hash}/images/{filename}"
+            abs_key = f"feclaw/agents/{agent_hash}/workspace/images/{filename}"
         else:
-            abs_key = f"feclaw/user_workspaces/{user_id}/images/{filename}"
+            abs_key = f"feclaw/user_workspaces/{user_id}/workspace/images/{filename}"
         storage.upload_file(
             file_bytes=image_bytes,
             key=abs_key
