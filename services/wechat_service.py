@@ -753,6 +753,11 @@ class WeChatService:
 
     def _on_sdk_message(self, msg: IncomingMessage, user_id: int, main_loop: asyncio.AbstractEventLoop):
         """SDK 消息回调（在 SDK 线程中调用）—— 使用官方 SDK 的 IncomingMessage 类型
+        import traceback as _tb
+        print(f"[WX_DEBUG] _on_sdk_message: type={msg.type}, images={len(msg.images)}, content={str(msg.content)[:100] if msg.content else "None"}", flush=True)
+        if msg.images:
+            for i, img in enumerate(msg.images):
+                print(f"[WX_DEBUG]   image[{i}]: url={img.url}, media={*** if img.media else "None"}", flush=True)
 
         Args:
             msg: The incoming message from the SDK

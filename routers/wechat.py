@@ -661,6 +661,8 @@ async def setup_message_handler():
 
     async def handle_wechat_message(msg: dict):
         """处理微信消息"""
+        import json as _json  # noqa
+        print(f"[WX_DEBUG] handle_wechat_message: ct={msg.get('content_type')} url={msg.get('image_url')} media={str(msg.get('_media_info'))[:200]}", flush=True)
         try:
             msg_type = msg.get("msg_type")
             from_user_id = msg.get("from_user_id")
