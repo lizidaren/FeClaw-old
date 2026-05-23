@@ -793,13 +793,13 @@ async def setup_message_handler():
                     user_input = f'用户给你发送了一张图片，已保存到"{image_url}"。\n请使用 spawn_subagent 工具识别图片内容，或等待用户指示。'
                     logger.debug(f"[WeChat] Using pre-saved image at {image_url}")
                 else:
-                    # 纯图片无指令、无路径：回复确认但不转发给 Agent
+                    # 图片下载失败，告知用户并且不转发给 Agent
                     await wechat_service.send_message(
                         to_user_id=from_user_id,
-                        text="图片已收到，有什么需要做的吗？",
+                        text="图片处理失败，请稍后重试。",
                         context_token=context_token
                     )
-                    logger.debug(f"[WeChat] handle_wechat_message: DONE (image ack) for {from_user_id}")
+                    logger.debug(f"[WeChat] handle_wechat_message: DONE (image download failed) for {from_user_id}")
                     return
 
             if not user_input and not is_image:
@@ -1132,7 +1132,14 @@ async def setup_message_handler():
                                 {"type": "text", "text": user_input}
                             ]
                         else:
-                            user_content = user_input if user_input else "【图片上传失败】"
+                            # 图片完全下载失败，告知用户并退出
+                            logger.warning(f"[WeChat] Image download failed for user {user_id}")
+                            await wechat_service.send_message(
+                                to_user_id=to_user_id,
+                                text="图片处理失败，请稍后重试。",
+                                context_token=context_token
+                            )
+                            return
             else:
                 user_content = user_input
 
