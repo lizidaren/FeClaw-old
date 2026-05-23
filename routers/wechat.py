@@ -1390,7 +1390,16 @@ async def setup_message_handler():
                         # 第一个 pre_tool 单独发送
                         if not first_pre_tool_sent:
                             first_pre_tool_sent = True
-                            await _send_single(step.content)
+                            # pre_tool 内容中可能包含重复的用户友好语（已通过 accumulated_tokens 发出）
+                            # 所以只将 tool call 部分放入 buffer
+                            tc = step.content
+                            for m in ["🔧", "---\n🔧"]:
+                                idx = tc.find(m)
+                                if idx >= 0:
+                                    tc = tc[idx:].strip()
+                                    break
+                            if tc:
+                                buffer.append(tc)
                         elif system_warning_sent:
                             # 系统警告已发送，后续所有内容都进入 buffer
                             buffer.append(step.content)
