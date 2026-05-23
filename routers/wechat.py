@@ -1372,9 +1372,31 @@ async def setup_message_handler():
                         # 第一个 pre_tool 单独发送
                         if not first_pre_tool_sent:
                             first_pre_tool_sent = True
-                            # 不发送也不缓冲：accumulated_tokens 已发出友好语，
-                            # pre_tool 的内容（tool call 声明）对用户无额外价值
-                            pass
+                            if accumulated_tokens:
+                                # 友好语已通过 accumulated_tokens 发送
+                                pass
+                            else:
+                                # Agent 直接进入工具调用，没有生成友好语
+                                # pre_tool 内容第一段可能就是友好语，提取并发出
+                                content = step.content
+                                # 找 tool call 标记分隔
+                                sep_idx = -1
+                                for sep in ["\n\n🔧", "\n---\n🔧"]:
+                                    idx = content.find(sep)
+                                    if idx >= 0:
+                                        sep_idx = idx
+                                        break
+                                if sep_idx > 0:
+                                    friendly = content[:sep_idx].strip()
+                                    tool_part = content[sep_idx:].strip()
+                                    if friendly:
+                                        await _send_single(friendly)
+                                    if tool_part:
+                                        buffer.append(tool_part)
+                                else:
+                                    # 无分隔，整个 pre_tool 就是友好语，发出去
+                                    await _send_single(content)
+                            # 无论是否为空，都不再处理这个 step 的后续（不进 buffer）
                         elif system_warning_sent:
                             # 系统警告已发送，后续所有内容都进入 buffer
                             buffer.append(step.content)
