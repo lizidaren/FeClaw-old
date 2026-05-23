@@ -737,8 +737,11 @@ async def setup_message_handler():
                     # CDN 下载：使用 media.encrypt_query_param 和 media.aes_key
                     if media:
                         encrypt_query_param = getattr(media, 'encrypt_query_param', None)
-                        # aes_key 在 CDNMedia 对象自身（不是 _media_info dict）
-                        aes_key = getattr(media, 'aes_key', None)
+                        # aes_key 的取值层级（SDK 协议）：
+                        # image_item.aeskey → ImageContent.aes_key (优先)
+                        # image_item.media.aes_key → CDNMedia.aes_key (可能为空字符串)
+                        aes_key = (media_info.get("aes_key") if isinstance(media_info, dict) else getattr(media_info, 'aes_key', None)) or getattr(media, 'aes_key', None) or None
+                        print(f"[WX_DEBUG] CDN check: encrypt_query_param={'有' if encrypt_query_param else '无'}({repr(encrypt_query_param[:20] if encrypt_query_param else None)}), aes_key={'有' if aes_key else '无'}({repr(aes_key[:20] if aes_key else None)})", flush=True)
                         if encrypt_query_param and aes_key:
                             try:
                                 from urllib.parse import quote

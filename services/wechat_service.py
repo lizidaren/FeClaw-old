@@ -30,8 +30,13 @@ logger = logging.getLogger(__name__)
 ILINK_API_BASE = "https://ilinkai.weixin.qq.com"
 ILINK_CDN_BASE = "https://novac2c.cdn.weixin.qq.com/c2c"
 
-async def _download_wechat_image_from_media(media) -> bytes:
-    """从 WeChat CDN 下载并解密图片（iLink 协议）"""
+async def _download_wechat_image_from_media(media, aes_key_override: str | None = None) -> bytes:
+    """从 WeChat CDN 下载并解密图片（iLink 协议）
+
+    Args:
+        media: CDNMedia dataclass（可能 aes_key 为空）
+        aes_key_override: 可选的 aes_key 覆盖（来自 ImageContent.aes_key）
+    """
     import aiohttp
     from urllib.parse import quote
 
@@ -54,7 +59,11 @@ async def _download_wechat_image_from_media(media) -> bytes:
                 raise RuntimeError(f"CDN download failed: HTTP {resp.status}")
             ciphertext = await resp.read()
 
-    key = decode_aes_key(media.aes_key)  # aes_key from CDNMedia dataclass
+    # aes_key 优先取 override（ImageContent 层级）
+    aes_key = aes_key_override or getattr(media, 'aes_key', None)
+    if not aes_key:
+        raise ValueError("aes_key is empty (neither CDNMedia.aes_key nor override provided)")
+    key = decode_aes_key(aes_key)
     return decrypt_aes_ecb(ciphertext, key)
 
 
@@ -955,7 +964,10 @@ class WeChatService:
                             # 尝试从 CDN 下载
                             img_bytes = None
                             if _media_info and _media_info.get("media"):
-                                img_bytes = await _download_wechat_image_from_media(_media_info["media"])
+                                img_bytes = await _download_wechat_image_from_media(
+                                    _media_info["media"],
+                                    aes_key_override=_media_info.get("aes_key") if isinstance(_media_info, dict) else None
+                                )
                             elif image_url:
                                 import httpx
                                 async with httpx.AsyncClient(timeout=30) as client:
