@@ -119,6 +119,10 @@ class AgentExecutor:
         working_messages = messages.copy()
         tool_definitions = self._get_tool_definitions()
 
+        # 熔断器：同一工具连续错误/循环检测
+        consecutive_errors = 0
+        same_tool_count: Dict[str, int] = {}
+
         for round_num in range(MAX_TOOL_ROUNDS):
             # 如果是第二轮及以后（即工具执行后），先输出分隔空行
             if round_num > 0:
@@ -215,7 +219,7 @@ class AgentExecutor:
                         tool_task.cancel()
 
                 # 发送工具结果步骤（简洁提示）
-                result_preview = tool_result[:200] + "..." if len(tool_result) > 200 else tool_result
+                result_preview = tool_result[:2000] + "..." if len(tool_result) > 2000 else tool_result
                 yield Step(
                     step_type="tool_result",
                     content=f"✅ 完成: {result_preview}",
@@ -233,6 +237,21 @@ class AgentExecutor:
                     "name": func_name,
                     "content": enhanced_result
                 })
+
+                # 熔断器：连续错误检测
+                if tool_result.startswith("Error:"):
+                    consecutive_errors += 1
+                    if consecutive_errors >= 3:
+                        yield Step(step_type="final", content=f"工具 {func_name} 连续失败 3 次，已停止执行")
+                        return
+                else:
+                    consecutive_errors = 0
+
+                # 熔断器：同一工具循环检测
+                same_tool_count[func_name] = same_tool_count.get(func_name, 0) + 1
+                if same_tool_count[func_name] >= 5:
+                    yield Step(step_type="final", content=f"工具 {func_name} 重复调用 5 次，可能陷入循环，已停止")
+                    return
 
         # 超过最大轮次，返回提示
         yield Step(step_type="final", content="抱歉，工具调用次数过多，请简化请求。")

@@ -480,6 +480,18 @@ class QwenProvider(LLMProvider):
 
 
 # Provider 配置映射（共享常量，避免在多处重复）
+                response = await client.post(
+                    f"{self.base_url}/chat/completions",
+                    headers=headers,
+                    json=payload
+                )
+                response.raise_for_status()
+                result = response.json()
+                content = result.get("choices", [{}])[0].get("message", {}).get("content", "")
+                yield content
+
+
+# Provider 配置映射（共享常量，避免在多处重复）
 PROVIDER_CONFIG = {
     "deepseek": {
         "api_key_attr": "DEEPSEEK_API_KEY",
