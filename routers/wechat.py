@@ -1345,6 +1345,32 @@ async def setup_message_handler():
 
             messages.append({"role": "user", "content": user_content})
 
+            # 路由层拦截：开启新会话直接处理，不经过 LLM
+            if user_input in ("开启新会话", "新对话", "新会话", "重新开始", "结束对话", "结束会话"):
+                logger.info(f"[WeChat] Intercepted '开启新会话' at router level, skipping LLM")
+                # 调用 end_conversation
+                from services.agent_service import AgentService
+                _agent_svc = AgentService(user_id=user_id, agent_hash=agent_hash)
+                _result = _agent_svc.end_conversation()
+                if _result and "会话已存档" in _result:
+                    # 发干净问候
+                    _greeting = await _generate_greeting_message(str(user_id), agent_hash)
+                    if _greeting:
+                        await wechat_service.send_message(
+                            to_user_id=to_user_id,
+                            text=_greeting,
+                            context_token=context_token
+                        )
+                        logger.info(f"[WeChat] Sent greeting via router-level end_conversation")
+                else:
+                    # 发错误消息
+                    await wechat_service.send_message(
+                        to_user_id=to_user_id,
+                        text=_result or "操作失败",
+                        context_token=context_token
+                    )
+                return
+
             # ========== 调试日志：保存 API 请求数据 ==========
             try:
                 import time as _time
@@ -1468,24 +1494,6 @@ async def setup_message_handler():
                                 buffer.append(step.content)
                             else:
                                 buffer.append(step.content)
-                        
-                        # 只有 end_conversation 成功（确定性的系统返回字符串）才截断
-                        if step.step_type == "tool_result" and step.tool_name == "end_conversation" and step.content and "会话已存档" in step.content:
-                            # 先 flush 已缓冲的内容
-                            if buffer:
-                                await _flush_buffer()
-                            if accumulated_tokens:
-                                await wechat_service.send_message(
-                                    to_user_id=to_user_id,
-                                    text=accumulated_tokens,
-                                    context_token=context_token
-                                )
-                            # 直接退出循环，不继续 LLM 生成
-                            logger.info("[WeChat] end_conversation detected, stopping stream (no follow-up LLM response)")
-                            accumulated_tokens = ""
-                            # 设置标记表示会话已终止
-                            _end_conversation_done = True
-                            break
 
                 # 循环结束，发送剩余内容
                 if accumulated_tokens:
