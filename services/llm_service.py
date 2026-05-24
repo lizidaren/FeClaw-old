@@ -406,6 +406,79 @@ class KimiProvider(LLMProvider):
                 yield content
 
 
+class QwenProvider(LLMProvider):
+    """Qwen (通义千问) 大模型提供商"""
+
+    def __init__(self, api_key: str):
+        self.api_key = api_key
+        self.base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+
+    async def chat(
+        self,
+        messages: List[Dict[str, str]],
+        stream: bool = True,
+        response_format: Optional[Dict[str, str]] = None,
+        model: Optional[str] = None,
+        reasoning_effort: Optional[str] = None,
+        max_tokens: Optional[int] = None,
+        disable_thinking: bool = False
+    ) -> AsyncGenerator[str, None]:
+        """调用 Qwen API (OpenAI 兼容接口)"""
+
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json"
+        }
+
+        payload = {
+            "model": model or "qwen3.6-flash",
+            "messages": messages,
+            "stream": stream,
+        }
+
+        if max_tokens:
+            payload["max_tokens"] = max_tokens
+        if response_format:
+            payload["response_format"] = response_format
+        if disable_thinking:
+            payload["thinking"] = {"type": "disabled"}
+
+        async with httpx.AsyncClient(timeout=300.0) as client:
+            if stream:
+                async with client.stream(
+                    "POST",
+                    f"{self.base_url}/chat/completions",
+                    headers=headers,
+                    json=payload
+                ) as response:
+                    response.raise_for_status()
+                    async for line in response.aiter_lines():
+                        if line.startswith("data: "):
+                            data = line[6:]
+                            if data == "[DONE]":
+                                break
+                            try:
+                                parsed = json.loads(data)
+                                choices = parsed.get("choices", [])
+                                if not choices:
+                                    continue
+                                content = choices[0].get("delta", {}).get("content", "")
+                                if content:
+                                    yield content
+                            except json.JSONDecodeError:
+                                continue
+            else:
+                response = await client.post(
+                    f"{self.base_url}/chat/completions",
+                    headers=headers,
+                    json=payload
+                )
+                response.raise_for_status()
+                result = response.json()
+                content = result.get("choices", [{}])[0].get("message", {}).get("content", "")
+                yield content
+
+
 # Provider 配置映射（共享常量，避免在多处重复）
 PROVIDER_CONFIG = {
     "deepseek": {
@@ -468,6 +541,8 @@ class LLMService:
             self.providers["doubao"] = DoubaoProvider(settings.DOUBAO_API_KEY)
         if settings.KIMI_API_KEY:
             self.providers["kimi"] = KimiProvider(settings.KIMI_API_KEY)
+        if settings.QWEN_API_KEY:
+            self.providers["qwen"] = QwenProvider(settings.QWEN_API_KEY)
 
     def get_provider(self, provider_name: str) -> LLMProvider:
         """获取提供商"""

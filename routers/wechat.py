@@ -23,6 +23,7 @@ from models.database import get_db, User
 from services.wechat_service import wechat_service, WeChatService
 from services.llm_service import llm_service
 from services.agent_service import AgentService
+from config import settings
 from services.chat_service import ChatService
 from services.point_service import PointService
 from utils.auth import get_current_user
@@ -1258,6 +1259,10 @@ async def setup_message_handler():
                                     # 只添加有实际内容的助手回复
                                     # 跳过空内容、dict表示({...})、工具调用标记
                                     if msg.content and not msg.content.startswith("[工具调用]") and not msg.content.startswith("{"):
+                                        # 跳过 end_conversation 残留总结（会话已重置，旧总结不应泄漏到新会话）
+                                        if "end_conversation" in msg.content.lower() or "会话已存档" in msg.content:
+                                            continue
+
                                         # 方案3：标记包含工具调用格式的消息为"历史结果"
                                         content = msg.content
                                         # 清理历史消息中可能残留的 XML 工具调用标签和假冒工具调用文本
@@ -1543,13 +1548,20 @@ async def setup_message_handler():
             store = StorageService()
             base_prefix = f"agents/{agent_hash}/" if agent_hash else f"user_workspaces/{user_id}/"
 
+            # get_file_content 需要完整 COS key（含 prefix）
+            _cos_prefix = "feclaw/"
+
+            def _read_file(key):
+                data = store.get_file_content(f"{_cos_prefix}{base_prefix}{key}")
+                return data.decode('utf-8') if data else ""
+
             # 读取记忆文件 + 人格设定
-            memory = store.read_file(f"{settings.TENCENT_COS_PREFIX}{base_prefix}agent/memory.md") or ""
+            memory = _read_file("agent/memory.md") or ""
             if len(memory) > 500:
                 memory = memory[:500] + "...(截断)"
-            soul = store.read_file(f"{settings.TENCENT_COS_PREFIX}{base_prefix}agent/soul.md") or ""
-            identity = store.read_file(f"{settings.TENCENT_COS_PREFIX}{base_prefix}agent/identity.md") or ""
-            user_info = store.read_file(f"{settings.TENCENT_COS_PREFIX}{base_prefix}agent/user.md") or ""
+            soul = _read_file("agent/soul.md") or ""
+            identity = _read_file("agent/identity.md") or ""
+            user_info = _read_file("agent/user.md") or ""
 
             parts = []
             if soul: parts.append(f"【性格设定】\n{soul.strip()[:300]}")
@@ -1571,11 +1583,12 @@ async def setup_message_handler():
             from services.llm_service import llm_service
             full_response = ""
             async for chunk in llm_service.chat(
-                messages=messages,
-                provider=settings.AGENT_LLM_PROVIDER,
-                model=settings.AGENT_LLM_MODEL,
-                stream=True,
-                request_type="wechat_greeting"
+                messages=[{"role": "system", "content": greeting_prompt}],
+                provider="qwen",
+                model="qwen3.6-flash",
+                stream=False,
+                request_type="wechat_greeting",
+                disable_thinking=True,
             ):
                 full_response += chunk
 
