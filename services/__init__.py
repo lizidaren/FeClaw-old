@@ -1,1 +1,24 @@
 # FeClaw Backend Services
+
+from services.agent_executor import AgentExecutor
+from services.agent_init_service import AgentInitService
+from services.agent_service import AgentService
+from services.agent_tools_service import AgentToolsService
+from services.chat_service import ChatService
+from services.llm_service import LLMService
+from services.storage_service import StorageService
+from services.virtual_filesystem import VirtualFileSystem
+from services.wechat_service import WeChatService
+
+
+__all__ = [
+    "AgentExecutor",
+    "AgentInitService",
+    "AgentService",
+    "AgentToolsService",
+    "ChatService",
+    "LLMService",
+    "StorageService",
+    "VirtualFileSystem",
+    "WeChatService",
+]
