@@ -1299,7 +1299,7 @@ async def setup_message_handler():
                         user_content = user_input
                     else:
                         # 需要构建 prefix
-                        prefix = f'用户给你发送了一张图片，已保存到"{vfs_path}"。\n请使用 spawn_subagent 工具识别图片内容，或等待用户指示。'
+                        prefix = f'用户给你发送了一张图片，已保存到"{vfs_path}"。对于事实性问题（如建筑信息）优先使用 web_search，对于图片内容解析使用 spawn_subagent。'
                         if user_input:
                             user_content = prefix + "\n\n用户消息：" + user_input
                         else:

@@ -424,6 +424,10 @@ PROVIDER_CONFIG = {
         "api_key_attr": "KIMI_API_KEY",
         "base_url": None  # 使用 settings.KIMI_BASE_URL
     },
+    "qwen": {
+        "api_key_attr": "QWEN_API_KEY",
+        "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    },
 }
 
 
@@ -654,7 +658,10 @@ class LLMService:
                     
                     try:
                         parsed = json.loads(data)
-                        choice = parsed.get("choices", [{}])[0]
+                        choices = parsed.get("choices", [])
+                        if not choices:
+                            continue  # 某些模型的中间 chunk choices 为空，跳过
+                        choice = choices[0]
                         
                         # 处理增量内容
                         delta = choice.get("delta", {})
