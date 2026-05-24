@@ -19,7 +19,7 @@ from config import settings
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/console", tags=["Console"])
+router = APIRouter(prefix="/api/v0.2/console", tags=["Console"])
 
 
 # ==========================================
