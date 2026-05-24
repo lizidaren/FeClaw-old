@@ -956,10 +956,16 @@ async def setup_message_handler():
                     # 检查是否有近期上下文（最近 30 分钟内有对话）
                     _has_recent_context = False
                     try:
-                        if history_messages and len(history_messages) > 1:
-                            _last_msg = history_messages[-1]
-                            if isinstance(_last_msg, dict) and _last_msg.get("role") == "assistant":
+                        from models.database import WeChatMessage, SessionLocal
+                        db = SessionLocal()
+                        try:
+                            recent_msgs = db.query(WeChatMessage).filter(
+                                WeChatMessage.binding_id == binding.id,
+                            ).order_by(WeChatMessage.created_at.desc()).limit(2).all()
+                            if len(recent_msgs) >= 2 and recent_msgs[0].direction == "sent":
                                 _has_recent_context = True
+                        finally:
+                            db.close()
                     except Exception:
                         pass
 
@@ -986,6 +992,7 @@ async def setup_message_handler():
                         _trace("return 前: 纯图片无上下文，等待用户文字")
                         _write_trace_json()
                         return
+                else:
                     _trace("分支: 无 image_url, 图片处理失败, 告知用户并返回")
                     # 图片下载失败，告知用户并且不转发给 Agent
                     await wechat_service.send_message(

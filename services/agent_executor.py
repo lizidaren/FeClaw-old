@@ -132,13 +132,11 @@ class AgentExecutor:
             try:
                 router = SmartRouter()
                 _sr_t0 = time.time()
-                decision = await router.route(last_text, context=None, image_info=image_info)
+                decision = await router.route(last_text, context=messages[-6:], image_info=image_info)
                 logger.warning(f"[PERF] SmartRouter: {time.time()-_sr_t0:.1f}s → thinking={decision.thinking} prefetch={len(decision.prefetch or [])}")
             except Exception as e:
                 logger.warning(f"[AgentExecutor] SmartRouter failed: {e}")
                 decision = RouteDecision()
-            except Exception as e:
-                logger.warning(f"[AgentExecutor] SmartRouter failed: {e}")
 
         # 2a. L0 直接回复（不走主模型）
         if decision.direct_reply:
