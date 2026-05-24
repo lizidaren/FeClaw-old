@@ -838,52 +838,29 @@ class WeChatService:
                                 storage.put_object(cos_key, img_bytes)
                                 saved_image_path = f"/workspace/{filename}"
                                 logger.info(f"[WeChat] Saved image to {cos_key}")
-                                # 获取对话上下文（用于意图预测）
-                                _context_str = ""
-                                try:
-                                    db = SessionLocal()
-                                    q = db.query(ChatHistory).filter(
-                                        ChatHistory.agent_hash == binding.agent_hash,
-                                        ChatHistory.user_id == binding.user_id
-                                    )
-                                    # 如果有 session_reset_at，只读取之后的消息（与主模型历史加载保持一致）
-                                    if getattr(binding, 'session_reset_at', None):
-                                        q = q.filter(ChatHistory.created_at > binding.session_reset_at)
-                                    recent_msgs = q.order_by(ChatHistory.created_at.desc()).limit(4).all()
-                                    db.close()
-                                    if recent_msgs:
-                                        # 反转时间序，拼接最近2轮对话
-                                        recent_msgs.reverse()
-                                        _lines = []
-                                        for m in recent_msgs[-4:]:
-                                            label = "用户" if m.role == "user" else "助手"
-                                            _lines.append(f"{label}: {m.content[:100]}")
-                                        _context_str = " | ".join(_lines)
-                                except Exception as e:
-                                    logger.debug(f"[DEBUG] Failed to fetch chat context: {e}")
-                                # 并发：预识别 + 发送typing，让用户更快看到"对方正在输入"
-                                async def _run_4d_and_typing():
-                                    async def _do_4d():
+                                # 并发：3D 预识别 + 发送typing，让用户更快看到"对方正在输入"
+                                async def _run_3d_and_typing():
+                                    async def _do_3d():
                                         try:
-                                            from services.image_describer import describe_image_4d
+                                            from services.image_describer import describe_image_3d
                                             _t = time.time()
-                                            _desc = await describe_image_4d(img_bytes, timeout=15.0, context=_context_str)
+                                            _desc = await describe_image_3d(img_bytes, timeout=15.0)
                                             if _desc:
-                                                logger.info(f"[PERF] wechat_service: 4d_parallel ({time.time()-_t:.1f}s, {len(_desc)} chars)")
-                                                logger.debug(f"[DESC] 4D parallel content:\n{_desc}")
+                                                logger.info(f"[PERF] wechat_service: 3d_parallel ({time.time()-_t:.1f}s, {len(_desc)} chars)")
+                                                logger.debug(f"[DESC] 3D parallel content:\n{_desc}")
                                             return _desc
                                         except Exception as e:
-                                            logger.debug(f"[DEBUG] 4D desc failed: {e}")
+                                            logger.debug(f"[DEBUG] 3D desc failed: {e}")
                                             return None
                                     async def _do_typing():
                                         try:
                                             await self.send_typing(from_user_id, context_token)
                                         except Exception:
                                             pass
-                                    desc_task = asyncio.create_task(_do_4d())
+                                    desc_task = asyncio.create_task(_do_3d())
                                     await _do_typing()
                                     return await desc_task
-                                _img_desc = await _run_4d_and_typing()
+                                _img_desc = await _run_3d_and_typing()
                     except Exception as e:
                         logger.error(f"[WeChat] Failed to save image: {e}", exc_info=True)
 
