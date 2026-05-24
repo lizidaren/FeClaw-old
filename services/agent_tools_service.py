@@ -2945,16 +2945,16 @@ class AgentToolsService:
                 return f"Error: custom_system_prompt 长度超过限制（最大 2000 字符，当前 {len(custom_system_prompt)} 字符）"
             system_prompt = custom_system_prompt
         else:
-            system_prompt = """你是一个视觉分析助手。你会收到一个任务描述和可选的图片。
+            system_prompt = """你是一个 AI 助手。你会收到一个任务描述和可选的图片。
 
 你的任务：
 1. 分析收到的图片（如果有图片）
-2. 根据任务描述，返回自然语言的分析结果
+2. 使用可用的工具来完成任务（如文件读取、网络搜索等）
+3. 根据任务描述，返回自然语言的处理结果
 
-重要约束：
-- 不要尝试保存文件
-- 不要调用任何工具
-- 不要返回JSON或结构化数据
+注意：
+- 不要尝试保存文件或修改文件
+- 不要返回JSON或结构化数据（除非任务明确要求）
 - 只返回自然语言的文本分析结果
 
 示例输出格式：
@@ -2967,54 +2967,53 @@ class AgentToolsService:
             {"role": "user", "content": content}
         ]
 
-        def _run_async_in_thread():
-            """使用 OpenAI SDK 调用 Doubao API（OpenAI 兼容）"""
-            from openai import OpenAI
+        # 推断 subagent 使用的 provider
+        _SUBAGENT_PROVIDER_MAP = {
+            "doubao": "doubao",
+            "qwen3": "doubao",
+            "glm": "doubao",
+            "kimi": "kimi",
+        }
+        model_prefix = model.split("-")[0] if model else ""
+        subagent_provider = _SUBAGENT_PROVIDER_MAP.get(model_prefix, "doubao")
 
-            logger.debug(f"[SPAWN_SUBAGENT] START - model={model}, provider=doubao (OpenAI SDK), reasoning_effort={reasoning_effort}")
+        def _run_subagent_in_thread():
+            """使用 AgentExecutor 执行 subagent 任务（支持工具调用）"""
+            from services.agent_executor import AgentExecutor, SUBAGENT_BLOCKED_TOOLS
+
+            logger.debug(f"[SPAWN_SUBAGENT] START - model={model}, provider={subagent_provider}, reasoning_effort={reasoning_effort}")
             logger.debug(f"[SPAWN_SUBAGENT] messages count={len(messages)}")
             if image_base64:
                 logger.debug(f"[SPAWN_SUBAGENT] image_base64 length={len(image_base64)}")
 
-            # Build messages with image
-            chat_messages = []
-            for msg in messages:
-                if isinstance(msg, dict):
-                    chat_messages.append(msg)
-                else:
-                    chat_messages.append({"role": "user", "content": str(msg)})
+            # 创建独立的 AgentToolsService + AgentExecutor（带工具限制）
+            subagent_tools = AgentToolsService(self.agent_hash)
+            executor = AgentExecutor(
+                self.agent_hash,
+                subagent_tools,
+                blocked_tools=SUBAGENT_BLOCKED_TOOLS,
+            )
 
-            logger.debug(f"[SPAWN_SUBAGENT] Using OpenAI SDK...")
-            logger.debug(f"[SPAWN_SUBAGENT] Model: {model}")
-            logger.debug(f"[SPAWN_SUBAGENT] Timeout: {actual_timeout}s")
+            async def _run():
+                result = ""
+                async for step in executor.chat_with_tools(
+                    messages=messages,
+                    provider=subagent_provider,
+                    model=model,
+                    reasoning_effort=reasoning_effort,
+                ):
+                    if step.step_type == "token":
+                        result += step.content
+                    elif step.step_type == "error":
+                        raise Exception(step.content)
+                return result
 
             try:
-                # Initialize OpenAI client with Doubao base_url
-                client = OpenAI(
-                    api_key=settings.DOUBAO_API_KEY,
-                    base_url="https://ark.cn-beijing.volces.com/api/v3/",
-                    timeout=float(actual_timeout)
-                )
-
-                # Build kwargs for the call
-                kwargs = {
-                    "model": model,
-                    "messages": chat_messages,
-                    "stream": False
-                }
-                if reasoning_effort:
-                    kwargs["extra_body"] = {"reasoning_effort": reasoning_effort}
-
-                # Make the API call
-                response = client.chat.completions.create(**kwargs)
-
-                # Extract content
-                content = response.choices[0].message.content
+                content = asyncio.run(_run())
                 logger.info(f"[SPAWN_SUBAGENT] SUCCESS - response length={len(content)}")
                 return content
-
             except Exception as e:
-                logger.error(f"[SPAWN_SUBAGENT] OpenAI SDK Error: {type(e).__name__}: {e}", exc_info=True)
+                logger.error(f"[SPAWN_SUBAGENT] AgentExecutor Error: {type(e).__name__}: {e}", exc_info=True)
                 raise
 
         # 带重试的执行
@@ -3023,7 +3022,8 @@ class AgentToolsService:
         for attempt in range(max_retries + 1):
             try:
                 with ThreadPoolExecutor(max_workers=1) as executor:
-                    future = executor.submit(_run_async_in_thread)
+                    # 使用 AgentExecutor 执行 subagent 任务
+                    future = executor.submit(_run_subagent_in_thread)
                     result_content = future.result(timeout=actual_timeout + 10).strip()  # 给线程额外的 10 秒
 
                     # 记录成功执行的统计信息
