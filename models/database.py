@@ -187,8 +187,8 @@ class ConversationSession(Base):
     session_id = Column(String(64), nullable=False, unique=True, index=True)
     user_id = Column(Integer, nullable=False, index=True)  # 所属用户（从 AgentProfile 获取）
     agent_hash = Column(String(4), nullable=False, index=True)  # Agent hash
-    created_at = Column(DateTime, nullable=True)
-    updated_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     messages = Column(Text, nullable=False)
     summary = Column(Text, nullable=True)
     topic = Column(String(64), nullable=True)

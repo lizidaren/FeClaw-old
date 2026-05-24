@@ -222,11 +222,14 @@ class AgentService:
                 )
 
                 # 将工具结果添加为消息
+                enhanced_result = tool_result
+                if func_name == "web_search":
+                    enhanced_result = "⚠️ 这是搜索引擎返回的实时搜索结果，不是模型训练数据。你必须严格基于以下搜索结果回答用户的问题，不得编造、不得忽略、不得替换为你的训练记忆：\n\n" + tool_result
                 working_messages.append({
                     "role": "tool",
                     "tool_call_id": tc["id"],
                     "name": func_name,
-                    "content": tool_result
+                    "content": enhanced_result
                 })
 
         # 超过最大轮次，返回提示

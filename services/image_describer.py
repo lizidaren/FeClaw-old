@@ -34,7 +34,7 @@ PROMPTS_4D = {
     "场景": "3句话客观描述此图：主体内容、场景布局、判断这是什么地方或情境。不联想不评价。",
     "文字": "提取图中所有可见文字内容，逐条列出。无文字则回复'无可见文字'。不遗漏。",
     "风格": "3句话描述此图视觉特征：画面构成、色彩光线、整体氛围。不联想不评价。",
-    "意图": "根据图片内容，用1-2句话推测用户发这张图的用途或需求。",
+    "意图": "一句话为主模型提供参考：1)图的用途（延续话题/转换话题/无上下文待确认）；2)用户需求可能性猜测。无上下文时标为待确认，可能是图片先于文字到达。",
 }
 
 # 图片大小限制（超过此大小降级处理）
@@ -150,14 +150,15 @@ async def describe_image_from_path(image_path: str, timeout: float = 15.0) -> Op
         return None
 
 
-async def describe_image_4d(image_data: bytes, timeout: float = 15.0) -> str:
+async def describe_image_4d(image_data: bytes, timeout: float = 15.0, context: Optional[str] = None) -> str:
     """
-    使用 4 个并行 Qwen3.6-35b-a3b 调用，从场景、文字、风格、意图四维度分析图片。
+    使用 4 个并行 Qwen3.6-35b-a3b 调用，从场景、文字、风格、意图与关联性四维度分析图片。
     实测：~2s 完成 4 个维度分析，300+ 字描述。
 
     Args:
         image_data: 原始图片字节数据
         timeout: 每个 API 调用的超时时间（秒）
+        context: 对话上下文文本（可选），用于意图维度更精准的预测
 
     Returns:
         拼接后的多维描述文本（空字符串表示完全失败）
@@ -197,16 +198,21 @@ async def describe_image_4d(image_data: bytes, timeout: float = 15.0) -> str:
         return ""
 
     t0 = time.time()
+    # 意图提示词：有上下文则注入
+    intent_prompt = PROMPTS_4D["意图"]
+    if context:
+        intent_prompt = f"对话上下文：{context}\n\n一句话为主模型提供参考：1)图的用途（延续话题/转换话题）；2)用户需求可能性猜测。注意：图片内容若与上下文明显无关，可能是用户想转换话题。"
+
     results = await asyncio.gather(
         _call_4d(PROMPTS_4D["场景"]),
         _call_4d(PROMPTS_4D["文字"]),
         _call_4d(PROMPTS_4D["风格"]),
-        _call_4d(PROMPTS_4D["意图"]),
+        _call_4d(intent_prompt),
         return_exceptions=True,
     )
     elapsed = time.time() - t0
 
-    labels = ["场景", "文字", "风格", "意图"]
+    labels = ["场景", "文字", "风格", "意图与关联"]
     parts = []
     for label, result in zip(labels, results):
         if isinstance(result, str) and result:

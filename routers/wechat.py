@@ -6,6 +6,7 @@
 import base64
 import os
 import pickle
+import re
 import traceback
 from datetime import datetime
 
@@ -1243,13 +1244,18 @@ async def setup_message_handler():
                                 if msg.direction == "received":
                                     # 跳过空内容或疑似dict表示的内容
                                     if msg.content and not msg.content.startswith("{"):
-                                        history_messages.append({"role": "user", "content": msg.content})
+                                        content = msg.content
+                                        # 清理历史消息中可能残留的 XML 工具调用标签
+                                        content = re.sub(r'</?invoke[^>]*>|</?parameter[^>]*>|🔧\s*执行工具:\s*[\w_]+', '', content).strip()
+                                        history_messages.append({"role": "user", "content": content})
                                 elif msg.direction == "sent":
                                     # 只添加有实际内容的助手回复
                                     # 跳过空内容、dict表示({...})、工具调用标记
                                     if msg.content and not msg.content.startswith("[工具调用]") and not msg.content.startswith("{"):
                                         # 方案3：标记包含工具调用格式的消息为"历史结果"
                                         content = msg.content
+                                        # 清理历史消息中可能残留的 XML 工具调用标签和假冒工具调用文本
+                                        content = re.sub(r'</?invoke[^>]*>|</?parameter[^>]*>|🔧\s*执行工具:\s*[\w_]+', '', content).strip()
                                         if "调用 " in content and "参数" in content:
                                             content = f"[⚠️ 历史工具调用结果，可能已过时，如需确认请重新调用工具]\n{content}"
                                         elif content.startswith("Error:") or "Error: " in content[:50]:

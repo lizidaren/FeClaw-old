@@ -661,8 +661,13 @@ class LLMService:
                         content_chunk = delta.get("content", "")
                         
                         if content_chunk:
-                            full_content += content_chunk
-                            yield {"type": "token", "content": content_chunk}
+                            # 过滤 XML 工具调用标签和 "🔧 执行工具:" 文本
+                            import re as _ft
+                            if _ft.search(r'</?invoke[^>]*>|</?parameter[^>]*>|🔧\s*执行工具:', content_chunk):
+                                full_content += content_chunk  # 累积到 full_content 但不发送给用户
+                            else:
+                                full_content += content_chunk
+                                yield {"type": "token", "content": content_chunk}
                         
                         # 深度思考过程（deepseek 必须在下一轮传回 reasoning_content）
                         reasoning_chunk = delta.get("reasoning_content", "")
@@ -698,7 +703,58 @@ class LLMService:
                     except json.JSONDecodeError:
                         continue
         
+        # 清理 full_content 中残留的 XML 工具调用标签
+        import re as _re
+        full_content = _re.sub(r'</?invoke[^>]*>|</?parameter[^>]*>', '', full_content).strip()
+        
+        # 如果模型在文本中写了 "🔧 执行工具: xxx" 但实际未触发 tool_call，自动识别并创建工具调用
+        if tool_calls_data is None:
+            _fake_tool_pattern = _re.compile(r'🔧\s*执行工具:\s*([\w_]+)')
+            _fake_match = _fake_tool_pattern.search(full_content)
+            if _fake_match:
+                _tool_name = _fake_match.group(1)
+                # 如果是已知工具，创建 tool_call
+                from services.tool_registry import get_tool
+                if get_tool(_tool_name) is not None:
+                    tool_calls_data = [{
+                        "id": f"call_{int(time.monotonic()*1000)}",
+                        "type": "function",
+                        "function": {
+                            "name": _tool_name,
+                            "arguments": "{}"
+                        }
+                    }]
+                # 从文本中去掉这一行
+                full_content = _fake_tool_pattern.sub('', full_content).strip()
+        
+        # 从文本中去掉 "🔧 执行工具: xxx" 模式（防止模型模仿格式输出）
+        _tool_pattern_all = _re.compile(r'🔧\s*执行工具:\s*[\w_]+')
+        full_content = _tool_pattern_all.sub('', full_content).strip()
+        
         # 流结束，返回完整信息
+        # 如果 DeepSeek 使用了 XML 格式的工具调用 (<invoke name="xxx">),
+        # 但 JSON 解析未识别到 tool_calls，则从文本中提取
+        if tool_calls_data is None:
+            _invoke_pattern = _re.compile(r'<invoke\s+name="([^"]+)"\s*>')
+            _match = _invoke_pattern.search(full_content)
+            if _match:
+                _tool_name = _match.group(1)
+                # 提取参数（如果有）
+                _params = {}
+                _param_pattern = _re.compile(r'<parameter\s+name="([^"]+)">([^<]*)</parameter>')
+                for _pm in _param_pattern.finditer(full_content):
+                    _params[_pm.group(1)] = _pm.group(2)
+                # 构建标准 tool_call 格式
+                if not _params:
+                    _params = {"query": full_content.split('>')[0].split('"')[1] if '"' in full_content.split('>')[0] else ""}
+                tool_calls_data = [{
+                    "id": f"call_{int(time.monotonic()*1000)}",
+                    "type": "function",
+                    "function": {
+                        "name": _tool_name,
+                        "arguments": json.dumps(_params, ensure_ascii=False)
+                    }
+                }]
         yield {
             "type": "done",
             "content": full_content,

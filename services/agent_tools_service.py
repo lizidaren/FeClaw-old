@@ -78,7 +78,7 @@ class AgentToolsService:
     def __init__(self, agent_hash: str):
         """
         初始化 Agent 工具服务
-        
+
         Args:
             agent_hash: Agent 的 4 位 hash
         """
@@ -89,7 +89,7 @@ class AgentToolsService:
         self._vfs = VirtualFileSystem(agent_hash=agent_hash)
         self._storage = None
         self._perm_service = PermissionService(agent_hash)
-    
+
     @property
     def user_id(self) -> str:
         """获取所属用户 ID（懒加载）"""
@@ -105,7 +105,7 @@ class AgentToolsService:
             finally:
                 db.close()
         return self._user_id
-    
+
     @property
     def agent_profile(self) -> AgentProfile:
         """获取 AgentProfile（懒加载）"""
@@ -422,17 +422,17 @@ class AgentToolsService:
 #     def html_render(self, content: str, filename: Optional[str] = None) -> str:
 #         """
 #         将 HTML 内容写入 VFS 文件，返回可访问的 URL。
-# 
+#
 #         Args:
 #             content: HTML 内容
 #             filename: 文件名（可选），默认自动生成
-# 
+#
 #         Returns:
 #             文件路径
 #         """
 #         if not filename:
 #             filename = f"render_{int(time.time())}.html"
-# 
+#
 #         path = f"html/{filename}"
 #         return self.file_write(path, content)
 
@@ -683,66 +683,74 @@ class AgentToolsService:
         output = self._sandbox.get_task_output(task_id, lines)
         return output if output else "(无输出)"
 
-    # ========== 搜索工具（三级架构） ==========
+    # ========== 搜索工具（四级架构） ==========
 
-    @tool(description="网页搜索，支持三级搜索服务: minimal(极简~1s原始结果) / advanced(高级~15s LLM总结) / research(研究~40s深度分析) / auto(自动选择)", category="web")
+    @tool(description="网页搜索，支持四级搜索: raw(原始数据~1s) / quick(快速验证~2s) / balanced(均衡推荐~4s) / deep(深度研究~15s) / auto(自动选择)", category="web")
     async def web_search(
         self,
         query: str,
-        level: str = "auto",
+        level: str = "balanced",
         use_cache: bool = True
     ) -> str:
         """
-        网页搜索，支持三级搜索服务。
-        
+        网页搜索，支持四级搜索服务。
+
         Args:
             query: 搜索关键词
             level: 搜索级别
-                - "minimal": L1 极简搜索（腾讯搜狗，~1s，原始结果）
-                - "advanced": L2 高级搜索（Kimi，~15s，LLM 总结）
-                - "research": L3 研究级搜索（百度千帆，~40s，深度分析）
-                - "auto": 自动选择（默认，根据查询长度决定）
+                - "raw": L0 原始数据（腾讯搜狗，~1s，未清洗）
+                - "quick": L1 快速验证（腾讯+DeepSeek清洗，~2s）
+                - "balanced": L2 均衡搜索（Qwen3.5-Flash联网，~4s，默认推荐）
+                - "deep": L3 深度研究（Kimi k2.6联网，~15s）
+                - "auto": 自动选择（根据查询长度决定）
             use_cache: 是否使用缓存（默认 True）
-        
+
         Returns:
             搜索结果文本
         """
         import time
-        
+
         # 自动选择级别
         if level == "auto":
             query_len = len(query)
-            if query_len < 20:
-                level = "minimal"
-            elif query_len < 100:
-                level = "advanced"
+            if query_len < 10:
+                level = "quick"
+            elif query_len < 50:
+                level = "balanced"
             else:
-                level = "research"
-        
+                level = "deep"
+
+        # 向后兼容旧级别名
+        level_map = {"minimal": "raw", "advanced": "balanced", "research": "deep"}
+        level = level_map.get(level, level)
+
         # 检查缓存
         if use_cache:
             cached_result = self._get_cached_search(query, level)
             if cached_result:
                 return f"{cached_result}\n\n💾 (缓存命中)"
-        
+
         start_time = time.time()
         result = None
         service_name = ""
-        
-        if level == "minimal":
+
+        if level == "raw":
             result = await self._search_tencent(query)
-            service_name = "腾讯搜狗"
-        elif level == "advanced":
+            service_name = "腾讯搜狗(原始)"
+        elif level == "quick":
+            result = await self._search_tencent_deepseek(query)
+            service_name = "腾讯+DeepSeek"
+        elif level == "balanced":
+            result = await self._search_qwen(query)
+            service_name = "Qwen3.5-Flash"
+        elif level == "deep":
             result = await self._search_kimi(query)
-            service_name = "Kimi"
-        elif level == "research":
-            result = await self._search_baidu(query)
-            service_name = "百度千帆"
+            service_name = "Kimi k2.6"
         else:
-            return f"Error: 未知的搜索级别 '{level}'，可选: minimal, advanced, research, auto"
-        
+            return f"Error: 未知的搜索级别 '{level}'，可选: raw, quick, balanced, deep, auto"
+
         elapsed_sec = (time.time() - start_time)
-        
+
         # 检查结果，失败时尝试降级
         if result.startswith("Error:"):
             # 尝试降级
@@ -750,13 +758,13 @@ class AgentToolsService:
             if fallback_result:
                 return fallback_result
             return f"{result} | 耗时: {elapsed_sec:.1f}s [{service_name}]"
-        
+
         # 成功，写入缓存
         if use_cache:
             self._set_cached_search(query, level, result)
-        
+
         return f"{result}\n\n⏱️ 耗时: {elapsed_sec:.1f}s | 级别: {level} ({service_name})"
-    
+
     async def _search_tencent(self, query: str) -> str:
         """
         L1 极简搜索：腾讯搜索
@@ -764,10 +772,10 @@ class AgentToolsService:
         - 返回：原始搜索结果（多条）
         """
         import json
-        
+
         if not settings.TENCENT_SEARCH_API_KEY:
             return "Error: 腾讯搜索 API Key 未配置（TENCENT_SEARCH_API_KEY）"
-        
+
         try:
             async with httpx.AsyncClient(timeout=30.0) as client:
                 resp = await client.post(
@@ -780,20 +788,20 @@ class AgentToolsService:
                 )
                 resp.raise_for_status()
                 data = resp.json()
-                
+
                 if "Response" not in data:
                     return f"Error: 响应格式异常"
-                
+
                 response_data = data["Response"]
-                
+
                 # 检查错误
                 if "Error" in response_data:
                     return f"Error: {response_data['Error'].get('Code', 'Unknown')}: {response_data['Error'].get('Message', '')}"
-                
+
                 pages = response_data.get("Pages", [])
                 if not pages:
                     return f"未找到与「{query}」相关的结果"
-                
+
                 # 格式化结果
                 results = []
                 for i, page in enumerate(pages[:8], 1):
@@ -804,7 +812,7 @@ class AgentToolsService:
                         url = page_data.get("url", "")
                         site = page_data.get("site", "")
                         score = page_data.get("score", 0)
-                        
+
                         results.append(
                             f"【{i}】{title}\n"
                             f"   评分: {score:.2f} | 来源: {site}\n"
@@ -813,18 +821,94 @@ class AgentToolsService:
                         )
                     except:
                         continue
-                
+
                 if not results:
                     return f"未找到与「{query}」相关的结果"
-                
+
                 return f"🔍 搜索「{query}」(腾讯搜狗)\n\n" + "\n\n".join(results)
-                
+
         except Exception as e:
             return f"Error: 腾讯搜索失败: {e}"
-    
+
+    async def _search_tencent_deepseek(self, query: str) -> str:
+        """
+        L1 快速验证：腾讯搜索 + DeepSeek V4 Flash 清洗
+        - 速度：~2s
+        - 返回：LLM 整理后的核心事实
+        """
+        # Step 1: 腾讯原始搜索
+        raw_result = await self._search_tencent(query)
+        if raw_result.startswith("Error:"):
+            return raw_result
+
+        # Step 2: DeepSeek 清洗
+        try:
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                ds_prompt = (
+                    f"根据以下关于「{query}」的搜索结果，"
+                    f"提取核心事实（时间、地点、伤亡等），简洁中文回答：\n\n{raw_result}"
+                )
+                resp = await client.post(
+                    "https://api.deepseek.com/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {settings.DEEPSEEK_API_KEY}",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "model": "deepseek-v4-flash",
+                        "messages": [{"role": "user", "content": ds_prompt}],
+                        "thinking": {"type": "disabled"},
+                    },
+                )
+                resp.raise_for_status()
+                data = resp.json()
+                cleaned = data.get("choices", [{}])[0].get("message", {}).get("content", "")
+                if cleaned:
+                    return f"🔍 搜索「{query}」(腾讯+DeepSeek)\n\n{cleaned}"
+                return raw_result
+        except Exception as e:
+            # DeepSeek 清洗失败，返回原始结果
+            return raw_result + f"\n\n(DeepSeek 清洗失败: {e})"
+
+    async def _search_qwen(self, query: str) -> str:
+        """
+        L2 均衡搜索：Qwen3.5-Flash 联网搜索
+        - 速度：~4s
+        - 返回：LLM 总结的搜索结果
+        """
+        import os
+
+        qwen_key = os.getenv("QWEN_VL_KEY", "sk-350794ee23df4d5ebbb3c5c7f166d6fe")
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                resp = await client.post(
+                    "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {qwen_key}",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "model": "qwen3.5-flash",
+                        "messages": [
+                            {"role": "system", "content": "你是搜索助手。直接输出搜索结果中的核心事实，不要添加任何开场白，立即给出信息。"},
+                            {"role": "user", "content": query},
+                        ],
+                        "enable_search": True,
+                        "thinking": {"type": "disabled"},
+                    },
+                )
+                resp.raise_for_status()
+                data = resp.json()
+                content = data.get("choices", [{}])[0].get("message", {}).get("content", "")
+                if content:
+                    return f"🔍 搜索「{query}」(Qwen3.5-Flash)\n\n{content}"
+                return f"(搜索结果为空)"
+        except Exception as e:
+            return f"Error: Qwen 搜索失败: {e}"
+
     async def _search_kimi(self, query: str) -> str:
         """
-        L2 高级搜索：Kimi
+        L3 深度研究：Kimi
         - 速度：~15s
         - 返回：LLM 总结的搜索结果
         """
@@ -885,7 +969,7 @@ class AgentToolsService:
                     return f"Error: Kimi 搜索失败: {e}"
 
         return "（搜索超时）"
-    
+
     async def _search_baidu(self, query: str) -> str:
         """
         L3 研究级搜索：百度千帆
@@ -894,7 +978,7 @@ class AgentToolsService:
         """
         if not settings.BAIDU_SEARCH_API_KEY:
             return "Error: 百度搜索 API Key 未配置（BAIDU_SEARCH_API_KEY）"
-        
+
         try:
             async with httpx.AsyncClient(timeout=90.0) as client:
                 resp = await client.post(
@@ -917,13 +1001,13 @@ class AgentToolsService:
                 )
                 resp.raise_for_status()
                 data = resp.json()
-                
+
                 if "choices" in data and len(data["choices"]) > 0:
                     content = data["choices"][0].get("message", {}).get("content", "")
                     return f"🔍 搜索「{query}」(百度千帆深度搜索)\n\n{content}"
                 else:
                     return f"Error: 百度搜索响应格式异常"
-                    
+
         except Exception as e:
             return f"Error: 百度搜索失败: {e}"
 
@@ -1049,67 +1133,73 @@ class AgentToolsService:
         自动选择搜索级别
 
         选择逻辑：
-        - 短查询（<20字符）→ minimal（简单问题，快速答案）
-        - 研究关键词（分析、比较、研究、深度、详细等）→ research
-        - 默认 → advanced（平衡速度和质量）
+        - 短查询（<10字符）→ quick（简单问题，快速验证）
+        - 研究关键词（分析、比较、研究、深度、详细等）→ deep
+        - 默认 → balanced（平衡速度和质量）
         """
         query_len = len(query)
         query_lower = query.lower()
 
-        # 研究级关键词
-        research_keywords = [
+        # 深度研究级关键词
+        deep_keywords = [
             "分析", "比较", "研究", "深度", "详细", "全面",
             "调研", "报告", "综述", "evaluate", "compare",
             "analyze", "research", "deep", "comprehensive"
         ]
 
-        # 极简级关键词（适合快速查询）
-        minimal_keywords = [
+        # 快速验证级关键词（适合简单查询）
+        quick_keywords = [
             "是什么", "定义", "多少", "何时", "who", "when",
             "what is", "how much", "简单", "快速"
         ]
 
         # 检查关键词
-        for kw in research_keywords:
+        for kw in deep_keywords:
             if kw in query_lower:
-                return "research"
+                return "deep"
 
-        for kw in minimal_keywords:
+        for kw in quick_keywords:
             if kw in query_lower:
-                return "minimal"
+                return "quick"
 
         # 基于长度判断
-        if query_len < 20:
-            return "minimal"
+        if query_len < 10:
+            return "quick"
         elif query_len > 100 or "?" in query or "？" in query:
-            return "research"
+            return "deep"
 
-        return "advanced"
+        return "balanced"
 
     def _try_fallback_search(self, query: str, failed_level: str, original_start_time: float) -> str:
         """
         搜索失败时尝试降级到其他级别
 
         降级顺序：
-        - research 失败 → advanced → minimal → bing_fallback
-        - advanced 失败 → minimal → bing_fallback
-        - minimal 失败 → bing_fallback
+        - deep 失败 → balanced → quick → bing_fallback
+        - balanced 失败 → quick → bing_fallback
+        - quick 失败 → bing_fallback
+        - raw 失败 → bing_fallback
         """
         import time
 
+        # 向后兼容旧级别名
+        level_map = {"research": "deep", "advanced": "balanced", "minimal": "quick"}
+        failed_level = level_map.get(failed_level, failed_level)
+
         fallback_order = {
-            "research": ["advanced", "minimal", "bing_fallback"],
-            "advanced": ["minimal", "bing_fallback"],
-            "minimal": ["bing_fallback"]
+            "deep": ["balanced", "quick", "bing_fallback"],
+            "balanced": ["quick", "bing_fallback"],
+            "quick": ["bing_fallback"],
+            "raw": ["bing_fallback"],
         }
 
         fallback_levels = fallback_order.get(failed_level, [])
         for fallback_level in fallback_levels:
             try:
-                if fallback_level == "minimal":
+                if fallback_level == "quick":
                     result = self._search_tencent_sync(query)
                     service_name = "腾讯搜狗(降级)"
-                elif fallback_level == "advanced":
+                elif fallback_level == "balanced":
                     result = self._search_kimi_sync(query)
                     service_name = "Kimi(降级)"
                 elif fallback_level == "bing_fallback":
@@ -1131,27 +1221,33 @@ class AgentToolsService:
         搜索失败时尝试降级到其他级别（异步版本）
 
         降级顺序：
-        - research 失败 → advanced → minimal → bing_fallback
-        - advanced 失败 → minimal → bing_fallback
-        - minimal 失败 → bing_fallback
+        - deep 失败 → balanced → quick → bing_fallback
+        - balanced 失败 → quick → bing_fallback
+        - quick 失败 → bing_fallback
+        - raw 失败 → bing_fallback
         """
         import time
 
+        # 向后兼容旧级别名
+        level_map = {"research": "deep", "advanced": "balanced", "minimal": "quick"}
+        failed_level = level_map.get(failed_level, failed_level)
+
         fallback_order = {
-            "research": ["advanced", "minimal", "bing_fallback"],
-            "advanced": ["minimal", "bing_fallback"],
-            "minimal": ["bing_fallback"]
+            "deep": ["balanced", "quick", "bing_fallback"],
+            "balanced": ["quick", "bing_fallback"],
+            "quick": ["bing_fallback"],
+            "raw": ["bing_fallback"],
         }
 
         fallback_levels = fallback_order.get(failed_level, [])
         for fallback_level in fallback_levels:
             try:
-                if fallback_level == "minimal":
+                if fallback_level == "quick":
                     result = await self._search_tencent(query)
                     service_name = "腾讯搜狗(降级)"
-                elif fallback_level == "advanced":
-                    result = await self._search_kimi(query)
-                    service_name = "Kimi(降级)"
+                elif fallback_level == "balanced":
+                    result = await self._search_qwen(query)
+                    service_name = "Qwen(降级)"
                 elif fallback_level == "bing_fallback":
                     result = await self._search_bing_fallback_async(query)
                     service_name = "Bing CN(无需API)"
@@ -1373,14 +1469,14 @@ class AgentToolsService:
     def _search_bing_fallback(self, query: str) -> str:
         """
         Bing CN 备选搜索：无需 API Key
-        
+
         特点：通过 web_fetch 抓取 Bing CN 搜索结果页面
         适用于没有配置任何搜索 API Key 时的降级方案
         """
         import asyncio
         import urllib.parse
         import re
-        
+
         try:
             _ensure_nest_asyncio()
             # TODO: 同步方法中创建临时事件循环是 workaround，应改为 async 或使用 trio.to_thread
@@ -1400,11 +1496,11 @@ class AgentToolsService:
         """
         import urllib.parse
         import re
-        
+
         # 构建搜索 URL（使用 Bing CN）
         encoded_query = urllib.parse.quote(query)
         search_url = f"https://cn.bing.com/search?q={encoded_query}&ensearch=0"
-        
+
         try:
             async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
                 resp = await client.get(
@@ -1417,13 +1513,13 @@ class AgentToolsService:
                 )
                 resp.raise_for_status()
                 html = resp.text
-                
+
                 # 解析搜索结果
                 results = self._parse_bing_results(html)
-                
+
                 if not results:
                     return f"未找到与「{query}」相关的结果"
-                
+
                 # 格式化输出
                 output_lines = [f"🔍 搜索「{query}」(Bing CN 备选)"]
                 output_lines.append("")
@@ -1434,12 +1530,12 @@ class AgentToolsService:
                         f"   {r['snippet']}\n"
                         f"   链接: {r['url']}"
                     )
-                
+
                 return "\n\n".join(output_lines)
-                
+
         except Exception as e:
             return f"Error: Bing 搜索请求失败: {e}"
-    
+
     def _parse_bing_results(self, html: str) -> list:
         """
         解析 Bing 搜索结果页面
@@ -1451,20 +1547,20 @@ class AgentToolsService:
         """
         import re
         from urllib.parse import urlparse
-        
+
         results = []
-        
+
         # 方法：先提取所有 p 标签内容作为摘要池
         p_pattern = r'<p[^>]*>(.*?)</p>'
         p_matches = re.findall(p_pattern, html, re.DOTALL)
-        
+
         snippets = []
         for p in p_matches:
             text = re.sub(r'<[^>]+>', '', p).strip()
             text = re.sub(r'\s+', ' ', text)
             # 过滤太短、看起来像脚本、或包含特殊字符的内容
-            if (len(text) > 30 and 
-                not text.startswith('//') and 
+            if (len(text) > 30 and
+                not text.startswith('//') and
                 not text.startswith('function') and
                 not text.startswith('var ') and
                 not text.startswith('if(') and
@@ -1473,28 +1569,28 @@ class AgentToolsService:
                 'document.' not in text and
                 '&' not in text[:10]):  # 过滤掉 HTML 实体开头的内容
                 snippets.append(text[:200])
-        
+
         # 匹配 h2 标签中的链接（标题）
         h2_pattern = r'<h2[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>\s*</h2>'
         h2_matches = re.findall(h2_pattern, html, re.DOTALL)
-        
+
         for i, (url, title_html) in enumerate(h2_matches):
             try:
                 # 清理标题
                 title = re.sub(r'<[^>]+>', '', title_html).strip()
                 title = re.sub(r'\s+', ' ', title)
-                
+
                 # 跳过非 HTTP 链接
                 if not url.startswith('http'):
                     continue
-                
+
                 # 提取域名作为来源
                 parsed = urlparse(url)
                 source = parsed.netloc
-                
+
                 # 尝试使用对应的摘要（按顺序匹配）
                 snippet = snippets[i] if i < len(snippets) else "（点击链接查看详情）"
-                
+
                 if title and url:
                     results.append({
                         "title": title,
@@ -1504,22 +1600,22 @@ class AgentToolsService:
                     })
             except Exception:
                 continue
-        
+
         # 如果没有结果，尝试备用方法
         if not results:
             link_pattern = r'<a[^>]+href="(https?://[^"]+)"[^>]*>([^<]+)</a>'
             link_matches = re.findall(link_pattern, html)
-            
+
             seen_urls = set()
             for url, title in link_matches[:15]:
                 if url in seen_urls:
                     continue
                 seen_urls.add(url)
-                
+
                 skip_domains = ['bing.com', 'microsoft.com', 'go.microsoft.com']
                 if any(domain in url for domain in skip_domains):
                     continue
-                
+
                 if title and len(title) > 3:
                     parsed = urlparse(url)
                     source = parsed.netloc
@@ -1529,7 +1625,7 @@ class AgentToolsService:
                         "snippet": "（点击链接查看详情）",
                         "source": source
                     })
-        
+
         return results
 
     # ========== 模式切换 ==========
@@ -1576,7 +1672,7 @@ class AgentToolsService:
 
         return f"权限请求: Agent 需要访问 {path}。当前默认权限: {default_perm}。原因: {reason}"
 
-    # file_permission_grant 已注释掉 — Agent 不可见，防止自我授权绕过用户审批
+    # file_permission_grant 已注释掉 - Agent 不可见，防止自我授权绕过用户审批
     # 如需恢复需加入用户确认机制（如 WebSocket 交互式审批）
     # def file_permission_grant(self, path: str, permission: str) -> str:
     #     """设置文件权限"""
@@ -1606,18 +1702,18 @@ class AgentToolsService:
 #     def schedule_reminder(self, content: str, time_str: str) -> str:
 #         """
 #         创建定时提醒
-# 
+#
 #         Args:
 #             content: 提醒内容
 #             time_str: 时间字符串，格式："HH:MM"、"YYYY-MM-DD HH:MM" 或 "in N minutes"
-# 
+#
 #         Returns:
 #             创建结果
 #         """
 #         scheduled_at = parse_time_string(time_str)
 #         if not scheduled_at:
 #             return f"Error: 无法解析时间字符串: {time_str}"
-# 
+#
 #         try:
 #             task = create_reminder(
 #                 user_id=self.user_id,
@@ -1764,13 +1860,13 @@ class AgentToolsService:
         from services.subagent_presets import PRESET_ROLES
         if not PRESET_ROLES:
             return "（无可用预置角色）"
-        
+
         lines = ["【可用的子Agent预置角色】\n"]
         for name, info in PRESET_ROLES.items():
             lines.append(f"• {name}")
             lines.append(f"  名称：{info['name']}")
             lines.append(f"  描述：{info['description']}\n")
-        
+
         lines.append("【使用方式】")
         lines.append("spawn_subagent(")
         lines.append('    model="doubao-seed-2-0-pro-260215",')
@@ -1788,7 +1884,7 @@ class AgentToolsService:
         lines.append('  timeout_seconds=60   # 超时时间（秒），默认600秒')
         lines.append('  max_retries=1        # 重试次数，默认0')
         lines.append('  include_stats=true   # 在结果中显示执行统计（耗时、模型等），默认false')
-        
+
         return "\n".join(lines)
 
     # ========== 分层配置工具 ==========
@@ -2242,7 +2338,7 @@ class AgentToolsService:
                     db_binding = db.query(WeChatBinding).filter(WeChatBinding.id == binding.id).first()
                     if db_binding:
                         db_binding.session_reset_at = datetime.utcnow()
-                    
+
                     # 清理已存档的 WeChatMessage（按 agent_hash 过滤）
                     deleted_count = db.query(WeChatMessage).filter(
                         WeChatMessage.binding_id == binding.id,
@@ -2289,7 +2385,7 @@ class AgentToolsService:
     def _generate_summary_sync(self, messages_json: str) -> str:
         """同步方式生成摘要（用于后台任务）"""
         import json
-        from services.llm_service import LLMService
+        import httpx
 
         try:
             messages = json.loads(messages_json)
@@ -2314,15 +2410,23 @@ class AgentToolsService:
 
 摘要："""
 
-        async def collect_response():
-            llm = LLMService()
-            full_response = ""
-            async for chunk in llm.chat([{"role": "user", "content": prompt}], provider="deepseek"):
-                full_response += chunk
-            return full_response.strip()
-
         try:
-            return asyncio.run(collect_response())
+            from config import settings
+            resp = httpx.post(
+                "https://api.deepseek.com/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {settings.DEEPSEEK_API_KEY}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": "deepseek-chat",
+                    "messages": [{"role": "user", "content": prompt}],
+                },
+                timeout=30.0,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            return data.get("choices", [{}])[0].get("message", {}).get("content", "").strip()
         except Exception as e:
             return f"Error generating summary: {e}"
 
@@ -2431,7 +2535,7 @@ class AgentToolsService:
 
                 # 格式化为友好的对话摘要
                 result = "【历史对话】\n\n"
-                
+
                 # 限制显示的消息数量（避免太长）
                 max_messages = 20
                 if len(messages) > max_messages:
@@ -2441,7 +2545,7 @@ class AgentToolsService:
                 for msg in messages:
                     role = msg.get("role", "unknown")
                     content = msg.get("content", "")
-                    
+
                     # 角色标签
                     if role == "user":
                         role_label = "👤 用户"
@@ -2449,11 +2553,11 @@ class AgentToolsService:
                         role_label = "🤖 助手"
                     else:
                         role_label = f"📋 {role}"
-                    
+
                     # 截断过长的内容
                     if len(content) > 500:
                         content = content[:500] + "...（内容过长已截断）"
-                    
+
                     result += f"{role_label}：{content}\n\n"
                     result += "---\n\n"
 
@@ -2461,10 +2565,10 @@ class AgentToolsService:
                 total_messages = len(messages)
                 date_str = session.updated_at.strftime('%Y-%m-%d %H:%M') if session.updated_at else '未知'
                 result += f"📊 共 {total_messages} 条消息 | 最后更新：{date_str}"
-                
+
                 if session.topic:
                     result += f" | 话题：{session.topic}"
-                
+
                 result += "\n\n💡 你可以基于这些历史上下文继续对话。"
 
                 return result
@@ -2697,16 +2801,16 @@ class AgentToolsService:
 
         Args:
             model: 模型名称。可用模型：
-                  - `doubao-seed-2-0-lite-260215` — 豆包 lite（默认，速度适中，质量好）
-                  - `doubao-seed-2-0-pro-260215` — 豆包 pro（更强但更慢）
-                  - `qwen3-vl-flash` — Qwen3 VL Flash（🏆 最快，首token 1s，推荐）
-                  - `qwen3-vl-plus` — Qwen3 VL Plus（更强，稍慢）
-                  - `qwen3.6-flash` — Qwen3.6 Flash（纯文本，极快）
-                  - `glm-4v-flash` — GLM-4V-flash（快速，纯文本质量好）
-                  - `glm-4.6v` — GLM-4.6V（强推理但慢）
-                  - `kimi-k2.5` — Kimi K2.5（质量好，速度中等）
-                  - `kimi-k2.6` — Kimi K2.6（更强但很慢）
-                  - `auto` — 智能推荐（默认使用 lite 模型）
+                  - `doubao-seed-2-0-lite-260215` - 豆包 lite（默认，速度适中，质量好）
+                  - `doubao-seed-2-0-pro-260215` - 豆包 pro（更强但更慢）
+                  - `qwen3-vl-flash` - Qwen3 VL Flash（🏆 最快，首token 1s，推荐）
+                  - `qwen3-vl-plus` - Qwen3 VL Plus（更强，稍慢）
+                  - `qwen3.6-flash` - Qwen3.6 Flash（纯文本，极快）
+                  - `glm-4v-flash` - GLM-4V-flash（快速，纯文本质量好）
+                  - `glm-4.6v` - GLM-4.6V（强推理但慢）
+                  - `kimi-k2.5` - Kimi K2.5（质量好，速度中等）
+                  - `kimi-k2.6` - Kimi K2.6（更强但很慢）
+                  - `auto` - 智能推荐（默认使用 lite 模型）
                   Agent 可根据任务复杂度和提示词文档自行选择
             reasoning_effort: 深度思考强度。"high"/"medium"/"low" 开启，
                              "off" 显式关闭（推荐），不传默认关闭
@@ -2753,17 +2857,18 @@ class AgentToolsService:
             pass  # 未设置 = 关闭
         else:
             reasoning_effort = None  # 未知值默认关闭
-        
+
         # 设置超时时间（默认 600 秒）
         actual_timeout = timeout_seconds if timeout_seconds else 600
-        
+
         # 记录执行统计（用于调试和性能分析）
         import time
         start_time = time.time()
         call_id = f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{self.agent_hash}"
-        
+
         logger.info(f"[spawn_subagent] START - call_id={call_id}, model={model}, preset_role={preset_role}, timeout={actual_timeout}s")
-        
+        print(f"[spawn_subagent] START - model={model}, reasoning_effort={reasoning_effort}, preset_role={preset_role}", flush=True)
+
         # 调试：写入文件确认方法被调用（限制文件大小，最多保留最近 100 条记录）
         debug_log_path = "/tmp/spawn_subagent_debug.txt"
         try:
@@ -2772,7 +2877,7 @@ class AgentToolsService:
                 file_size = os.path.getsize(debug_log_path)
                 if file_size > 1024 * 1024:  # 1MB
                     os.remove(debug_log_path)
-            
+
             with open(debug_log_path, "a") as f:
                 f.write(f"\n=== {datetime.now().isoformat()} [{call_id}] ===\n")
                 f.write(f"model={model}, reasoning_effort={reasoning_effort}\n")
@@ -2780,7 +2885,7 @@ class AgentToolsService:
                 f.write(f"image_path={image_path}, image_base64={image_base64 is not None}\n")
         except Exception:
             pass  # 调试日志写入失败不应影响主流程
-        
+
         logger.debug("\n\n\n\n启动subagent！！！！！")
         import traceback
         logger.debug("=== CALL STACK ===")
@@ -2870,7 +2975,7 @@ class AgentToolsService:
             logger.debug(f"[SPAWN_SUBAGENT] messages count={len(messages)}")
             if image_base64:
                 logger.debug(f"[SPAWN_SUBAGENT] image_base64 length={len(image_base64)}")
-            
+
             # Build messages with image
             chat_messages = []
             for msg in messages:
@@ -2878,11 +2983,11 @@ class AgentToolsService:
                     chat_messages.append(msg)
                 else:
                     chat_messages.append({"role": "user", "content": str(msg)})
-            
+
             logger.debug(f"[SPAWN_SUBAGENT] Using OpenAI SDK...")
             logger.debug(f"[SPAWN_SUBAGENT] Model: {model}")
             logger.debug(f"[SPAWN_SUBAGENT] Timeout: {actual_timeout}s")
-            
+
             try:
                 # Initialize OpenAI client with Doubao base_url
                 client = OpenAI(
@@ -2890,7 +2995,7 @@ class AgentToolsService:
                     base_url="https://ark.cn-beijing.volces.com/api/v3/",
                     timeout=float(actual_timeout)
                 )
-                
+
                 # Build kwargs for the call
                 kwargs = {
                     "model": model,
@@ -2899,10 +3004,10 @@ class AgentToolsService:
                 }
                 if reasoning_effort:
                     kwargs["extra_body"] = {"reasoning_effort": reasoning_effort}
-                
+
                 # Make the API call
                 response = client.chat.completions.create(**kwargs)
-                
+
                 # Extract content
                 content = response.choices[0].message.content
                 logger.info(f"[SPAWN_SUBAGENT] SUCCESS - response length={len(content)}")
@@ -2920,11 +3025,11 @@ class AgentToolsService:
                 with ThreadPoolExecutor(max_workers=1) as executor:
                     future = executor.submit(_run_async_in_thread)
                     result_content = future.result(timeout=actual_timeout + 10).strip()  # 给线程额外的 10 秒
-                    
+
                     # 记录成功执行的统计信息
                     elapsed_time = time.time() - start_time
                     logger.info(f"[spawn_subagent] SUCCESS - call_id={call_id}, elapsed={elapsed_time:.2f}s, output_len={len(result_content)}, attempts={attempt + 1}")
-                    
+
                     # ========== 输出摘要功能 ==========
                     # 如果启用摘要且输出超过阈值，自动生成摘要
                     MAX_OUTPUT_LENGTH = 2000
@@ -2984,7 +3089,7 @@ class AgentToolsService:
                             stats_prefix += "\n"
                             return stats_prefix + formatted_summary
                         return formatted_summary
-                    
+
                     # 如果请求包含统计信息，添加统计前缀
                     if include_stats:
                         stats_prefix = f"📊 执行统计: 耗时 {elapsed_time:.1f}s | 模型 {model} | 角色 {preset_role or 'default'} | 输出 {len(result_content)} 字符\n"
@@ -2997,16 +3102,16 @@ class AgentToolsService:
             except Exception as e:
                 last_error = e
                 error_type = type(e).__name__
-                
+
                 # 判断是否应该重试
                 should_retry = (
-                    max_retries > 0 and 
+                    max_retries > 0 and
                     attempt < max_retries and
-                    (error_type in ['TimeoutError', 'timeout', 'APITimeoutError', 
-                                   'ConnectionError', 'ConnectionTimeout', 
+                    (error_type in ['TimeoutError', 'timeout', 'APITimeoutError',
+                                   'ConnectionError', 'ConnectionTimeout',
                                    'ReadTimeout', 'ConnectTimeout'])
                 )
-                
+
                 if should_retry:
                     logger.warning(f"[SPAWN_SUBAGENT] Attempt {attempt + 1}/{max_retries + 1} failed: {error_type}: {e}")
                     logger.warning(f"[SPAWN_SUBAGENT] Retrying...")
@@ -3014,15 +3119,15 @@ class AgentToolsService:
                     time.sleep(2 ** attempt)  # 指数退避
                 else:
                     break
-        
+
         # 所有重试都失败，返回错误信息
         import traceback
         elapsed_time = time.time() - start_time
         error_msg = f"Error: spawn_subagent failed after {attempt + 1} attempt(s): {type(last_error).__name__}: {last_error}"
-        
+
         # 记录失败执行的统计信息
         logger.error(f"[spawn_subagent] FAILED - call_id={call_id}, elapsed={elapsed_time:.2f}s, attempts={attempt + 1}, error={type(last_error).__name__}")
-        
+
         # 提供更友好的错误提示
         error_type = type(last_error).__name__
         if 'Timeout' in error_type or 'timeout' in str(last_error):
@@ -3034,7 +3139,7 @@ class AgentToolsService:
             error_msg += "\n\n提示: 网络连接失败。建议："
             error_msg += "\n1. 检查网络连接"
             error_msg += "\n2. 增加 max_retries 参数（如 2）"
-        
+
         logger.error(f"[SPAWN_SUBAGENT] Exception: {error_msg}", exc_info=True)
         return error_msg
 
@@ -3123,25 +3228,25 @@ class AgentToolsService:
         from services.totp_service import totp_service
         from models.database import SessionLocal
         from models.agent_profile import AgentProfile
-        
+
         db = SessionLocal()
         try:
             # 查找用户的 Agent
             agent = db.query(AgentProfile).filter(
                 AgentProfile.user_id == int(self.user_id)
             ).first()
-            
+
             if not agent:
                 # 如果没有 Agent，创建一个
                 agent = totp_service.create_agent(int(self.user_id))
-            
+
             # 生成当前 TOTP 码
             code = totp_service.generate_code(agent.totp_secret)
-            
+
             # 计算过期时间
             from datetime import datetime, timedelta
             expire = datetime.now() + timedelta(minutes=5)
-            
+
             return f"""Code: {code}
 过期时间: {expire.strftime("%Y-%m-%d %H:%M:%S")}
 面板链接: https://{agent.hash}.{settings.FECLAW_CDN_DOMAIN}/login?totp={code}
@@ -3381,7 +3486,7 @@ class AgentToolsService:
         # 默认提示（工具调用原则）
         from datetime import datetime
         current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        
+
         default_hint = f"""【重要：工具调用原则】
 - 当需要获取信息或执行操作时，必须真正调用工具，不要编造或复用历史结果。
 - 历史消息中带有 [⚠️ 历史工具调用结果/历史错误信息] 标记的内容可能已过时，请重新调用工具确认当前状态。

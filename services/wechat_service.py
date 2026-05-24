@@ -20,7 +20,7 @@ from typing import Optional, Dict, Any, List, Callable
 
 import aiohttp
 
-from models.database import SessionLocal, WeChatBinding, WeChatMessage
+from models.database import SessionLocal, WeChatBinding, WeChatMessage, ChatHistory
 from services.wechatbot_sdk import WeChatBot, Credentials, IncomingMessage
 from services.wechatbot_sdk.crypto import decrypt_aes_ecb, decode_aes_key
 
@@ -969,6 +969,7 @@ class WeChatService:
             if self._on_message:
                 # 如果是图片消息，先下载并保存到 Agent 工作区
                 saved_image_path = None
+                _img_desc = None  # 在任何路径前初始化
                 if content_type == "image":
                     try:
                         agent_hash = binding.agent_hash
@@ -997,17 +998,52 @@ class WeChatService:
                                 storage.put_object(cos_key, img_bytes)
                                 saved_image_path = f"/workspace/{filename}"
                                 logger.info(f"[WeChat] Saved image to {cos_key}")
-                                # Pre-LLM: 4 维度并行预识别
-                                _img_desc = None
+                                # 获取对话上下文（用于意图预测）
+                                _context_str = ""
                                 try:
-                                    from services.image_describer import describe_image_4d
-                                    _t0 = time.time()
-                                    _img_desc = await describe_image_4d(img_bytes, timeout=15.0)
-                                    _elapsed = time.time() - _t0
-                                    if _img_desc:
-                                        print(f"[PERF] wechat_service: 4d_parallel ({_elapsed:.1f}s, {len(_img_desc)} chars)", flush=True)
+                                    db = SessionLocal()
+                                    q = db.query(ChatHistory).filter(
+                                        ChatHistory.agent_hash == binding.agent_hash,
+                                        ChatHistory.user_id == binding.user_id
+                                    )
+                                    # 如果有 session_reset_at，只读取之后的消息（与主模型历史加载保持一致）
+                                    if getattr(binding, 'session_reset_at', None):
+                                        q = q.filter(ChatHistory.created_at > binding.session_reset_at)
+                                    recent_msgs = q.order_by(ChatHistory.created_at.desc()).limit(4).all()
+                                    db.close()
+                                    if recent_msgs:
+                                        # 反转时间序，拼接最近2轮对话
+                                        recent_msgs.reverse()
+                                        _lines = []
+                                        for m in recent_msgs[-4:]:
+                                            label = "用户" if m.role == "user" else "助手"
+                                            _lines.append(f"{label}: {m.content[:100]}")
+                                        _context_str = " | ".join(_lines)
                                 except Exception as e:
-                                    print(f"[DEBUG] 4D desc failed in wechat_service: {e}", flush=True)
+                                    print(f"[DEBUG] Failed to fetch chat context: {e}", flush=True)
+                                # 并发：预识别 + 发送typing，让用户更快看到"对方正在输入"
+                                async def _run_4d_and_typing():
+                                    async def _do_4d():
+                                        try:
+                                            from services.image_describer import describe_image_4d
+                                            _t = time.time()
+                                            _desc = await describe_image_4d(img_bytes, timeout=15.0, context=_context_str)
+                                            if _desc:
+                                                print(f"[PERF] wechat_service: 4d_parallel ({time.time()-_t:.1f}s, {len(_desc)} chars)", flush=True)
+                                                print(f"[DESC] 4D parallel content:\n{_desc}", flush=True)
+                                            return _desc
+                                        except Exception as e:
+                                            print(f"[DEBUG] 4D desc failed: {e}", flush=True)
+                                            return None
+                                    async def _do_typing():
+                                        try:
+                                            await self.send_typing(from_user_id, context_token)
+                                        except:
+                                            pass
+                                    desc_task = asyncio.create_task(_do_4d())
+                                    await _do_typing()
+                                    return await desc_task
+                                _img_desc = await _run_4d_and_typing()
                     except Exception as e:
                         logger.error(f"[WeChat] Failed to save image: {e}", exc_info=True)
 
