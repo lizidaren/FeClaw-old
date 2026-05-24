@@ -19,6 +19,20 @@ from .vfs.tokens import Tokenizer
 from .vfs.parser import Parser
 from .vfs.executor import Executor
 from .vfs.registry import get_registry
+from .vfs.paths import (
+    PathResolver,
+    validate_filename as _validate_filename_impl,
+    parse_cos_date as _parse_cos_date_impl,
+    gen_inode as _gen_inode_impl,
+    get_mode_from_name as _get_mode_from_name_impl,
+    format_date as _format_date_impl,
+    format_size as _format_size_impl,
+    classify_suffix as _classify_suffix_impl,
+    mode_to_octal as _mode_to_octal_impl,
+    mode_to_perm_string as _mode_to_perm_string_impl,
+    parse_cut_fields as _parse_cut_fields_impl,
+)
+from .vfs.cos_client import CosClient
 
 logger = logging.getLogger(__name__)
 
@@ -75,15 +89,7 @@ class FileEntry:
     @staticmethod
     def _parse_cos_date(date_str: str) -> float:
         """解析 COS 的 LastModified 时间字符串为 Unix epoch"""
-        try:
-            dt = datetime.strptime(date_str, "%Y-%m-%dT%H:%M:%S.%fZ")
-            return dt.timestamp()
-        except Exception:
-            try:
-                dt = datetime.strptime(date_str, "%Y-%m-%dT%H:%M:%SZ")
-                return dt.timestamp()
-            except Exception:
-                return 0.0
+        return _parse_cos_date_impl(date_str)
 
 
 @dataclass
@@ -166,6 +172,7 @@ class VirtualFileSystem:
         self._cwd = ""  # 默认工作目录设为根目录（/），包含 agent/ 和 workspace/
         self._prev_cwd = ""  # 上一个工作目录（用于 cd -）
         self._storage = storage_service
+        self._cos_client = None  # CosClient 实例（懒加载）
         self._dir_cache: Dict[str, List[VirtualDirEntry]] = {}  # 目录缓存
 
         # Initialize VFS command registry
@@ -182,6 +189,14 @@ class VirtualFileSystem:
             from services.storage_service import StorageService
             self._storage = StorageService()
         return self._storage
+
+    @property
+    def cos_client(self):
+        """懒加载 CosClient"""
+        if self._cos_client is None:
+            from .vfs.cos_client import CosClient
+            self._cos_client = CosClient(self._storage)
+        return self._cos_client
 
     @property
     def versioning(self):
@@ -312,12 +327,7 @@ class VirtualFileSystem:
 
     def _list_cos_dir(self, prefix: str) -> List[Dict]:
         """列出 COS prefix 下的直接子项"""
-        try:
-            objects = self.storage.list_objects(prefix)
-            return objects if objects else []
-        except Exception as e:
-            logger.warning(f"Failed to list COS directory {prefix}: {e}")
-            return []
+        return self.cos_client.list_objects(prefix)
 
     def _parse_dir_contents(self, prefix: str) -> List[VirtualDirEntry]:
         """
@@ -379,42 +389,19 @@ class VirtualFileSystem:
 
     def _gen_inode(self, key: str) -> int:
         """生成 inode"""
-        return int(hashlib.md5(key.encode()).hexdigest()[:8], 16) % (10**8)
+        return _gen_inode_impl(key)
 
     def _get_mode_from_name(self, name: str) -> str:
         """根据文件名获取权限字符串"""
-        if name.endswith(".sh"):
-            return "-rwxr-xr-x"
-        elif "." not in name:
-            return "-rw-r--r--"
-        else:
-            ext = name.rsplit(".", 1)[-1].lower()
-            if ext in ("py", "js", "ts", "cpp", "c", "h", "go", "rs", "java"):
-                return "-rw-r--r--"
-            return "-rw-r--r--"
+        return _get_mode_from_name_impl(name)
 
     def _format_date(self, mtime: float) -> str:
         """格式化日期"""
-        dt = datetime.fromtimestamp(mtime)
-        now = datetime.now()
-        if dt.year == now.year:
-            return dt.strftime(self.DATE_FORMAT)
-        else:
-            return dt.strftime(self.DATE_FORMAT_YEAR)
+        return _format_date_impl(mtime)
 
     def _format_size(self, size: int, human: bool = False) -> str:
         """格式化文件大小"""
-        if not human:
-            return str(size)
-
-        if size < 1024:
-            return str(size)
-        elif size < 1024 * 1024:
-            return f"{size / 1024:.1f}K"
-        elif size < 1024 * 1024 * 1024:
-            return f"{size / (1024 * 1024):.1f}M"
-        else:
-            return f"{size / (1024 * 1024 * 1024):.1f}G"
+        return _format_size_impl(size, human)
 
     def _get_nlink_for_dir(self, prefix: str) -> int:
         """获取目录的 nlink（子目录数 + 2）"""
@@ -697,15 +684,9 @@ class VirtualFileSystem:
 
         return "\n".join(lines)
 
-    def _classify_suffix(self, entry: VirtualDirEntry) -> str:
+    def _classify_suffix(self, entry) -> str:
         """-F 标识符"""
-        if entry.type == "directory":
-            return "/"
-        elif entry.type == "symlink":
-            return "@"
-        elif entry.name.endswith(".sh"):
-            return "*"
-        return ""
+        return _classify_suffix_impl(entry)
 
     # ========== cd 命令 ==========
 
@@ -1007,19 +988,9 @@ class VirtualFileSystem:
             cos_prefix = cos_prefix + prefix.lstrip("/")
         if not cos_prefix.endswith("/"):
             cos_prefix += "/"
-
-        try:
-            objects = self.storage.client.list_objects(
-                Bucket=settings.TENCENT_COS_BUCKET,
-                Prefix=cos_prefix,
-                MaxKeys=1000
-            )
-            if "Contents" in objects:
-                return objects["Contents"]
-            return []
-        except Exception as e:
-            logger.error(f"[VFS] _get_public_files error: {e}")
-            return []
+        return self.cos_client.list_objects_raw(
+            settings.TENCENT_COS_BUCKET, cos_prefix, max_keys=1000
+        )
 
     def _ls_public(self, path: str = "") -> str:
         """
@@ -1425,21 +1396,8 @@ class VirtualFileSystem:
     # ========== touch ==========
 
     def _validate_filename(self, name: str) -> str:
-        """验证文件名是否合法，返回错误消息或空字符串表示通过"""
-        if not name:
-            return "文件名不能为空"
-        if '/' in name:
-            return "文件名不能包含 /"
-        if name.startswith('-'):
-            return "文件名不能以 - 开头（会被当作选项）"
-        if '\x00' in name:
-            return "文件名不能包含 null 字符"
-        # 检查危险字符
-        dangerous = '&|;$`!*?<>\\"\'#'
-        for c in dangerous:
-            if c in name:
-                return f"文件名不能包含特殊字符: {c}"
-        return ""  # 验证通过
+        """验证文件名是否合法"""
+        return _validate_filename_impl(name)
 
     def touch(self, path: str) -> str:
         """创建空文件或更新 mtime"""
@@ -1933,16 +1891,11 @@ class VirtualFileSystem:
 
     def _mode_to_octal(self, mode: str) -> str:
         """权限字符串转八进制"""
-        mapping = {"r": 4, "w": 2, "x": 1, "-": 0}
-        result = 0
-        for c in mode[1:]:  # 跳过第一个字符（文件类型）
-            if c in mapping:
-                result = result * 8 + mapping[c]
-        return f"{result:04o}"
+        return _mode_to_octal_impl(mode)
 
     def _mode_to_perm_string(self, mode: str) -> str:
         """权限字符串转 rwx 格式"""
-        return mode[1:]
+        return _mode_to_perm_string_impl(mode)
 
     # ========== 主入口 ==========
 
@@ -2708,15 +2661,7 @@ class VirtualFileSystem:
 
     def _parse_cut_fields(self, fields_str: str) -> List[Tuple[int, int]]:
         """解析字段规格，如 '1', '1-3', '1,3,5'"""
-        ranges = []
-        for part in fields_str.split(","):
-            part = part.strip()
-            if "-" in part:
-                start, end = part.split("-", 1)
-                ranges.append((int(start), int(end) if end else -1))
-            else:
-                ranges.append((int(part), int(part)))
-        return ranges
+        return _parse_cut_fields_impl(fields_str)
 
     def _cut_by_fields(self, line: str, fields: List[Tuple[int, int]], delimiter: str) -> str:
         """按字段剪切"""
