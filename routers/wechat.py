@@ -1118,12 +1118,8 @@ async def setup_message_handler():
         try:
             logger.info(f"[WeChat] stream_ai_service: starting for user {user_id}")
 
-            # 记录开始时的 session_reset_at，用于后续检测 end_conversation
-            try:
-                _reset_binding = wechat_service.get_binding_by_user(user_id)
-                _reset_before = _reset_binding.session_reset_at if _reset_binding else None
-            except Exception:
-                _reset_before = None
+            # end_conversation 检测标记
+            _end_conversation_done = False
 
             # 积分检查和扣减
             try:
@@ -1259,9 +1255,6 @@ async def setup_message_handler():
                                     # 只添加有实际内容的助手回复
                                     # 跳过空内容、dict表示({...})、工具调用标记
                                     if msg.content and not msg.content.startswith("[工具调用]") and not msg.content.startswith("{"):
-                                        # 跳过 end_conversation 残留总结（会话已重置，旧总结不应泄漏到新会话）
-                                        if "end_conversation" in msg.content.lower() or "会话已存档" in msg.content:
-                                            continue
 
                                         # 方案3：标记包含工具调用格式的消息为"历史结果"
                                         content = msg.content
@@ -1475,6 +1468,42 @@ async def setup_message_handler():
                                 buffer.append(step.content)
                             else:
                                 buffer.append(step.content)
+                        
+                        # 只有 end_conversation 成功（确定性的系统返回字符串）才截断
+                        if step.step_type == "tool_result" and step.tool_name == "end_conversation" and step.content and "会话已存档" in step.content:
+                            # 先 flush 已缓冲的内容
+                            if buffer:
+                                await _flush_buffer()
+                            if accumulated_tokens:
+                                await wechat_service.send_message(
+                                    to_user_id=to_user_id,
+                                    text=accumulated_tokens,
+                                    context_token=context_token
+                                )
+                            # 直接退出循环，不继续 LLM 生成
+                            logger.info("[WeChat] end_conversation detected, stopping stream (no follow-up LLM response)")
+                            accumulated_tokens = ""
+                            # 清理当前流已写入的 WeChatMessage（避免 pre_tool/工具调用文本泄漏到新会话）
+                            try:
+                                from models.database import WeChatMessage, SessionLocal as _SDL
+                                _db = _SDL()
+                                try:
+                                    _binding = wechat_service.get_binding_by_user(user_id)
+                                    if _binding:
+                                        _db.query(WeChatMessage).filter(
+                                            WeChatMessage.binding_id == _binding.id,
+                                            WeChatMessage.agent_hash == agent_hash,
+                                            WeChatMessage.created_at > _binding.session_reset_at
+                                        ).delete(synchronize_session=False)
+                                        _db.commit()
+                                        logger.info(f"[WeChat] Cleaned up {_db.query(WeChatMessage).filter(WeChatMessage.binding_id == _binding.id, WeChatMessage.agent_hash == agent_hash).count()} post-end_conversation messages")
+                                finally:
+                                    _db.close()
+                            except Exception as e:
+                                logger.warning(f"[WeChat] Failed to clean up post-end_conversation messages: {e}")
+                            # 设置标记表示会话已终止
+                            _end_conversation_done = True
+                            break
 
                 # 循环结束，发送剩余内容
                 if accumulated_tokens:
@@ -1495,11 +1524,9 @@ async def setup_message_handler():
                 logger.info(f"[WeChat] stream_ai_service: completed for user {user_id}, total messages: {msg_count}")
                 print(f"[PERF] stream_ai_service: llm_generation ({_time.time()-_llm_start:.1f}s)", flush=True)
 
-                # 检测 end_conversation 是否被调用：session_reset_at 变了 → 发干净问候
-                try:
-                    _now_binding = wechat_service.get_binding_by_user(user_id)
-                    _reset_now = _now_binding.session_reset_at if _now_binding else None
-                    if _reset_now and _reset_now != _reset_before:
+                # end_conversation 成功拦截 → 发干净问候
+                if _end_conversation_done:
+                    try:
                         greeting = await _generate_greeting_message(str(user_id), agent_hash)
                         if greeting:
                             await wechat_service.send_message(
@@ -1508,8 +1535,8 @@ async def setup_message_handler():
                                 context_token=context_token
                             )
                             logger.info(f"[WeChat] Sent new-session greeting ({len(greeting)} chars)")
-                except Exception as e:
-                    logger.warning(f"[WeChat] Failed to send new-session greeting: {e}")
+                    except Exception as e:
+                        logger.warning(f"[WeChat] Failed to send new-session greeting: {e}")
             except Exception as e:
                 logger.debug(f"[WeChat] stream_ai_service: error during streaming loop for user {user_id}: {e}")
                 logger.debug(f"[WeChat] stream_ai_service: traceback:\n{traceback.format_exc()}")
