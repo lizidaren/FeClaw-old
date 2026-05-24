@@ -788,10 +788,10 @@ class WeChatService:
     def _on_sdk_message(self, msg: IncomingMessage, user_id: int, main_loop: asyncio.AbstractEventLoop):
         """SDK 消息回调（在 SDK 线程中调用）—— 使用官方 SDK 的 IncomingMessage 类型
         import traceback as _tb
-        print(f"[WX_DEBUG] _on_sdk_message: type={msg.type}, images={len(msg.images)}, content={str(msg.content)[:100] if msg.content else "None"}", flush=True)
+        logger.debug(f"[WX_DEBUG] _on_sdk_message: type={msg.type}, images={len(msg.images)}, content={str(msg.content)[:100] if msg.content else "None"}")
         if msg.images:
             for i, img in enumerate(msg.images):
-                print(f"[WX_DEBUG]   image[{i}]: url={img.url}, media={*** if img.media else "None"}", flush=True)
+                logger.debug(f"[WX_DEBUG]   image[{i}]: url={img.url}, media={*** if img.media else "None"}")
 
         Args:
             msg: The incoming message from the SDK
@@ -1020,7 +1020,7 @@ class WeChatService:
                                             _lines.append(f"{label}: {m.content[:100]}")
                                         _context_str = " | ".join(_lines)
                                 except Exception as e:
-                                    print(f"[DEBUG] Failed to fetch chat context: {e}", flush=True)
+                                    logger.debug(f"[DEBUG] Failed to fetch chat context: {e}")
                                 # 并发：预识别 + 发送typing，让用户更快看到"对方正在输入"
                                 async def _run_4d_and_typing():
                                     async def _do_4d():
@@ -1029,11 +1029,11 @@ class WeChatService:
                                             _t = time.time()
                                             _desc = await describe_image_4d(img_bytes, timeout=15.0, context=_context_str)
                                             if _desc:
-                                                print(f"[PERF] wechat_service: 4d_parallel ({time.time()-_t:.1f}s, {len(_desc)} chars)", flush=True)
-                                                print(f"[DESC] 4D parallel content:\n{_desc}", flush=True)
+                                                logger.info(f"[PERF] wechat_service: 4d_parallel ({time.time()-_t:.1f}s, {len(_desc)} chars)")
+                                                logger.debug(f"[DESC] 4D parallel content:\n{_desc}")
                                             return _desc
                                         except Exception as e:
-                                            print(f"[DEBUG] 4D desc failed: {e}", flush=True)
+                                            logger.debug(f"[DEBUG] 4D desc failed: {e}")
                                             return None
                                     async def _do_typing():
                                         try:

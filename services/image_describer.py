@@ -219,8 +219,7 @@ async def describe_image_4d(image_data: bytes, timeout: float = 15.0, context: O
             parts.append(f"【{label}】{result}")
 
     combined = "\n".join(parts)
-    print(f"[PERF] image_describer: 4d_parallel ({elapsed:.1f}s, {len(combined)} chars)", flush=True)
-    logger.info(f"[ImageDescriber] 4D parallel done: {elapsed:.1f}s, {len(combined)} chars")
+    logger.info(f"[PERF] image_describer: 4d_parallel ({elapsed:.1f}s, {len(combined)} chars)")
     return combined
 
 

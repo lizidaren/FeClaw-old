@@ -777,7 +777,7 @@ class _VFSFileIO(io.RawIOBase):
                     "mode": "upload"
                 }})
             except Exception as e:
-                print(f"[VFS] WARNING: 写回失败 {{self._path}}: {{e}}", file=sys.stderr)
+                logger.warning(f"[VFS] 写回失败 {self._path}: {e}")
         self._content = None
         super().close()
 

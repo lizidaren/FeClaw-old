@@ -458,7 +458,7 @@ class AIToolsMixin(AgentToolsServiceBase):
         call_id = f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{self.agent_hash}"
 
         logger.info(f"[spawn_subagent] START - call_id={call_id}, model={model}, preset_role={preset_role}, timeout={actual_timeout}s")
-        print(f"[spawn_subagent] START - model={model}, reasoning_effort={reasoning_effort}, preset_role={preset_role}", flush=True)
+        logger.info(f"[spawn_subagent] START - model={model}, reasoning_effort={reasoning_effort}, preset_role={preset_role}")
 
         debug_log_path = "/tmp/spawn_subagent_debug.txt"
         try:

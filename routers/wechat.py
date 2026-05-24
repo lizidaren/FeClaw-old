@@ -677,13 +677,13 @@ async def setup_message_handler():
             line = f"[WX_TRACE] {desc}"
             if extra:
                 line += f" | {extra}"
-            print(line, flush=True)
+            logger.debug(line)
         # 性能计时
         _t0 = _time.time()
         _timing = {"entry": _t0}
         def _log_perf(stage: str):
             elapsed = _time.time() - _t0
-            print(f"[PERF] handle_wechat_message: {stage} ({elapsed:.2f}s from entry)")
+            logger.info(f"[PERF] handle_wechat_message: {stage} ({elapsed:.2f}s from entry)")
             _timing[stage] = elapsed
 
         _log_perf("msg_received")
@@ -1008,8 +1008,7 @@ async def setup_message_handler():
             logger.debug(f"[WeChat] handle_wechat_message: typing sent for {from_user_id}")
 
             _log_perf("pre_llm_complete")
-            print(f"[PERF] handle_wechat_message: calling stream_ai_service (total: {_time.time()-_t0:.2f}s)")
-            logger.debug(f"[WeChat] handle_wechat_message: calling stream_ai_service for {from_user_id}")
+            logger.info(f"[PERF] handle_wechat_message: calling stream_ai_service (total: {_time.time()-_t0:.2f}s)")
             _trace("调用 stream_ai_service", user_id=binding.user_id, agent_hash=binding.agent_hash)
             try:
                 _trace("try stream_ai_service 开始")
@@ -1105,7 +1104,7 @@ async def setup_message_handler():
 
         async def _send_single(text: str):
             """发送单条消息（第一条 pre_tool）"""
-            print(f"[WX_DEBUG] _send_single CALLED: text={text[:80]!r}", flush=True)
+            logger.debug(f"[WX_DEBUG] _send_single CALLED: text={text[:80]!r}")
             nonlocal msg_count
             msg_count += 1
             await wechat_service.send_message(
@@ -1512,7 +1511,7 @@ async def setup_message_handler():
 
                 logger.debug(f"[WeChat] stream_ai_service: streaming loop completed for user {user_id}")
                 logger.info(f"[WeChat] stream_ai_service: completed for user {user_id}, total messages: {msg_count}")
-                print(f"[PERF] stream_ai_service: llm_generation ({_time.time()-_llm_start:.1f}s)", flush=True)
+                logger.info(f"[PERF] stream_ai_service: llm_generation ({_time.time()-_llm_start:.1f}s)")
 
                 # end_conversation 成功拦截 → 发干净问候
                 if _end_conversation_done:
