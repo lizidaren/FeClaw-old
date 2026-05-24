@@ -2816,7 +2816,7 @@ class AgentToolsService:
                              "off" 显式关闭（推荐），不传默认关闭
             task: 任务描述
             image_base64: 图片Base64编码（可选）
-            image_path: VFS图片路径（可选，如 "workspace/images/temp_xxx.png"）
+            image_path: VFS图片路径（可选），例如对于视觉分析任务可传入图片的VFS路径
                        如果提供， backend会读取文件并转换为base64
             custom_system_prompt: 自定义system prompt（可选）
                                  如果不传，默认为视觉分析助手prompt

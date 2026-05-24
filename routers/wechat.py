@@ -895,7 +895,7 @@ async def setup_message_handler():
                                             user_input = (
                                                 f'用户给你发送了一张图片，已保存到"{vfs_path}"。\n'
                                                 + (f'图片概述: {image_desc}\n\n' if image_desc else '')
-                                                + '（以上为预识别描述。如需详细分析图片中的文字/内容，请使用 spawn_subagent 子Agent；\n'
+                                                + '（以上为预识别描述，供参考）'
                                                 + '若仅为根据图片信息进行检索，则无需额外处理。）'
                                             )
                                             logger.debug(f"[WeChat] Image saved to VFS: {vfs_path}")
@@ -953,8 +953,7 @@ async def setup_message_handler():
                     user_input = (
                         f'用户给你发送了一张图片，已保存到"' + image_url + '"。\n'
                         + (f'图片概述: ' + image_desc + '\n\n' if image_desc else '')
-                        + "（以上为预识别描述。如需详细分析图片中的文字/内容，请使用 spawn_subagent 子Agent；\n"
-                        + "若仅为根据图片信息进行检索，则无需额外处理。）"
+                        + "（以上为预识别描述，供参考）"
                     )
                     logger.debug(f"[WeChat] Using pre-saved image at {image_url}" + (f", described ({len(image_desc)} chars)" if image_desc else ""))
                 else:
@@ -1299,7 +1298,7 @@ async def setup_message_handler():
                         user_content = user_input
                     else:
                         # 需要构建 prefix
-                        prefix = f'用户给你发送了一张图片，已保存到"{vfs_path}"。对于事实性问题（如建筑信息）优先使用 web_search，对于图片内容解析使用 spawn_subagent。'
+                        prefix = f'用户给你发送了一张图片，已保存到"{vfs_path}"。用户可能有后续文字说明，无需额外等待。'
                         if user_input:
                             user_content = prefix + "\n\n用户消息：" + user_input
                         else:
@@ -1310,7 +1309,7 @@ async def setup_message_handler():
                 
                     if vfs_path:
                         # 告诉Agent图片已保存的路径
-                        prefix = f'用户给你发送了一张图片，已保存到"{vfs_path}"。\n请使用 spawn_subagent 工具识别图片内容，或等待用户指示。'
+                        prefix = f'用户给你发送了一张图片，已保存到"{vfs_path}"。\n用户可能有后续文字说明，无需额外等待。'
                         if user_input:
                             user_content = prefix + "\n\n用户消息：" + user_input
                         else:

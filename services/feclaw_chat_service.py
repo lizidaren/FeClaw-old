@@ -167,8 +167,7 @@ class FeClawChatService:
                 if image_desc:
                     prefix_parts.append(f"图片概述: {image_desc}")
                     prefix_parts.append("")
-                    prefix_parts.append("（以上为预识别描述。如需详细分析图片中的文字/内容，请使用 spawn_subagent 子Agent；")
-                    prefix_parts.append("若仅为根据图片信息进行检索，则无需额外处理。）")
+                    prefix_parts.append("（以上为预识别描述，供参考。）")
                 
                 prefix = "\n".join(prefix_parts)
                 
