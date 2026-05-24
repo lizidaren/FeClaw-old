@@ -1041,7 +1041,7 @@ class VirtualFileSystem:
                 if content is not None:
                     # 是文件，显示单文件信息
                     return self._format_public_file_info(cos_key, path.split("/")[-1], len(content))
-            except:
+            except Exception:
                 pass
             return f"/public/{path}: No such file or directory"
         
@@ -2069,7 +2069,7 @@ class VirtualFileSystem:
             for tf in temp_files:
                 try:
                     os.unlink(tf)
-                except:
+                except Exception:
                     pass
 
     def _execute_filter_command(self, command: str, input_file: str, output_file: Optional[str]) -> str:

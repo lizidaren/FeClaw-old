@@ -1710,7 +1710,7 @@ async def debug_test_message(request: Request) -> dict:
         user_id = body.get("user_id", 2)
         message = body.get("message", "")
         skip_history = body.get("skip_history", False)
-    except:
+    except Exception:
         return {"error": "Invalid JSON"}
 
     if not message:

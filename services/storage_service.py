@@ -77,7 +77,7 @@ class StorageService:
                 if len(parts) > 1:
                     user_part = parts[1].split("/")[0]
                     return int(user_part)
-        except:
+        except Exception:
             pass
         return None
 

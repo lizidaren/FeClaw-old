@@ -39,7 +39,7 @@ class SessionToolsMixin(AgentToolsServiceBase):
 
         try:
             messages = json.loads(messages_json)
-        except:
+        except Exception:
             return "Error: Invalid messages JSON"
 
         if not messages:
@@ -213,7 +213,7 @@ class SessionToolsMixin(AgentToolsServiceBase):
 
         try:
             messages = json.loads(messages_json)
-        except:
+        except Exception:
             return "Error: Invalid JSON"
 
         if not messages:
@@ -453,7 +453,7 @@ class SessionToolsMixin(AgentToolsServiceBase):
 
         try:
             intent_data = json.loads(intent_result)
-        except:
+        except Exception:
             return ""
 
         intent = intent_data.get("intent", "")

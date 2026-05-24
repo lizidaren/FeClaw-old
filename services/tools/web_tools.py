@@ -245,7 +245,7 @@ class WebToolsMixin(AgentToolsServiceBase):
                             f"   {passage}\n"
                             f"   链接: {url}"
                         )
-                    except:
+                    except Exception:
                         continue
 
                 if not results:
@@ -601,7 +601,7 @@ class WebToolsMixin(AgentToolsServiceBase):
                             f"   {passage[:200]}{'...' if len(passage) > 200 else ''}\n"
                             f"   链接: {url}"
                         )
-                    except:
+                    except Exception:
                         continue
 
                 if not results:

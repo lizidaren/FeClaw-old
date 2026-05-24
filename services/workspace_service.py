@@ -237,7 +237,7 @@ def sync_daily_memory_to_memory(user_id: str, db: Session) -> dict:
                 name = entry.strip().rstrip("/")
                 if name and name.endswith(".md") and name != "memory.md":
                     daily_files.append(name)
-    except:
+    except Exception:
         daily_files = []
 
     daily_files.sort()

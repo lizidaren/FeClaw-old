@@ -665,7 +665,7 @@ class AgentInitService:
                     content = self.storage.get_file_content(dir_key)
                     if content is not None:
                         vfs_dirs.append(dir_name)
-                except:
+                except Exception:
                     pass
 
         return {

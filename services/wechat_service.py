@@ -1038,7 +1038,7 @@ class WeChatService:
                                     async def _do_typing():
                                         try:
                                             await self.send_typing(from_user_id, context_token)
-                                        except:
+                                        except Exception:
                                             pass
                                     desc_task = asyncio.create_task(_do_4d())
                                     await _do_typing()
