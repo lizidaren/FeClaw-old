@@ -8,9 +8,23 @@ Agent 工具服务 - tools 包
 
 from services.tools.base import AgentToolsServiceBase, Step, DEFAULT_CONFIG
 from services.tools.file_ops import FileOpsMixin
+from services.tools.ai_tools import AIToolsMixin
+from services.tools.web_tools import WebToolsMixin
+from services.tools.session_tools import SessionToolsMixin
+from services.tools.bash_tools import BashToolsMixin
+from services.tools.cron_tools import CronToolsMixin
+from services.tools.share_tools import ShareToolsMixin
 
 
-class AgentToolsService(FileOpsMixin):
+class AgentToolsService(
+    FileOpsMixin,
+    AIToolsMixin,
+    WebToolsMixin,
+    SessionToolsMixin,
+    BashToolsMixin,
+    CronToolsMixin,
+    ShareToolsMixin,
+):
     """
     Agent 工具服务
 
