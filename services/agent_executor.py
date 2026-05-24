@@ -223,6 +223,10 @@ class AgentExecutor:
                     tool_result=tool_result
                 )
 
+                # end_conversation 成功执行后，不再循环回 LLM
+                if func_name == "end_conversation" and "会话已存档" in tool_result:
+                    return
+
                 # 将工具结果添加为消息
                 enhanced_result = tool_result
                 if func_name == "web_search":

@@ -1483,24 +1483,6 @@ async def setup_message_handler():
                             # 直接退出循环，不继续 LLM 生成
                             logger.info("[WeChat] end_conversation detected, stopping stream (no follow-up LLM response)")
                             accumulated_tokens = ""
-                            # 清理当前流已写入的 WeChatMessage（避免 pre_tool/工具调用文本泄漏到新会话）
-                            try:
-                                from models.database import WeChatMessage, SessionLocal as _SDL
-                                _db = _SDL()
-                                try:
-                                    _binding = wechat_service.get_binding_by_user(user_id)
-                                    if _binding:
-                                        _db.query(WeChatMessage).filter(
-                                            WeChatMessage.binding_id == _binding.id,
-                                            WeChatMessage.agent_hash == agent_hash,
-                                            WeChatMessage.created_at > _binding.session_reset_at
-                                        ).delete(synchronize_session=False)
-                                        _db.commit()
-                                        logger.info(f"[WeChat] Cleaned up {_db.query(WeChatMessage).filter(WeChatMessage.binding_id == _binding.id, WeChatMessage.agent_hash == agent_hash).count()} post-end_conversation messages")
-                                finally:
-                                    _db.close()
-                            except Exception as e:
-                                logger.warning(f"[WeChat] Failed to clean up post-end_conversation messages: {e}")
                             # 设置标记表示会话已终止
                             _end_conversation_done = True
                             break
