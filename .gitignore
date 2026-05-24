@@ -15,6 +15,7 @@ env/
 *.swp
 *.swo
 *~
+.DS_Store
 
 # Database
 *.db
