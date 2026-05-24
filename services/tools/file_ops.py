@@ -1,0 +1,121 @@
+"""
+Agent 工具服务 - 文件操作工具
+包含 file_read/write/list/delete/edit
+"""
+
+import logging
+
+from services.tool_registry import tool
+from services.tools.base import AgentToolsServiceBase
+
+logger = logging.getLogger(__name__)
+
+
+class FileOpsMixin(AgentToolsServiceBase):
+    """文件操作工具 Mixin"""
+
+    # ========== 文件工具 ==========
+
+    @tool(description="读取 workspace 目录下的文件", category="file")
+    def file_read(self, path: str) -> str:
+        """从 COS 读取文件"""
+        if not self._check_read(path):
+            current_perm = self._perm_service.get_permission(path)
+            return f"Error: 无读权限 (当前权限: {current_perm}): {path}"
+
+        key, err = self._vfs._resolve_path(path)
+        if err:
+            return err
+
+        try:
+            content = self.storage.get_file_content(key)
+            if content is None:
+                return f"Error: 文件不存在: {path}"
+            return content.decode("utf-8")
+        except Exception as e:
+            return f"Error: 读取失败: {e}"
+
+    @tool(description="写入内容到 workspace 目录下的文件", category="file")
+    def file_write(self, path: str, content: str) -> str:
+        """写入文件到 COS"""
+        if not self._check_write(path):
+            current_perm = self._perm_service.get_permission(path)
+            return f"Error: 无写权限 (当前权限: {current_perm}): {path}"
+
+        key, err = self._vfs._resolve_path(path)
+        if err:
+            return err
+
+        try:
+            self.storage.put_object(key, content.encode("utf-8"))
+            return f"OK: 已写入 {path}"
+        except Exception as e:
+            return f"Error: 写入失败: {e}"
+
+    @tool(description="列出 workspace 目录下的文件", category="file")
+    def file_list(self, dir: str = "") -> str:
+        """列出 workspace 目录下的文件"""
+        if ".." in dir:
+            return "Error: 路径不允许 .."
+
+        cos_prefix, err = self._vfs._resolve_to_dir_prefix(dir)
+        if err:
+            return err
+
+        try:
+            entries = self._vfs._parse_dir_contents(cos_prefix)
+            if not entries:
+                return "（空目录）"
+            names = [e.name + "/" if e.type == "directory" else e.name for e in entries]
+            return "\n".join(names)
+        except Exception as e:
+            return f"Error: 列出失败: {e}"
+
+    @tool(description="删除 workspace 目录下的文件（禁止删除 agent/ 目录）", category="file")
+    def file_delete(self, path: str) -> str:
+        """从 COS 删除文件，禁止删除 agent/ 目录"""
+        if not self._check_write(path):
+            current_perm = self._perm_service.get_permission(path)
+            return f"Error: 无写权限 (当前权限: {current_perm}): {path}"
+
+        key, err = self._vfs._resolve_path(path)
+        if err:
+            return err
+
+        if path.startswith("agent/") or "/agent/" in path:
+            return "Error: 禁止删除 agent/ 目录"
+
+        try:
+            self.storage.delete_file_by_key(key)
+            return f"OK: 已删除 {path}"
+        except Exception as e:
+            return f"Error: 删除失败: {e}"
+
+    @tool(description="对文件进行精确的字符串替换修改。用 new_string 替换文件中第一个出现的 old_string。适用于修改参数、常量、函数调用等。对于简单修改比 file_write 更安全。", category="file")
+    def edit(self, path: str, old_string: str, new_string: str) -> str:
+        """
+        对文件进行精确的字符串替换修改。
+        找到第一个匹配的 old_string 并替换为 new_string。
+        """
+        try:
+            content = self._vfs._read_file(path)
+            if content.startswith("Error:"):
+                return content
+
+            if old_string not in content:
+                return f"Error: 在文件中未找到匹配的字符串"
+
+            if content.count(old_string) > 1:
+                new_content = content.replace(old_string, new_string, 1)
+            else:
+                new_content = content.replace(old_string, new_string)
+
+            cos_key, err = self._vfs._resolve_path(path)
+            if err:
+                return err
+
+            self._vfs.storage.put_object(cos_key, new_content.encode("utf-8"))
+
+            return f"OK: 已替换 1 处，{len(new_content)} 字符"
+        except Exception as e:
+            return f"Error: 修改失败: {e}"
