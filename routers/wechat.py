@@ -1349,9 +1349,9 @@ async def setup_message_handler():
             if user_input in ("开启新会话", "新对话", "新会话", "重新开始", "结束对话", "结束会话"):
                 logger.info(f"[WeChat] Intercepted '开启新会话' at router level, skipping LLM")
                 # 调用 end_conversation
-                from services.agent_service import AgentService
-                _agent_svc = AgentService(user_id=user_id, agent_hash=agent_hash)
-                _result = _agent_svc.end_conversation()
+                from services.agent_tools_service import AgentToolsService
+                _tools = AgentToolsService(agent_hash)
+                _result = _tools.end_conversation()
                 if _result and "会话已存档" in _result:
                     # 发干净问候
                     _greeting = await _generate_greeting_message(str(user_id), agent_hash)

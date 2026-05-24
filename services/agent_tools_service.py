@@ -2969,8 +2969,9 @@ class AgentToolsService:
         # 推断 subagent 使用的 provider
         _SUBAGENT_PROVIDER_MAP = {
             "doubao": "doubao",
-            "qwen3": "doubao",
-            "glm": "doubao",
+            "qwen3": "qwen",
+            "qwen": "qwen",
+            "glm": "zhipuai",
             "kimi": "kimi",
         }
         model_prefix = model.split("-")[0] if model else ""
