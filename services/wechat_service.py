@@ -5,11 +5,9 @@ WeChat Service - iLink协议实现
 """
 
 import asyncio
-import base64
 import json
 import logging
 import os
-import struct
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -21,180 +19,22 @@ from typing import Optional, Dict, Any, List, Callable
 import aiohttp
 
 from models.database import SessionLocal, WeChatBinding, WeChatMessage, ChatHistory
-from services.wechatbot_sdk import WeChatBot, Credentials, IncomingMessage
-from services.wechatbot_sdk.crypto import decrypt_aes_ecb, decode_aes_key
+from services.wechatbot_sdk import IncomingMessage
+
+from .wechat.models import (
+    MSG_TYPE_TEXT, MSG_TYPE_IMAGE, MSG_TYPE_BOT,
+    ERR_SESSION_EXPIRED,
+    WATCHDOG_INTERVAL, INACTIVITY_THRESHOLD, MAX_RESTART_COUNT,
+    ILINK_API_BASE, ILINK_CDN_BASE,
+    get_msg_type_name,
+)
+from .wechat.sdk_adapter import (
+    DatabaseBackedClient,
+    download_wechat_image_from_media,
+    auth_headers,
+)
 
 logger = logging.getLogger(__name__)
-
-# iLink API 配置
-ILINK_API_BASE = "https://ilinkai.weixin.qq.com"
-ILINK_CDN_BASE = "https://novac2c.cdn.weixin.qq.com/c2c"
-
-async def _download_wechat_image_from_media(media, aes_key_override: str | None = None) -> bytes:
-    """从 WeChat CDN 下载并解密图片（iLink 协议）
-
-    Args:
-        media: CDNMedia dataclass（可能 aes_key 为空）
-        aes_key_override: 可选的 aes_key 覆盖（来自 ImageContent.aes_key）
-    """
-    import aiohttp
-    from urllib.parse import quote
-
-    if not media:
-        raise ValueError("Missing media for image download")
-
-    # CDNMedia 可能没有 download_url，只有 encrypt_query_param
-    if hasattr(media, 'download_url') and media.download_url:
-        download_url = media.download_url
-    elif hasattr(media, 'encrypt_query_param') and media.encrypt_query_param:
-        download_url = f"https://novac2c.cdn.weixin.qq.com/c2c/download?encrypted_query_param={quote(media.encrypt_query_param)}"
-    else:
-        raise ValueError("CDNMedia has neither download_url nor encrypt_query_param")
-
-    timeout = aiohttp.ClientTimeout(total=30)
-
-    async with aiohttp.ClientSession(timeout=timeout) as session:
-        async with session.get(download_url) as resp:
-            if resp.status >= 400:
-                raise RuntimeError(f"CDN download failed: HTTP {resp.status}")
-            ciphertext = await resp.read()
-
-    # 保存原始加密数据到 /tmp/wechat_cdn/
-    ts = int(time.time() * 1000)
-    cdn_dir = "/tmp/wechat_cdn"
-    os.makedirs(cdn_dir, exist_ok=True)
-    _enc_path = os.path.join(cdn_dir, f"cdn_{ts}_encrypted.bin")
-    with open(_enc_path, "wb") as f:
-        f.write(ciphertext)
-    logger.info(f"[WeChat] Saved encrypted CDN data: {_enc_path} ({len(ciphertext)} bytes)")
-
-    # aes_key 优先取 override（ImageContent 层级）
-    aes_key = aes_key_override or getattr(media, 'aes_key', None)
-    if not aes_key:
-        raise ValueError("aes_key is empty (neither CDNMedia.aes_key nor override provided)")
-    key = decode_aes_key(aes_key)
-    plaintext = decrypt_aes_ecb(ciphertext, key)
-
-    # 保存解密后的数据
-    _dec_path = os.path.join(cdn_dir, f"cdn_{ts}_decrypted.png")
-    with open(_dec_path, "wb") as f:
-        f.write(plaintext)
-    logger.info(f"[WeChat] Saved decrypted CDN data: {_dec_path} ({len(plaintext)} bytes)")
-
-    return plaintext
-
-
-
-def _random_wechat_uin() -> str:
-    """生成随机 X-WECHAT-UIN header 值（与官方 SDK 一致）"""
-    val = struct.unpack(">I", os.urandom(4))[0]
-    return base64.b64encode(str(val).encode("utf-8")).decode("ascii")
-
-
-def _auth_headers(token: str) -> Dict[str, str]:
-    """生成 iLink API 认证头（与官方 SDK 一致）"""
-    return {
-        "Content-Type": "application/json",
-        "AuthorizationType": "ilink_bot_token",
-        "Authorization": f"Bearer {token}",
-        "X-WECHAT-UIN": _random_wechat_uin(),
-    }
-
-
-# 消息类型
-MSG_TYPE_TEXT = 1
-MSG_TYPE_IMAGE = 3
-MSG_TYPE_VOICE = 4
-MSG_TYPE_VIDEO = 43
-MSG_TYPE_BOT = 2  # BOT 消息
-
-# 错误码
-ERR_SESSION_EXPIRED = -14  # 会话过期，需要重新登录
-
-# 看门狗配置
-WATCHDOG_INTERVAL = 30      # 检查间隔（秒）
-INACTIVITY_THRESHOLD = 60   # 不活跃阈值（秒）
-MAX_RESTART_COUNT = 3       # 每个 user_id 最大连续重启次数
-
-
-# ========== DatabaseBackedClient ==========
-# 官方 SDK WeChatBot 的数据库存储子类
-# 核心逻辑：从 DB 加载凭证，设置到 _credentials，让 start() 直接使用
-
-class DatabaseBackedClient(WeChatBot):
-    """用数据库存储凭证的 WeChatBot 子类"""
-
-    def __init__(self, user_id: int, on_heartbeat: Optional[Callable[[], None]] = None):
-        # 不传递 cred_path，我们用数据库存储
-        super().__init__(cred_path=None, on_heartbeat=on_heartbeat)
-        self.user_id = user_id
-        # 直接加载凭证到 _credentials
-        self._load_credentials_from_db()
-
-    def _load_credentials_from_db(self) -> bool:
-        """从 WeChatBinding.ilink_token 加载凭证到 _credentials"""
-        logger.debug("[WeChat] _load_credentials_from_db for user_id={}".format(self.user_id))
-        db = SessionLocal()
-        try:
-            binding = db.query(WeChatBinding).filter(
-                WeChatBinding.user_id == self.user_id
-            ).first()
-            logger.debug("[WeChat] binding found={}, ilink_token not None={}".format(
-                bool(binding), bool(binding.ilink_token) if binding else False))
-            if not binding or not binding.ilink_token:
-                logger.warning("[WeChat] No credentials in DB for user {}".format(self.user_id))
-                return False
-
-            cred_data = json.loads(binding.ilink_token)
-            self._credentials = Credentials(
-                token=cred_data["token"],
-                base_url=cred_data.get("base_url", "https://ilinkai.weixin.qq.com"),
-                account_id=cred_data.get("account_id"),
-                user_id=cred_data.get("user_id")
-            )
-            self._base_url = self._credentials.base_url
-            logger.info("[WeChat] Loaded credentials from DB: token={}...".format(self._credentials.token[:20]))
-            return True
-        except Exception as e:
-            logger.error("[WeChat] Error loading credentials: {}".format(e))
-            return False
-        finally:
-            db.close()
-
-    async def login(self, *, force: bool = False):
-        """重写 login 方法：如果已有凭证则跳过扫码登录"""
-        if self._credentials and not force:
-            logger.info("[WeChat] Using existing credentials, skipping QR login")
-            return self._credentials
-        # 如果没有凭证或 force=True，调用父类 login（需要扫码）
-        logger.info("[WeChat] No credentials in DB, calling parent login()")
-        creds = await super().login(force=force)
-        # 保存新凭证到数据库
-        self._save_credentials_to_db(creds)
-        return creds
-
-    def _save_credentials_to_db(self, creds: Credentials) -> None:
-        """保存凭证到 WeChatBinding.ilink_token"""
-        db = SessionLocal()
-        try:
-            binding = db.query(WeChatBinding).filter(
-                WeChatBinding.user_id == self.user_id
-            ).first()
-            if binding:
-                cred_data = {
-                    "token": creds.token,
-                    "base_url": creds.base_url,
-                    "account_id": creds.account_id,
-                    "user_id": creds.user_id
-                }
-                binding.ilink_token = json.dumps(cred_data)
-                db.commit()
-                logger.info("[WeChat] Saved credentials to DB for user {}".format(self.user_id))
-        except Exception as e:
-            logger.error("[WeChat] Error saving credentials: {}".format(e))
-        finally:
-            db.close()
-
 
 
 class WeChatService:
@@ -983,7 +823,7 @@ class WeChatService:
                             # 尝试从 CDN 下载
                             img_bytes = None
                             if _media_info and _media_info.get("media"):
-                                img_bytes = await _download_wechat_image_from_media(
+                                img_bytes = await download_wechat_image_from_media(
                                     _media_info["media"],
                                     aes_key_override=_media_info.get("aes_key") if isinstance(_media_info, dict) else None
                                 )
@@ -1144,7 +984,7 @@ class WeChatService:
                 wx_openid=wx_openid,
                 direction=safe_direction,
                 content=safe_content,
-                message_type=self._get_msg_type_name(msg_type),
+                message_type=get_msg_type_name(msg_type),
                 client_id=client_id or "",
                 msg_id=msg_id,
                 created_at=datetime.utcnow(),
@@ -1161,17 +1001,6 @@ class WeChatService:
             db.rollback()
         finally:
             db.close()
-
-    def _get_msg_type_name(self, msg_type: int) -> str:
-        """消息类型编号转名称"""
-        type_map = {
-            1: "text",
-            3: "image",
-            4: "voice",
-            43: "video",
-            2: "bot",
-        }
-        return type_map.get(msg_type, "unknown_{}".format(msg_type))
 
     def update_message_content(self, binding_id: int, old_content: str, new_content: str):
         """
@@ -1450,7 +1279,7 @@ class WeChatService:
             to_user_id, from_user_id, context_token[:50] if context_token else "empty", json.dumps(payload, ensure_ascii=False)[:800]))
 
         session = await self._get_session()
-        headers = _auth_headers(base_info.get("bot_token", ""))
+        headers = auth_headers(base_info.get("bot_token", ""))
         async with session.post(url, json=payload, headers=headers) as resp:
             api_response_text = await resp.text()
             logger.info("[WeChat] _send_single_message response: status={}, body={}".format(resp.status, api_response_text[:500]))
@@ -1546,7 +1375,7 @@ class WeChatService:
         }
 
         session = await self._get_session()
-        headers = _auth_headers(base_info.get("bot_token", ""))
+        headers = auth_headers(base_info.get("bot_token", ""))
         async with session.post(url, json=payload, headers=headers) as resp:
             data = await self._json_response(resp)
             if data.get("ret") == 0:
@@ -1573,7 +1402,7 @@ class WeChatService:
         }
 
         session = await self._get_session()
-        headers = _auth_headers(base_info.get("bot_token", ""))
+        headers = auth_headers(base_info.get("bot_token", ""))
         async with session.post(url, json=body, headers=headers) as resp:
             data = await self._json_response(resp)
             if data.get("ret") == 0:
