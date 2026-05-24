@@ -1,0 +1,169 @@
+"""
+智能路由层（SmartRouter）
+
+在调主模型之前，用小模型做决策：是否需要深度思考（thinking）、
+是否需要预取外部数据（prefetch）、是否可以直接回复（L0）、
+以及需要注射给主模型的规则提示（inject_rules）。
+"""
+
+import json
+import logging
+from dataclasses import dataclass, field
+from typing import List, Dict, Optional
+
+logger = logging.getLogger(__name__)
+
+# 纯文字 → Qwen3.6 Flash（文本模型，444ms TTFB）
+# 有图片 → Qwen3 VL Flash（多模态，1.3s TTFB）
+SR_TEXT_MODEL = "qwen3.6-flash"
+SR_VL_MODEL = "qwen3.6-35b-a3b"
+
+SR_PROMPT = """你是AI系统的智能路由层。分析用户消息后返回JSON：
+
+{
+  "thinking": true/false,
+  "prefetch": [],
+  "direct_reply": null,
+  "inject_rules": []
+}
+
+字段说明：
+- thinking: 需要深度思考/逻辑推理/数学计算/复杂决策时true
+- prefetch: 需要外部实时数据时填入 [{"tool": "web_search", "query": "关键词", "args": {}}]
+- direct_reply: 仅打招呼/问时间/简单确认/感谢时直接回复文本（不走主模型）
+- inject_rules: 注射给主模型的规则提示数组
+
+决策规则：
+- thinking=true：问题涉及推理/分析/数学/代码/复杂决策
+- prefetch：需要实时外部数据（新闻、天气、股票等）
+- direct_reply：仅打招呼/寒暄/简单确认/感谢时使用
+- thinking跟prefetch独立，互不影响，可同时为true
+- 不确定时所有字段保持默认值"""
+
+
+@dataclass
+class RouteDecision:
+    """智能路由决策结果"""
+    thinking: bool = False
+    prefetch: List[Dict[str, str]] = field(default_factory=list)
+    direct_reply: Optional[str] = None
+    inject_rules: List[str] = field(default_factory=list)
+
+
+class SmartRouter:
+    """智能路由层：在调主模型之前，用小模型做决策"""
+
+    def __init__(self):
+        self._client = None  # 懒加载 httpx client
+
+    async def route(
+        self,
+        text: str,
+        context: Optional[List[Dict]] = None,
+        image_info: Optional[Dict] = None,
+    ) -> RouteDecision:
+        """
+        执行路由决策。
+
+        Args:
+            text: 用户消息文本
+            context: 对话上下文消息列表（可选）
+            image_info: 图片信息（可选），含 3D 预识别后的描述
+                {"has_image": True, "description": "3D 描述文本", ...}
+
+        Returns:
+            RouteDecision 对象
+        """
+        if not text and not image_info:
+            # 空消息 + 无图片，直接返回默认决策
+            return RouteDecision()
+
+        # 构建路由消息
+        messages = [{"role": "system", "content": SR_PROMPT}]
+
+        # 注入上下文（最后 2 轮）
+        context_text = ""
+        if context:
+            recent = context[-4:]  # 最近 4 条
+            lines = []
+            for msg in recent:
+                role = "用户" if msg.get("role") == "user" else "助手"
+                content = msg.get("content", "")[:200]
+                lines.append(f"{role}: {content}")
+            if lines:
+                context_text = "\n".join(lines)
+                context_text = "[对话上下文]\n" + context_text + "\n"
+
+        # 注入图片 3D 预识别信息
+        image_text = ""
+        if image_info:
+            if image_info.get("description"):
+                image_text = f"[图片预识别]\n{image_info['description']}\n"
+            elif image_info.get("has_image"):
+                image_text = "[图片预识别]\n用户发送了一张图片，但尚无详细描述。\n"
+
+        # 构建用户消息
+        parts = []
+        if context_text:
+            parts.append(context_text)
+        if image_text:
+            parts.append(image_text)
+        if text:
+            parts.append(f"[用户消息]\n{text}")
+        else:
+            parts.append("[用户消息]\n（用户发送了一张图片，无文字消息）")
+
+        user_content = "\n".join(parts)
+        messages.append({"role": "user", "content": user_content})
+
+        try:
+            from services.llm_service import llm_service
+
+            # 有图片时使用 VL 模型，否则使用纯文本 Flash 模型
+            model = SR_VL_MODEL if (image_info and image_info.get("has_image")) else SR_TEXT_MODEL
+
+            result = await llm_service.chat_json(
+                messages=messages,
+                provider="qwen",
+                model=model,
+                request_type="smart_router",
+            )
+            return self._parse_decision(result)
+        except Exception as e:
+            logger.warning(f"[SmartRouter] route failed: {e}, fallback to default")
+            return RouteDecision()
+
+    def _parse_decision(self, result: dict) -> RouteDecision:
+        """解析 LLM 返回的 JSON 为 RouteDecision"""
+        decision = RouteDecision()
+
+        if isinstance(result, dict):
+            # thinking
+            if result.get("thinking") is True:
+                decision.thinking = True
+
+            # prefetch
+            raw_prefetch = result.get("prefetch", [])
+            if isinstance(raw_prefetch, list):
+                valid_tools = []
+                for item in raw_prefetch:
+                    if isinstance(item, dict) and item.get("tool"):
+                        valid_tools.append({
+                            "tool": item["tool"],
+                            "query": item.get("query", ""),
+                        })
+                decision.prefetch = valid_tools
+
+            # direct_reply
+            raw_reply = result.get("direct_reply")
+            if isinstance(raw_reply, str) and raw_reply.strip():
+                decision.direct_reply = raw_reply.strip()
+
+            # inject_rules
+            raw_rules = result.get("inject_rules", [])
+            if isinstance(raw_rules, list):
+                decision.inject_rules = [
+                    str(r) for r in raw_rules if isinstance(r, str) and r.strip()
+                ]
+
+        return decision
