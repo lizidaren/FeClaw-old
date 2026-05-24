@@ -7,6 +7,11 @@ import logging
 import os
 
 # 配置日志
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(levelname)s: %(message)s",
+    force=True
+)
 logger = logging.getLogger(__name__)
 
 # 自定义日志过滤器：过滤掉 SQL 相关日志

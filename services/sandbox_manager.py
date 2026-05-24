@@ -29,6 +29,7 @@ from .sandbox.concurrency import (
     _global_concurrency_limiter,
     register_sandbox_token,
     unregister_sandbox_token,
+    validate_sandbox_token,
 )
 from .sandbox.base import (
     _SECCOMP_BPF,

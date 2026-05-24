@@ -122,13 +122,26 @@ class SmartRouter:
             # 有图片时使用 VL 模型，否则使用纯文本 Flash 模型
             model = SR_VL_MODEL if (image_info and image_info.get("has_image")) else SR_TEXT_MODEL
 
+            logger.info(
+                f"[SMART_ROUTER] text='{text[:50]}' context={bool(context_text)} image={bool(image_info)} "
+                f"model={model}"
+            )
+
             result = await llm_service.chat_json(
                 messages=messages,
                 provider="qwen",
                 model=model,
+                disable_thinking=True,
                 request_type="smart_router",
             )
-            return self._parse_decision(result)
+            decision = self._parse_decision(result)
+            logger.info(
+                f"[SMART_ROUTER] decision: thinking={decision.thinking} "
+                f"prefetch={[p.get('tool','?') for p in (decision.prefetch or [])]} "
+                f"direct_reply={'yes' if decision.direct_reply else 'no'} "
+                f"inject_rules_count={len(decision.inject_rules or [])}"
+            )
+            return decision
         except Exception as e:
             logger.warning(f"[SmartRouter] route failed: {e}, fallback to default")
             return RouteDecision()

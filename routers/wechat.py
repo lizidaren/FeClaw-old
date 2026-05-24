@@ -661,6 +661,10 @@ async def setup_message_handler():
         return
     _message_handler_setup = True
 
+    # 纯图片（无文字）缓存：user_id → {"path": ..., "desc": ...}
+    # 图片先到时缓存3D描述，等用户文字来了再注入
+    _PENDING_IMAGE_CACHE: Dict[str, dict] = {}
+
     async def handle_wechat_message(msg: dict):
         """处理微信消息"""
         import json as _json  # noqa
@@ -941,23 +945,47 @@ async def setup_message_handler():
 
             if is_image and (not user_input or user_input in ("[image]", "[图片]")):
                 _trace("分支: 图片消息 user_input 为空或占位符", user_input=user_input, image_url=str(image_url)[:80] if image_url else None)
-                # 如果 CDN 下载没执行但有 image_url（已由 wechat_service 保存），构造消息
+                # 如果 CDN 下载没执行但有 image_url（已由 wechat_service 保存）
                 if image_url:
-                    _trace("分支: 有 image_url, 构造 VFS 路径消息", image_url=image_url)
-                    # Pre-LLM: 使用 wechat_service 传递的描述
+                    _trace("分支: 有 image_url, 检查上下文决定是否继续")
                     image_desc = msg.get("_image_description")
                     if image_desc:
                         logger.info(f"[PERF] Using pre-LLM desc from wechat_service ({len(image_desc)} chars)")
                         _log_perf("pre_llm_desc_done")
+
+                    # 检查是否有近期上下文（最近 30 分钟内有对话）
+                    _has_recent_context = False
+                    try:
+                        if history_messages and len(history_messages) > 1:
+                            _last_msg = history_messages[-1]
+                            if isinstance(_last_msg, dict) and _last_msg.get("role") == "assistant":
+                                _has_recent_context = True
+                    except Exception:
+                        pass
+
+                    if _has_recent_context:
+                        # 有上下文→代入图片继续对话（不走缓存）
+                        user_input = (
+                            f'用户给你发送了一张图片，已保存到"{image_url}"。\n'
+                            + (f'图片概述: {image_desc}\n\n' if image_desc else '')
+                            + "（以上为预识别描述，供参考）"
+                        )
+                        logger.warning(f"[WeChat] Image with context, passing to LLM: {_has_recent_context}")
                     else:
-                        logger.info("[PERF] No pre-LLM desc available from wechat_service")
-                    user_input = (
-                        f'用户给你发送了一张图片，已保存到"' + image_url + '"。\n'
-                        + (f'图片概述: ' + image_desc + '\n\n' if image_desc else '')
-                        + "（以上为预识别描述，供参考）"
-                    )
-                    logger.debug(f"[WeChat] Using pre-saved image at {image_url}" + (f", described ({len(image_desc)} chars)" if image_desc else ""))
-                else:
+                        # 无上下文→缓存，等用户打字
+                        _PENDING_IMAGE_CACHE[from_user_id] = {
+                            "path": image_url,
+                            "desc": image_desc or ""
+                        }
+                        await wechat_service.send_message(
+                            to_user_id=from_user_id,
+                            text="收到图片📸",
+                            context_token=context_token
+                        )
+                        logger.warning(f"[WeChat] Image without context, cached for user {from_user_id[:20]}, waiting for text")
+                        _trace("return 前: 纯图片无上下文，等待用户文字")
+                        _write_trace_json()
+                        return
                     _trace("分支: 无 image_url, 图片处理失败, 告知用户并返回")
                     # 图片下载失败，告知用户并且不转发给 Agent
                     await wechat_service.send_message(
@@ -1342,11 +1370,20 @@ async def setup_message_handler():
             else:
                 user_content = user_input
 
+            # 检查是否有缓存的图片信息（纯图片先到，用户后打字）
+            if _PENDING_IMAGE_CACHE.get(to_user_id):
+                cached = _PENDING_IMAGE_CACHE.pop(to_user_id)
+                img_info = f'用户之前发了一张图片，已保存到"{cached["path"]}"。'
+                if cached["desc"]:
+                    img_info += f'\n图片概述: {cached["desc"]}'
+                user_content = img_info + "\n\n" + user_content
+                logger.warning(f"[WeChat] Injected cached image info for user {to_user_id[:20]}")
+
             messages.append({"role": "user", "content": user_content})
 
             # 路由层拦截：开启新会话直接处理，不经过 LLM
             if user_input in ("开启新会话", "新对话", "新会话", "重新开始", "结束对话", "结束会话"):
-                logger.info(f"[WeChat] Intercepted '开启新会话' at router level, skipping LLM")
+                logger.warning(f"[WeChat] Intercepted '开启新会话' at router level, skipping LLM")
                 # 调用 end_conversation
                 from services.agent_tools_service import AgentToolsService
                 _tools = AgentToolsService(agent_hash)
@@ -1589,19 +1626,18 @@ async def setup_message_handler():
 
             greeting_prompt = (
                 f"{system_prompt}\n\n"
-                f"用户开启了新会话。请读取你的近期记忆了解情况，"
-                f"然后以你的人设风格向用户打招呼。"
-                f"简短自然，像朋友聊天，50-80字，不要 Markdown。"
+                f"用户开启了新会话。请以你的人设风格向用户打招呼，仅说一句话，不要提供其他选项或重复。"
             )
 
             messages = [{"role": "system", "content": greeting_prompt}]
 
             from services.llm_service import llm_service
             full_response = ""
+            logger.warning(f"[WeChat] Greeting LLM request system prompt (200 chars): {greeting_prompt[:200]}")
             async for chunk in llm_service.chat(
                 messages=[{"role": "system", "content": greeting_prompt}],
-                provider="qwen",
-                model="qwen3.6-flash",
+                provider="deepseek",
+                model="deepseek-v4-flash",
                 stream=False,
                 request_type="wechat_greeting",
                 disable_thinking=True,

@@ -443,6 +443,12 @@ class QwenProvider(LLMProvider):
         if disable_thinking:
             payload["thinking"] = {"type": "disabled"}
 
+        _debug_messages = [
+            {"role": m["role"], "content": m["content"][:200] + "..." if len(m["content"]) > 200 else m["content"]}
+            for m in messages
+        ]
+        logger.info(f"[LLM_REQUEST] provider=qwen model={payload['model']} messages={_debug_messages}")
+
         async with httpx.AsyncClient(timeout=300.0) as client:
             if stream:
                 async with client.stream(
@@ -599,6 +605,7 @@ class LLMService:
         messages: List[Dict[str, str]],
         provider: Optional[str] = None,
         model: Optional[str] = None,
+        disable_thinking: bool = False,
         request_type: str = "chat"
     ) -> Dict[str, Any]:
         """调用LLM并解析JSON响应"""
@@ -610,6 +617,7 @@ class LLMService:
             model=model,
             stream=False,
             response_format={"type": "json_object"},
+            disable_thinking=disable_thinking,
             request_type=request_type
         ):
             full_response += chunk

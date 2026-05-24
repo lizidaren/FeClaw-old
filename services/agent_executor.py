@@ -4,6 +4,7 @@ Agent 执行层
 """
 
 import json
+import time
 import logging
 import asyncio
 import threading
@@ -130,7 +131,12 @@ class AgentExecutor:
                     break
             try:
                 router = SmartRouter()
-                decision = await router.route(last_text, messages[-5:], image_info)
+                _sr_t0 = time.time()
+                decision = await router.route(last_text, context=None, image_info=image_info)
+                logger.warning(f"[PERF] SmartRouter: {time.time()-_sr_t0:.1f}s → thinking={decision.thinking} prefetch={len(decision.prefetch or [])}")
+            except Exception as e:
+                logger.warning(f"[AgentExecutor] SmartRouter failed: {e}")
+                decision = RouteDecision()
             except Exception as e:
                 logger.warning(f"[AgentExecutor] SmartRouter failed: {e}")
 
@@ -186,6 +192,7 @@ class AgentExecutor:
             # 使用流式调用 LLM
             tool_calls = None
             full_content = ""
+            _llm_start = time.time()
 
             try:
                 async for event in llm_service.chat_with_tools_stream(
@@ -208,6 +215,8 @@ class AgentExecutor:
                 logger.error(f"[AgentExecutor] LLM API 调用失败: {e}", exc_info=True)
                 yield Step(step_type="error", content=f"LLM API 调用失败: {e}")
                 return
+
+            logger.warning(f"[PERF] LLM call round {round_num}: {time.time()-_llm_start:.1f}s, tool_calls={len(tool_calls) if tool_calls else 0}")
 
             if not tool_calls:
                 # 没有工具调用，流式输出已完成，返回
