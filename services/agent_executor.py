@@ -13,6 +13,7 @@ from typing import List, Dict, Optional, AsyncGenerator
 from config import settings
 from models.database import SessionLocal, AgentProfile
 from services.llm_service import llm_service
+from services.smart_router import SmartRouter, RouteDecision
 from services.agent_tools_service import AgentToolsService, Step
 from services.message_compactor import MessageCompactor
 
@@ -52,6 +53,7 @@ class AgentExecutor:
         self._user_id = None
         self._agent_profile = None
         self._skip_compact = False  # 防止 pre_compact 递归调用 compact
+        self._skip_smart_router = False  # 递归调用时跳过 SR 阶段
 
     @property
     def user_id(self) -> str:
@@ -115,6 +117,28 @@ class AgentExecutor:
         if total_tokens > CONTEXT_LIMIT and not self._skip_compact:
             messages = await self._compact_context(messages)
 
+        # 2. SmartRouter 阶段（仅在首次调用时执行）
+        decision = RouteDecision()
+        if not self._skip_smart_router:
+            last_text = messages[-1]["content"] if messages else ""
+            # 提取 image_info（由上游注入的图片预识别描述）
+            image_info = None
+            for msg in reversed(messages):
+                c = msg.get("content", "")
+                if isinstance(c, str) and "_image_description" in c:
+                    image_info = {"has_image": True, "description": c}
+                    break
+            try:
+                router = SmartRouter()
+                decision = await router.route(last_text, messages[-5:], image_info)
+            except Exception as e:
+                logger.warning(f"[AgentExecutor] SmartRouter failed: {e}")
+
+        # 2a. L0 直接回复（不走主模型）
+        if decision.direct_reply:
+            yield Step(step_type="final", content=decision.direct_reply)
+            return
+
         # 复制消息列表，避免修改原始消息
         working_messages = messages.copy()
         tool_definitions = self._get_tool_definitions()
@@ -122,6 +146,37 @@ class AgentExecutor:
         # 熔断器：同一工具连续错误/循环检测
         consecutive_errors = 0
         same_tool_count: Dict[str, int] = {}
+
+        # 2b. 预取工具执行
+        prefetch_results = []
+        if decision.prefetch:
+            for cmd in decision.prefetch:
+                tool_name = cmd.get("tool", "")
+                query = cmd.get("query", "")
+                if tool_name == "web_search" and query:
+                    try:
+                        result = await self.execute_tool(tool_name, {"query": query})
+                        prefetch_results.append(result)
+                        logger.info(f"[AgentExecutor] Prefetch {tool_name}({query}) OK ({len(result)} chars)")
+                    except Exception as e:
+                        logger.warning(f"[AgentExecutor] Prefetch {tool_name} failed: {e}")
+
+        # 2c. 注射规则
+        if decision.inject_rules:
+            rules_text = "\n".join(f"- {r}" for r in decision.inject_rules)
+            working_messages[-1]["content"] += f"\n\n[系统规则]\n{rules_text}"
+
+        # 2d. 注射预取数据
+        if prefetch_results:
+            working_messages.append({
+                "role": "user",
+                "content": "[系统预取数据]\n" + "\n---\n".join(prefetch_results[:3]) + "\n[/系统预取数据]"
+            })
+
+        # 2e. 控制 thinking 强度
+        if decision.thinking:
+            actual_reasoning = "high"
+            logger.info("[AgentExecutor] SmartRouter: thinking=high (SR override)")
 
         for round_num in range(MAX_TOOL_ROUNDS):
             # 如果是第二轮及以后（即工具执行后），先输出分隔空行
