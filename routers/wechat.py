@@ -1117,6 +1117,13 @@ async def setup_message_handler():
         try:
             logger.info(f"[WeChat] stream_ai_service: starting for user {user_id}")
 
+            # 记录开始时的 session_reset_at，用于后续检测 end_conversation
+            try:
+                _reset_binding = wechat_service.get_binding_by_user(user_id)
+                _reset_before = _reset_binding.session_reset_at if _reset_binding else None
+            except Exception:
+                _reset_before = None
+
             # 积分检查和扣减
             try:
                 points_ok = PointService.try_deduct(str(user_id))
@@ -1482,6 +1489,22 @@ async def setup_message_handler():
                 logger.debug(f"[WeChat] stream_ai_service: streaming loop completed for user {user_id}")
                 logger.info(f"[WeChat] stream_ai_service: completed for user {user_id}, total messages: {msg_count}")
                 print(f"[PERF] stream_ai_service: llm_generation ({_time.time()-_llm_start:.1f}s)", flush=True)
+
+                # 检测 end_conversation 是否被调用：session_reset_at 变了 → 发干净问候
+                try:
+                    _now_binding = wechat_service.get_binding_by_user(user_id)
+                    _reset_now = _now_binding.session_reset_at if _now_binding else None
+                    if _reset_now and _reset_now != _reset_before:
+                        greeting = await _generate_greeting_message(str(user_id), agent_hash)
+                        if greeting:
+                            await wechat_service.send_message(
+                                to_user_id=to_user_id,
+                                text=greeting,
+                                context_token=context_token
+                            )
+                            logger.info(f"[WeChat] Sent new-session greeting ({len(greeting)} chars)")
+                except Exception as e:
+                    logger.warning(f"[WeChat] Failed to send new-session greeting: {e}")
             except Exception as e:
                 logger.debug(f"[WeChat] stream_ai_service: error during streaming loop for user {user_id}: {e}")
                 logger.debug(f"[WeChat] stream_ai_service: traceback:\n{traceback.format_exc()}")
@@ -1507,61 +1530,51 @@ async def setup_message_handler():
                 except Exception:
                     logger.debug("db.close() failed in stream_ai_service cleanup")
 
-    async def _generate_greeting_message(user_id: str) -> str:
+    async def _generate_greeting_message(user_id: str, agent_hash: str = None) -> str:
         """
-        为已初始化的用户生成打招呼消息
+        为已初始化的用户生成打招呼消息（干净上下文，无历史）
+        
+        Args:
+            user_id: 内部用户ID
+            agent_hash: Agent hash（用于读取正确的 VFS 路径）
         """
         try:
-            # 读取用户信息（从 VFS/COS）
-            from services.virtual_filesystem import VirtualFileSystem
-            vfs = VirtualFileSystem(user_id=str(user_id))
-            user_content = vfs.cat('/workspace/agent/user.md')
-            if user_content and not user_content.startswith("Error"):
-                user_content = user_content.strip()
-            else:
-                user_content = ""
+            from services.storage_service import StorageService
+            store = StorageService()
+            base_prefix = f"agents/{agent_hash}/" if agent_hash else f"user_workspaces/{user_id}/"
 
-            # 构建打招呼 prompt（动态使用 soul/identity 配置）
-            soul_content = vfs.cat('/workspace/agent/soul.md')
-            if soul_content and not soul_content.startswith("Error"):
-                soul_content = soul_content.strip()
-            else:
-                soul_content = ""
-            identity_content = vfs.cat('/workspace/agent/identity.md')
-            if identity_content and not identity_content.startswith("Error"):
-                identity_content = identity_content.strip()
-            else:
-                identity_content = ""
+            # 读取记忆文件 + 人格设定
+            memory = store.read_file(f"{settings.TENCENT_COS_PREFIX}{base_prefix}agent/memory.md") or ""
+            if len(memory) > 500:
+                memory = memory[:500] + "...(截断)"
+            soul = store.read_file(f"{settings.TENCENT_COS_PREFIX}{base_prefix}agent/soul.md") or ""
+            identity = store.read_file(f"{settings.TENCENT_COS_PREFIX}{base_prefix}agent/identity.md") or ""
+            user_info = store.read_file(f"{settings.TENCENT_COS_PREFIX}{base_prefix}agent/user.md") or ""
 
-            has_personality = soul_content or identity_content
-            if has_personality:
-                personality_info = f"【人格设定】\n{soul_content}\n\n【身份配置】\n{identity_content}\n\n"
-            else:
-                personality_info = "你是一个友好的AI助手。\n\n"
-            
-            system_prompt = f"""{personality_info}请生成一段简短的打招呼消息，介绍你自己。
-消息要求：
-1. 友好、亲切，第一人称
-2. 根据你的人格设定，简单介绍你可以帮助用户做什么
-3. 长度控制在 50-80 字
-4. 不要使用 Markdown 格式
-5. 微信消息要自然，像朋友聊天一样
-不要在消息前后添加任何引号或格式符号，直接输出一段话。"""
+            parts = []
+            if soul: parts.append(f"【性格设定】\n{soul.strip()[:300]}")
+            if identity: parts.append(f"【身份配置】\n{identity.strip()[:300]}")
+            if memory: parts.append(f"【近期记忆】\n{memory}")
+            if user_info: parts.append(f"【用户信息】\n{user_info.strip()[:300]}")
 
-            if user_content:
-                system_prompt = f"【用户信息】\n{user_content}\n\n" + system_prompt
+            system_prompt = "\n\n".join(parts) if parts else "你是一个友好的AI助手。"
 
-            messages = [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": "请生成一段打招呼消息。"}
-            ]
+            greeting_prompt = (
+                f"{system_prompt}\n\n"
+                f"用户开启了新会话。请读取你的近期记忆了解情况，"
+                f"然后以你的人设风格向用户打招呼。"
+                f"简短自然，像朋友聊天，50-80字，不要 Markdown。"
+            )
 
+            messages = [{"role": "system", "content": greeting_prompt}]
+
+            from services.llm_service import llm_service
             full_response = ""
             async for chunk in llm_service.chat(
                 messages=messages,
-                provider="deepseek",
-                model="deepseek-chat",
-                stream=False,
+                provider=settings.AGENT_LLM_PROVIDER,
+                model=settings.AGENT_LLM_MODEL,
+                stream=True,
                 request_type="wechat_greeting"
             ):
                 full_response += chunk
@@ -1570,8 +1583,7 @@ async def setup_message_handler():
 
         except Exception as e:
             logger.error(f"[WeChat] Greeting generation error: {e}")
-            # 默认问候语不硬编码名字
-            return "你好！很高兴认识你！有什么我可以帮助你的吗？"
+            return ""
 
     # 设置 session 过期回调
     async def handle_session_expired():
