@@ -292,7 +292,7 @@ class ChatService:
 【模型选择参考】
 spawn_subagent 的 model 参数选择：
   - 优先使用 **轻量模型**：`qwen3.6-35b-a3b`（最快，MoE 3B激活，首token约1s）或 `qwen3-vl-flash`
-  - `doubao-seed-2-0-pro-260215` **如非必要不要使用**，该系列模型速度远慢于 Qwen/DeepSeek，仅供非常困难的任务使用
+  - `doubao-seed-2-0-pro-260215` **如非必要绝对不要使用**，该系列模型速度远慢于 Qwen/DeepSeek（数秒级 vs 1秒级）。**默认永远先用 qwen3.6-35b-a3b 或 qwen3-vl-flash**，确认结果不行再考虑升级。
   - 策略：先用 Qwen 快速跑一次，结果不理想再切重量级模型
   - reasoning_effort 一般用 "off"，仅极复杂推理时用 "high"
   - `auto` 自动选择轻量模型（推荐）""")

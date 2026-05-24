@@ -846,7 +846,7 @@ class AgentToolsService:
             async with httpx.AsyncClient(timeout=20.0) as client:
                 ds_prompt = (
                     f"根据以下关于「{query}」的搜索结果，"
-                    f"提取核心事实（时间、地点、伤亡等），简洁中文回答：\n\n{raw_result}"
+                    f"提取核心事实（时间、地点、数据等），保持简洁客观。如果搜索结果与查询无关请如实说明。\n\n{raw_result}"
                 )
                 resp = await client.post(
                     "https://api.deepseek.com/chat/completions",
@@ -2801,17 +2801,17 @@ class AgentToolsService:
 
         Args:
             model: 模型名称。可用模型：
-                  - `doubao-seed-2-0-lite-260215` - 豆包 lite（默认，速度适中，质量好）
-                  - `doubao-seed-2-0-pro-260215` - 豆包 pro（更强但更慢）
-                  - `qwen3-vl-flash` - Qwen3 VL Flash（🏆 最快，首token 1s，推荐）
-                  - `qwen3-vl-plus` - Qwen3 VL Plus（更强，稍慢）
-                  - `qwen3.6-flash` - Qwen3.6 Flash（纯文本，极快）
-                  - `glm-4v-flash` - GLM-4V-flash（快速，纯文本质量好）
-                  - `glm-4.6v` - GLM-4.6V（强推理但慢）
+                  - `qwen3.6-35b-a3b` — 🔥 最快视觉模型，MoE 3B激活，首token约1s（推荐首选）
+                  - `qwen3-vl-flash` — 快速备选
+                  - `glm-4v-flash` — 快速备选（智谱）
+                  - `doubao-seed-2-0-lite-260215` - 豆包 lite（速度中等，质量好，偶尔选用）
+                  - `doubao-seed-2-0-pro-260215` - ⚠️ 豆包 pro（更重更慢，仅极难任务使用）
                   - `kimi-k2.5` - Kimi K2.5（质量好，速度中等）
-                  - `kimi-k2.6` - Kimi K2.6（更强但很慢）
-                  - `auto` - 智能推荐（默认使用 lite 模型）
-                  Agent 可根据任务复杂度和提示词文档自行选择
+                  - `kimi-k2.6` - Kimi K2.6（更强但更慢）
+                  - `qwen3.6-flash` - Qwen3.6 Flash（纯文本，极快）
+                  - `qwen3-vl-plus` - Qwen3 VL Plus（更强，稍慢）
+                  - `glm-4.6v` - GLM-4.6V（强推理但慢）
+                  - `auto` - 智能推荐（默认使用轻量模型）
             reasoning_effort: 深度思考强度。"high"/"medium"/"low" 开启，
                              "off" 显式关闭（推荐），不传默认关闭
             task: 任务描述
