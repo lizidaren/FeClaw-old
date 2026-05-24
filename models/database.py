@@ -350,6 +350,7 @@ class ChatHistory(Base):
     agent_hash = Column(String(4), nullable=False, index=True)  # Agent hash
     role = Column(String(16), nullable=False)  # user/assistant
     content = Column(Text, nullable=False)
+    channel = Column(String(16), nullable=True, default=None)  # web/wechat/feishu 消息来源
     created_at = Column(DateTime, default=datetime.utcnow)
 
     # 关系
