@@ -231,6 +231,7 @@ class VectorSearchService:
             indexes = []
             if self.agent_hash:
                 indexes.append(self._get_index_name("kb"))
+                indexes.append(self._get_index_name("conv"))
             indexes.append("idx-public-kb")
 
         # 并行搜索所有 index
