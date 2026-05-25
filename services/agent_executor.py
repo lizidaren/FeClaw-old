@@ -85,6 +85,13 @@ class AgentExecutor:
                 db.close()
         return self._agent_profile
 
+    def _read_vfs_file(self, path: str) -> Optional[str]:
+        """读取 VFS 文件（压缩为纯文本）"""
+        try:
+            return self.tools.vfs.read(path, raw=True)
+        except Exception:
+            return None
+
     async def chat_with_tools(
         self,
         messages: List[Dict],
@@ -129,10 +136,28 @@ class AgentExecutor:
                 if isinstance(c, str) and "_image_description" in c:
                     image_info = {"has_image": True, "description": c}
                     break
+
+            # 收集人设信息供 SR direct_reply 参考
+            _persona_parts = []
+            try:
+                p = self.agent_profile
+                if p.name:
+                    _persona_parts.append(f"名称：{p.name}")
+                if p.description:
+                    _persona_parts.append(f"简介：{p.description}")
+                # 读取灵魂设定
+                _soul = self._read_vfs_file("/workspace/agent/soul.md")
+                if _soul:
+                    _persona_parts.append(f"人格：{_soul[:200]}")
+            except Exception:
+                pass
+            _persona = "\n".join(_persona_parts) if _persona_parts else None
+
             try:
                 router = SmartRouter()
                 _sr_t0 = time.time()
-                decision = await router.route(last_text, context=messages[-6:], image_info=image_info)
+                decision = await router.route(last_text, context=messages[-6:],
+                                              image_info=image_info, persona=_persona)
                 logger.warning(f"[PERF] SmartRouter: {time.time()-_sr_t0:.1f}s → thinking={decision.thinking} prefetch={len(decision.prefetch or [])}")
             except Exception as e:
                 logger.warning(f"[AgentExecutor] SmartRouter failed: {e}")

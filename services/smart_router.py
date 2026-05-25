@@ -75,6 +75,7 @@ class SmartRouter:
         text: str,
         context: Optional[List[Dict]] = None,
         image_info: Optional[Dict] = None,
+        persona: Optional[str] = None,
     ) -> RouteDecision:
         """
         执行路由决策。
@@ -84,6 +85,7 @@ class SmartRouter:
             context: 对话上下文消息列表（可选）
             image_info: 图片信息（可选），含 3D 预识别后的描述
                 {"has_image": True, "description": "3D 描述文本", ...}
+            persona: 主模型的人设描述（可选），用于 direct_reply 时保持风格一致
 
         Returns:
             RouteDecision 对象
@@ -107,7 +109,11 @@ class SmartRouter:
         _wd = _weekday_cn[_sr_now.weekday()]
         _sr_time_str = (f"当前时间：{_sr_now.year}.{_sr_now.month}.{_sr_now.day}"
                         f"（农历{_lm}月{_lds}，{_wd}）{_sr_now.hour:02d}:{_sr_now.minute:02d} (BJT)")
-        messages = [{"role": "system", "content": f"{SR_PROMPT}\n\n{_sr_time_str}"}]
+        _sr_prompt_content = SR_PROMPT
+        if persona:
+            _sr_prompt_content = f"{_sr_prompt_content}\n\n【主模型人设参考】\n{persona}"
+        _sr_prompt_content += f"\n\n{_sr_time_str}"
+        messages = [{"role": "system", "content": _sr_prompt_content}]
 
         # 注入上下文（最后 2 轮）
         context_text = ""
