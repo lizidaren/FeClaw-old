@@ -127,7 +127,9 @@ class SearchService:
         """
         import os
 
-        qwen_key = os.getenv("QWEN_VL_KEY", "sk-350794ee23df4d5ebbb3c5c7f166d6fe")
+        qwen_key = os.getenv("QWEN_VL_KEY", "")
+        if not qwen_key:
+            return "Error: QWEN_VL_KEY 环境变量未配置"
         try:
             async with httpx.AsyncClient(timeout=30.0) as client:
                 resp = await client.post(
