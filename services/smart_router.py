@@ -8,6 +8,7 @@
 
 import json
 import logging
+from datetime import datetime
 from dataclasses import dataclass, field
 from typing import List, Dict, Optional
 
@@ -92,7 +93,11 @@ class SmartRouter:
             return RouteDecision()
 
         # 构建路由消息
-        messages = [{"role": "system", "content": SR_PROMPT}]
+        import zoneinfo as _zi
+        _sr_now = datetime.now(_zi.ZoneInfo("Asia/Shanghai"))
+        _weekday_cn = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+        _wd = _weekday_cn[_sr_now.weekday()]
+        messages = [{"role": "system", "content": f"当前时间：{_sr_now.year}.{_sr_now.month}.{_sr_now.day}（{_wd}）{_sr_now.hour:02d}:{_sr_now.minute:02d} (BJT)\n\n{SR_PROMPT}"}]
 
         # 注入上下文（最后 2 轮）
         context_text = ""

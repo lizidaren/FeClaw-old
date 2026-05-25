@@ -217,9 +217,21 @@ class ChatService:
         _naive = _now.replace(tzinfo=None)
         _lc = _lunar.ZhDate.from_datetime(_naive)
         _wd = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"][_now.weekday()]
+        _cn = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十",
+               "十一", "十二"]
+        _lc_month = _cn[_lc.lunar_month]
+        _lc_day = _lc.lunar_day
+        if _lc_day <= 10:
+            _lc_day_str = f"初{_cn[_lc_day]}"
+        elif _lc_day < 20:
+            _lc_day_str = f"十{_cn[_lc_day - 10]}"
+        elif _lc_day == 20:
+            _lc_day_str = "二十"
+        else:
+            _lc_day_str = f"廿{_cn[_lc_day - 20]}"
         _time_header = (
-            f"【当前时间】\n"
-            f"北京时间：{_now.year}年{_now.month}月{_now.day}日 {_wd}"
+            "【当前时间（BJT）】\n"
+            f"{_now.year}.{_now.month}.{_now.day}（农历{_lc_month}月{_lc_day_str}，{_wd}） {_now.hour:02d}:{_now.minute:02d}"
         )
 
         # 1. 优先检查 AgentProfile 中的自定义 system_prompt
