@@ -208,16 +208,35 @@ class ChatService:
     def build_system_prompt(self) -> str:
         """构建系统提示词，优先使用 AgentProfile.system_prompt，否则从 VFS 读取"""
 
+        # 0. 当前时间信息
+        _now = datetime.utcnow()
+        _cn_hour = _now.hour + 8  # UTC → UTC+8
+        _cn_day = _now.day
+        if _cn_hour >= 24:
+            _cn_hour -= 24
+            _cn_day += 1
+        if _cn_day > 28:  # 简单估测月份进位
+            import calendar as _cal
+            _max = _cal.monthrange(_now.year, _now.month)[1]
+            if _cn_day > _max:
+                _cn_day = 1
+        _weekday_cn = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+        _wd = (_now.weekday() + 8 // 24) % 7  # UTC+8 时的星期几
+        _time_header = (
+            f"【当前时间】\n"
+            f"北京时间：{_now.year}年{_now.month}月{_cn_day}日 {_weekday_cn[_wd]}"
+        )
+
         # 1. 优先检查 AgentProfile 中的自定义 system_prompt
         with get_session() as db:
             profile = db.query(AgentProfile).filter(
                 AgentProfile.hash == self.agent_hash
             ).first()
             if profile and profile.system_prompt:
-                return profile.system_prompt
+                return _time_header + "\n\n" + profile.system_prompt
 
         # 2. 回退到 VFS 读取
-        parts = []
+        parts = [_time_header]
 
         # 读取人格设定
         soul_content = self._read_vfs_file('/workspace/agent/soul.md')
