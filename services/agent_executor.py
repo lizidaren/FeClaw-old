@@ -127,6 +127,7 @@ class AgentExecutor:
 
         # 2. SmartRouter 阶段（仅在首次调用时执行）
         decision = RouteDecision()
+        _vec_task = None
         if not self._skip_smart_router:
             last_text = messages[-1]["content"] if messages else ""
             # 提取 image_info（由上游注入的图片预识别描述）
@@ -153,6 +154,14 @@ class AgentExecutor:
                 pass
             _persona = "\n".join(_persona_parts) if _persona_parts else None
 
+            # 并行启动向量搜索（与 SR 同时进行）
+            try:
+                from services.vector_search_service import VectorSearchService
+                _vs = VectorSearchService(agent_hash=self.agent_hash)
+                _vec_task = asyncio.create_task(_vs.search(last_text, top_k=5))
+            except Exception:
+                pass
+
             try:
                 router = SmartRouter()
                 _sr_t0 = time.time()
@@ -162,9 +171,13 @@ class AgentExecutor:
             except Exception as e:
                 logger.warning(f"[AgentExecutor] SmartRouter failed: {e}")
                 decision = RouteDecision()
+                if _vec_task:
+                    _vec_task.cancel()
 
         # 2a. L0 直接回复（不走主模型）
         if decision.direct_reply:
+            if _vec_task:
+                _vec_task.cancel()
             yield Step(step_type="final", content=decision.direct_reply)
             return
 
@@ -209,6 +222,24 @@ class AgentExecutor:
                 "role": "user",
                 "content": "[系统预取数据]\n" + "\n---\n".join(prefetch_results[:3]) + "\n[/系统预取数据]"
             })
+
+        # 2d2. 注射向量搜索结果（等并行向量搜索完成，超时 2s）
+        if _vec_task:
+            _vec_results = []
+            try:
+                _vec_results = await asyncio.wait_for(_vec_task, timeout=2.0)
+            except (asyncio.TimeoutError, Exception):
+                pass
+            if _vec_results:
+                _kb_text = "\n".join(
+                    f"- [{r.get('score', 0):.2f}] {r.get('metadata', {}).get('text', '')[:200]}"
+                    for r in _vec_results[:5] if r.get('score', 0) > 0.3
+                )
+                if _kb_text:
+                    for _i in range(len(working_messages) - 1, -1, -1):
+                        if working_messages[_i]["role"] == "user":
+                            working_messages[_i]["content"] += f"\n\n【相关知识】\n{_kb_text}"
+                            break
 
         # 2e. 控制 thinking 强度
         if decision.thinking:

@@ -6,6 +6,7 @@ Agent 工具服务 - 对话会话工具
 import re
 import json
 import asyncio
+import time
 import logging
 from datetime import datetime
 from typing import Any, Optional
@@ -176,6 +177,38 @@ class SessionToolsMixin(AgentToolsServiceBase):
                     logger.info(f"[AgentTools] Archived {deleted_count} WeChatMessage records for agent {self.agent_hash}, session_reset_at updated")
 
                 db.commit()
+
+                # 3. 向量化摘要并存入 Agent 记忆索引
+                _summary_text = summary if summary and summary != "生成中..." else None
+                if not _summary_text:
+                    try:
+                        db_session = db.query(ConversationSession).filter(
+                            ConversationSession.session_id == session_id
+                        ).first()
+                        if db_session and db_session.summary and db_session.summary != "生成中...":
+                            _summary_text = db_session.summary
+                    except Exception:
+                        pass
+
+                if _summary_text:
+                    try:
+                        from services.vector_search_service import VectorSearchService
+                        _vs = VectorSearchService(agent_hash=self.agent_hash)
+                        _key = f"conv-{session_id}-{int(time.time())}"
+                        asyncio.run(_vs.index_text(
+                            key=_key,
+                            text=_summary_text,
+                            index=f"idx-{self.agent_hash}-conv",
+                            metadata={
+                                "session_id": session_id,
+                                "summary": _summary_text[:100],
+                                "timestamp": str(datetime.now()),
+                            }
+                        ))
+                        logger.info(f"[AgentTools] Vectorized summary for session {session_id} → {_key}")
+                    except Exception:
+                        pass  # 向量化失败不影响会话关闭
+
                 return "会话已存档，新会话已开始"
             finally:
                 db.close()

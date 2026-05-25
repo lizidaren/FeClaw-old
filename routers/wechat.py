@@ -1031,6 +1031,8 @@ async def setup_message_handler():
                                 persona=_persona,
                             )
                             _sr_reply = _sr_dec.direct_reply
+                        except Exception:
+                            pass
 
                         # 3D 结果回填缓存（在 SR 回复后继续等待 3D 完成）
                         if _3d_task:
@@ -1041,8 +1043,6 @@ async def setup_message_handler():
                                     logger.info(f"[PERF] 3D cached for later ({len(_3d_desc)} chars)")
                             except Exception:
                                 pass
-                        except Exception:
-                            pass
                         await wechat_service.send_message(
                             to_user_id=from_user_id,
                             text=_sr_reply or "收到图片📸 需要我帮你看看吗？",
