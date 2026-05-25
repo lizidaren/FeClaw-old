@@ -159,8 +159,8 @@ class AgentExecutor:
                 from services.vector_search_service import VectorSearchService
                 _vs = VectorSearchService(agent_hash=self.agent_hash)
                 _vec_task = asyncio.create_task(_vs.search(last_text, top_k=5))
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning(f"[AgentExecutor] VectorSearch init failed: {e}"
 
             try:
                 router = SmartRouter()
