@@ -208,25 +208,18 @@ class ChatService:
     def build_system_prompt(self) -> str:
         """构建系统提示词，优先使用 AgentProfile.system_prompt，否则从 VFS 读取"""
 
-        # 0. 当前时间信息
-        _now = datetime.utcnow()
-        _cn_hour = _now.hour + 8
-        _cn_day = _now.day
-        _wd_offset = 0  # 时差导致的日期偏移天数
-        if _cn_hour >= 24:
-            _cn_hour -= 24
-            _cn_day += 1
-            _wd_offset = 1  # UTC+8 比 UTC 多一天
-        if _cn_day > 28:
-            import calendar as _cal
-            _max = _cal.monthrange(_now.year, _now.month)[1]
-            if _cn_day > _max:
-                _cn_day = 1
-        _weekday_cn = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
-        _wd = (_now.weekday() + _wd_offset) % 7
+        # 0. 当前时间信息（用 Python 标准库，不手算）
+        import zoneinfo as _zi, zhdate as _lunar
+        from datetime import datetime as _dt
+
+        _tz = _zi.ZoneInfo("Asia/Shanghai")
+        _now = _dt.now(_tz)
+        _naive = _now.replace(tzinfo=None)
+        _lc = _lunar.ZhDate.from_datetime(_naive)
+        _wd = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"][_now.weekday()]
         _time_header = (
             f"【当前时间】\n"
-            f"北京时间：{_now.year}年{_now.month}月{_cn_day}日 {_weekday_cn[_wd]}"
+            f"北京时间：{_now.year}年{_now.month}月{_now.day}日 {_wd}"
         )
 
         # 1. 优先检查 AgentProfile 中的自定义 system_prompt
