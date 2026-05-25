@@ -234,7 +234,7 @@ class AgentExecutor:
         if _vec_task:
             _vec_results = []
             try:
-                _vec_results = await asyncio.wait_for(_vec_task, timeout=2.0)
+                _vec_results = await asyncio.wait_for(_vec_task, timeout=3.0)
             except (asyncio.TimeoutError, Exception):
                 pass
             if _vec_results:
