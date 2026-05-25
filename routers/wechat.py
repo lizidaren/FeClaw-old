@@ -1473,7 +1473,11 @@ async def setup_message_handler():
                             text=step.content,
                             context_token=context_token
                         )
-                        logger.warning(f"[WeChat] Sent thinking buffer msg to {to_user_id[:20]}")
+                        # 发完缓冲消息后立刻续上 typing，让用户知道还有后续
+                        asyncio.create_task(
+                            wechat_service.send_typing(to_user_id, context_token)
+                        )
+                        logger.warning(f"[WeChat] Sent thinking buffer + typing to {to_user_id[:20]}")
 
                     elif step.step_type == "token":
                         # 累积 token，不立即发送
