@@ -219,7 +219,9 @@ class AgentExecutor:
         # 2c. 注射规则
         if decision.inject_rules:
             rules_text = "\n".join(f"- {r}" for r in decision.inject_rules)
-            working_messages[-1]["content"] += f"\n\n[系统规则]\n{rules_text}"
+            _last = working_messages[-1].copy()
+            _last["content"] = _last["content"] + f"\n\n[系统规则]\n{rules_text}"
+            working_messages[-1] = _last
 
         # 2d. 注射预取数据
         if prefetch_results:
@@ -243,7 +245,9 @@ class AgentExecutor:
                 if _kb_text:
                     for _i in range(len(working_messages) - 1, -1, -1):
                         if working_messages[_i]["role"] == "user":
-                            working_messages[_i]["content"] += f"\n\n【相关知识】\n{_kb_text}"
+                            _user_msg = working_messages[_i].copy()
+                            _user_msg["content"] = _user_msg["content"] + f"\n\n【相关知识】\n{_kb_text}"
+                            working_messages[_i] = _user_msg
                             break
 
         # 2e. 控制 thinking 强度
