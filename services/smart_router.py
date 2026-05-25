@@ -18,7 +18,11 @@ logger = logging.getLogger(__name__)
 SR_TEXT_MODEL = "qwen3.6-flash"
 SR_VL_MODEL = "qwen3.6-35b-a3b"
 
-SR_PROMPT = """你是AI系统的智能路由层。分析用户消息后返回JSON：
+SR_PROMPT = """你是AI系统的智能路由层，任务是在主模型处理用户请求前，提前做两件事：
+1. 预取外部数据（避免主模型额外花一轮工具调用）
+2. 判断是否需要深度思考
+
+返回JSON：
 
 {
   "thinking": true/false,
@@ -29,15 +33,20 @@ SR_PROMPT = """你是AI系统的智能路由层。分析用户消息后返回JSO
 
 字段说明：
 - thinking: 需要深度思考/逻辑推理/数学计算/复杂决策时true
-- prefetch: 需要外部实时数据时填入 [{"tool": "web_search", "query": "关键词", "args": {}}]
-- direct_reply: 仅打招呼/问时间/简单确认/感谢时直接回复文本（不走主模型）
-- inject_rules: 注射给主模型的规则提示数组
+- prefetch: 提前获取数据的工具列表 [{"tool": "工具名", "query": "关键词", "args": {}}]
+- direct_reply: 极简单的问题直接回复（不走主模型）
+- inject_rules: 注射给主模型的规则提示
+
+可用预取工具：
+- web_search: 需要新闻/天气/股票/百科等实时信息时
+- file_read: 需要读取已知路径的文件内容时（路径需明确从对话中提取）
+- file_list: 需要浏览目录结构时
 
 决策规则：
+- 预取为了给主模型省工具调用轮次，能预取就预取
 - thinking=true：问题涉及推理/分析/数学/代码/复杂决策
-- prefetch：需要实时外部数据（新闻、天气、股票等）
+- thinking跟prefetch独立，互不影响
 - direct_reply：仅打招呼/寒暄/简单确认/感谢时使用
-- thinking跟prefetch独立，互不影响，可同时为true
 - 不确定时所有字段保持默认值"""
 
 

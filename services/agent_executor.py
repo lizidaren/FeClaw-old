@@ -157,9 +157,10 @@ class AgentExecutor:
             for cmd in decision.prefetch:
                 tool_name = cmd.get("tool", "")
                 query = cmd.get("query", "")
-                if tool_name == "web_search" and query:
+                args = cmd.get("args", {})
+                if tool_name in ("web_search", "file_read", "file_list") and query:
                     try:
-                        result = await self.execute_tool(tool_name, {"query": query})
+                        result = await self.execute_tool(tool_name, {"query": query, **args})
                         prefetch_results.append(result)
                         logger.info(f"[AgentExecutor] Prefetch {tool_name}({query}) OK ({len(result)} chars)")
                     except Exception as e:
