@@ -93,11 +93,21 @@ class SmartRouter:
             return RouteDecision()
 
         # 构建路由消息
-        import zoneinfo as _zi
+        import zoneinfo as _zi, zhdate as _lunar2
         _sr_now = datetime.now(_zi.ZoneInfo("Asia/Shanghai"))
+        _sr_naive = _sr_now.replace(tzinfo=None)
+        _sr_lc = _lunar2.ZhDate.from_datetime(_sr_naive)
+        _cn = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十",
+               "十一", "十二"]
+        _lm = _cn[_sr_lc.lunar_month]
+        _ld = _sr_lc.lunar_day
+        _lds = f"初{_cn[_ld]}" if _ld <= 10 else (
+            f"十{_cn[_ld-10]}" if _ld < 20 else ("二十" if _ld == 20 else f"廿{_cn[_ld-20]}"))
         _weekday_cn = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
         _wd = _weekday_cn[_sr_now.weekday()]
-        messages = [{"role": "system", "content": f"当前时间：{_sr_now.year}.{_sr_now.month}.{_sr_now.day}（{_wd}）{_sr_now.hour:02d}:{_sr_now.minute:02d} (BJT)\n\n{SR_PROMPT}"}]
+        _sr_time_str = (f"当前时间：{_sr_now.year}.{_sr_now.month}.{_sr_now.day}"
+                        f"（农历{_lm}月{_lds}，{_wd}）{_sr_now.hour:02d}:{_sr_now.minute:02d} (BJT)")
+        messages = [{"role": "system", "content": f"{SR_PROMPT}\n\n{_sr_time_str}"}]
 
         # 注入上下文（最后 2 轮）
         context_text = ""
