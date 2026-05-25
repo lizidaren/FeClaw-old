@@ -27,25 +27,28 @@ SR_PROMPT = """你是AI系统的智能路由层，任务是在主模型处理用
 {
   "thinking": true/false,
   "prefetch": [],
+  "buffer_msg": null,
   "direct_reply": null,
   "inject_rules": []
 }
 
 字段说明：
 - thinking: 需要深度思考/逻辑推理/数学计算/复杂决策时true
-- prefetch: 提前获取数据的工具列表 [{"tool": "工具名", "query": "关键词", "args": {}}]
+- prefetch: 提前获取数据的工具列表 [{"tool": "工具名", "query": "关键词"}]
+- buffer_msg: 等待主模型时的缓冲消息（自然、不重复、语气多样）
 - direct_reply: 极简单的问题直接回复（不走主模型）
 - inject_rules: 注射给主模型的规则提示
 
 可用预取工具：
 - web_search: 需要新闻/天气/股票/百科等实时信息时
-- file_read: 需要读取已知路径的文件内容时（路径需明确从对话中提取）
+- file_read: 需要读取已知路径的文件内容时
 - file_list: 需要浏览目录结构时
 
 决策规则：
 - 预取为了给主模型省工具调用轮次，能预取就预取
 - thinking=true：问题涉及推理/分析/数学/代码/复杂决策
-- thinking跟prefetch独立，互不影响
+- 当thinking=true或prefetch有值时，应生成buffer_msg让用户知道在干什么
+- buffer_msg要自然多样，每次不同，10-20字
 - direct_reply：仅打招呼/寒暄/简单确认/感谢时使用
 - 不确定时所有字段保持默认值"""
 
@@ -55,6 +58,7 @@ class RouteDecision:
     """智能路由决策结果"""
     thinking: bool = False
     prefetch: List[Dict[str, str]] = field(default_factory=list)
+    buffer_msg: Optional[str] = None
     direct_reply: Optional[str] = None
     inject_rules: List[str] = field(default_factory=list)
 
@@ -163,6 +167,11 @@ class SmartRouter:
             # thinking
             if result.get("thinking") is True:
                 decision.thinking = True
+
+            # buffer_msg
+            buf = result.get("buffer_msg")
+            if buf and isinstance(buf, str) and len(buf.strip()) > 3:
+                decision.buffer_msg = buf.strip()
 
             # prefetch
             raw_prefetch = result.get("prefetch", [])

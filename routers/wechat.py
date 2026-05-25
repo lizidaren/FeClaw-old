@@ -979,13 +979,22 @@ async def setup_message_handler():
                         logger.warning(f"[WeChat] Image with context, passing to LLM: {_has_recent_context}")
                     else:
                         # 无上下文→缓存，等用户打字
+                        import random
+                        _image_msgs = [
+                            "收到图片📸",
+                            "好的，图片收到了～",
+                            "看到图片了～",
+                            "收到！😊",
+                            "图片已收到～",
+                            "看到了👀",
+                        ]
                         _PENDING_IMAGE_CACHE[from_user_id] = {
                             "path": image_url,
                             "desc": image_desc or ""
                         }
                         await wechat_service.send_message(
                             to_user_id=from_user_id,
-                            text="收到图片📸",
+                            text=random.choice(_image_msgs),
                             context_token=context_token
                         )
                         logger.warning(f"[WeChat] Image without context, cached for user {from_user_id[:20]}, waiting for text")

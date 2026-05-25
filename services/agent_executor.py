@@ -143,16 +143,12 @@ class AgentExecutor:
             yield Step(step_type="final", content=decision.direct_reply)
             return
 
-        # 2a2. 预取/深度思考前发缓冲消息
-        _buffer_msg = None
-        if decision.thinking and decision.prefetch:
-            _buffer_msg = "好问题，让我先查查资料再想想...🤔🔍"
-        elif decision.thinking:
-            _buffer_msg = "好问题，让我仔细想想...🤔"
-        elif decision.prefetch:
-            _buffer_msg = "正在查资料...🔍"
-        if _buffer_msg:
-            yield Step(step_type="thinking", content=_buffer_msg)
+        # 2a2. 缓冲消息（由 SR 实时生成）
+        if decision.buffer_msg:
+            yield Step(step_type="thinking", content=decision.buffer_msg)
+        elif decision.thinking or decision.prefetch:
+            # 容错：SR 没生成缓冲消息时的后备
+            yield Step(step_type="thinking", content="让我想想...🤔")
 
         # 复制消息列表，避免修改原始消息
         working_messages = messages.copy()
