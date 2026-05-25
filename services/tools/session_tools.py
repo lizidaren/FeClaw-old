@@ -341,51 +341,224 @@ JSON："""
                 data = resp.json()
                 detail = data["choices"][0]["message"]["content"].strip()
 
-                # Step 3: 反思式校验（仅 high 价值）
-                review_prompt = f"""检查以下对话摘要是否准确反映原始对话内容。
-
-对话：
-{conversation_text}
-
-生成的摘要：
-{detail}
-
-请检查：
-1. 摘要中是否有错误或幻觉？
-2. 是否有重要信息被遗漏？
-3. 是否有主观推断被当作事实陈述？
-
-如果无误，回复"✅ 通过"
-如果有误，回复正确的摘要（用中文，200字以内）"""
-
+                # Step 3: 反思式校验（使用 AgentExecutor 工具调用能力）
                 try:
-                    review_resp = httpx.post(
-                        "https://api.deepseek.com/chat/completions",
-                        headers={
-                            "Authorization": f"Bearer {settings.DEEPSEEK_API_KEY}",
-                            "Content-Type": "application/json",
-                        },
-                        json={
-                            "model": "deepseek-v4-flash",
-                            "messages": [{"role": "user", "content": review_prompt}],
-                            "thinking": {"type": "disabled"},
-                        },
-                        timeout=15.0,
-                    )
-                    review_resp.raise_for_status()
-                    review_result = review_resp.json()["choices"][0]["message"]["content"].strip()
-                    if "通过" in review_result:
-                        return detail  # 通过，用原摘要
-                    else:
-                        return review_result[:500]  # 反思修正版本
+                    reflect_result = self._verify_summary_with_tools(conversation_text, detail)
+                    if reflect_result:
+                        return reflect_result
                 except Exception:
-                    return detail  # 反思失败时用原摘要
+                    pass
             except Exception as e:
                 # DeepSeek 失败时回退到 Qwen 的摘要
                 logger.warning(f"[AgentTools] DeepSeek summary failed, fallback to Qwen: {e}")
                 return quick_summary[:100] if quick_summary else "Error: 摘要生成失败"
         else:
             return quick_summary[:100]
+
+    # ========== 反思式校验（AgentExecutor 工具调用） ==========
+
+    def _verify_summary_with_tools(self, conversation_text: str, summary: str) -> Optional[str]:
+        """用 AgentExecutor（可调工具）反思式校验摘要"""
+        try:
+            result = asyncio.run(self._async_verify(conversation_text, summary))
+            return result
+        except Exception as e:
+            logger.warning(f"[AgentTools] Async verify failed: {e}")
+            return None
+
+    async def _async_verify(self, conversation_text: str, summary: str) -> str:
+        """异步执行反思验证（可调 web_search / file_read 工具）"""
+        import json
+        import httpx
+        from config import settings
+        from services.search_service import SearchService
+
+        messages = [
+            {"role": "system", "content": "你是摘要质量审核员。检查摘要是否准确反映对话内容。必要时使用工具核实事实，给出准确结论。"},
+            {"role": "user", "content": f"""检查以下对话摘要是否准确：
+
+对话内容：
+{conversation_text}
+
+生成的摘要：
+{summary}
+
+检查要点：
+1. 摘要中的事实性信息（数字、名称、结论）是否有误？
+2. 是否有重要信息被遗漏？
+3. 是否有主观推断被当作事实陈述？
+
+如果需要核实事实，可以使用以下工具：
+- web_search: 搜索验证关键事实
+- file_read: 读取已知文件核实
+
+请先检查，必要时搜索验证，然后给出最终结论。
+如果无误，回复"✅ 通过"后附上摘要。
+如果有误，用工具核实后给出修正后的准确摘要。"""}
+        ]
+
+        tools = [
+            {
+                "type": "function",
+                "function": {
+                    "name": "web_search",
+                    "description": "搜索验证事实（核实数字、日期、事件等）",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"query": {"type": "string", "description": "搜索关键词"}},
+                        "required": ["query"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "file_read",
+                    "description": "读取已知文件核实内容",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"path": {"type": "string", "description": "文件路径"}},
+                        "required": ["path"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "file_list",
+                    "description": "浏览目录查找相关文件",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"path": {"type": "string", "description": "目录路径"}},
+                        "required": ["path"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "spawn_subagent",
+                    "description": "启动子Agent验证视觉信息（图片楼层数、场景等）",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "model": {"type": "string", "description": "推荐qwen3.6-35b-a3b"},
+                            "reasoning_effort": {"type": "string", "description": "off"},
+                            "task": {"type": "string", "description": "验证任务描述"},
+                            "image_path": {"type": "string", "description": "图片路径"},
+                            "timeout_seconds": {"type": "integer", "description": "超时秒数"},
+                        },
+                        "required": ["task"],
+                    },
+                },
+            },
+        ]
+
+        max_rounds = 2
+        final_text = ""
+
+        for round_num in range(max_rounds):
+            req_body = {
+                "model": "deepseek-v4-flash",
+                "messages": messages,
+                "thinking": {"type": "disabled"},
+                "temperature": 0.3,
+            }
+            if round_num == 0:
+                req_body["tools"] = tools
+
+            try:
+                resp = httpx.post(
+                    "https://api.deepseek.com/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {settings.DEEPSEEK_API_KEY}",
+                        "Content-Type": "application/json",
+                    },
+                    json=req_body,
+                    timeout=30.0,
+                )
+                resp.raise_for_status()
+                data = resp.json()
+                choice = data["choices"][0]
+                msg = choice["message"]
+                content = msg.get("content", "")
+                tool_calls = msg.get("tool_calls", [])
+            except Exception as e:
+                logger.warning(f"[AgentTools] Verify round {round_num} failed: {e}")
+                break
+
+            if not tool_calls:
+                final_text = content or ""
+                break
+
+            # 执行工具调用
+            assistant_msg = {"role": "assistant", "content": content}
+            if tool_calls:
+                assistant_msg["tool_calls"] = tool_calls
+            messages.append(assistant_msg)
+
+            for tc in tool_calls:
+                func_name = tc["function"]["name"]
+                try:
+                    args = json.loads(tc["function"]["arguments"])
+                except Exception:
+                    args = {}
+
+                tool_result = ""
+                if func_name == "web_search":
+                    query = args.get("query", "")
+                    if query:
+                        try:
+                            ss = SearchService()
+                            search_text = await ss.search_qwen(query)
+                            tool_result = search_text[:2000]
+                        except Exception as e:
+                            tool_result = f"搜索失败: {e}"
+                elif func_name == "file_read":
+                    path = args.get("path", "")
+                    if path:
+                        try:
+                            with open(path, "r", encoding="utf-8") as f:
+                                tool_result = f.read(2000)
+                        except Exception as e:
+                            tool_result = f"读取失败: {e}"
+                elif func_name == "file_list":
+                    path = args.get("path", ".")
+                    try:
+                        import os
+                        items = os.listdir(path)
+                        tool_result = "\n".join(items[:20])
+                    except Exception as e:
+                        tool_result = f"列出目录失败: {e}"
+                elif func_name == "spawn_subagent":
+                    task = args.get("task", "")
+                    image_path = args.get("image_path", "")
+                    try:
+                        from services.agent_tools_service import AgentToolsService
+                        sa = AgentToolsService(agent_hash=self.agent_hash)
+                        sub_result = sa.spawn_subagent(
+                            model="qwen3.6-35b-a3b",
+                            reasoning_effort="off",
+                            task=task,
+                            image_path=image_path if image_path else None,
+                            timeout_seconds=30,
+                        )
+                        tool_result = sub_result[:2000] if sub_result else "无返回"
+                    except Exception as e:
+                        tool_result = f"子Agent失败: {e}"
+
+                messages.append({
+                    "role": "tool",
+                    "tool_call_id": tc["id"],
+                    "content": tool_result,
+                })
+
+        # 解析最终结果
+        if "✅ 通过" in final_text or "通过" in final_text:
+            return summary  # 通过，用原摘要
+        if final_text.strip():
+            return final_text[:500]  # 修正版本
+        return summary  # 无结果时 fallback
 
     def _extract_topic(self, messages: list) -> str:
         """
