@@ -215,9 +215,6 @@ class AgentExecutor:
             _tasks = [_run_one(cmd) for cmd in decision.prefetch]
             _done = await asyncio.gather(*_tasks)
             prefetch_results = [r for r in _done if r is not None]
-                        logger.info(f"[AgentExecutor] Prefetch {tool_name}({query}) OK ({len(result)} chars)")
-                    except Exception as e:
-                        logger.warning(f"[AgentExecutor] Prefetch {tool_name} failed: {e}")
 
         # 2c. 注射规则
         if decision.inject_rules:
