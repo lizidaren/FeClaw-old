@@ -356,7 +356,7 @@ class VectorSearchService:
         for v in vectors:
             results.append({
                 "key": v.get("key", ""),
-                "score": 1.0 - v.get("distance", 0),
+                "score": max(0.0, min(1.0, 1.0 - v.get("distance", 0))),
                 "metadata": v.get("metadata", {}),
             })
         return results
