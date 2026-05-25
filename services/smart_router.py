@@ -50,7 +50,7 @@ SR_PROMPT = """你是AI系统的智能路由层，任务是在主模型处理用
 - thinking=true：问题涉及推理/分析/数学/代码/复杂决策
 - 当thinking=true或prefetch有值时，应生成buffer_msg让用户知道在干什么
 - buffer_msg要自然多样，每次不同，10-20字
-- direct_reply：仅打招呼/寒暄/简单确认/感谢时使用
+- direct_reply：仅打招呼/感谢/简单确认/用户只发图无文字时使用。此时直接回复，不走主模型。
 - 用户只发图无文字时用 direct_reply 友好回应（10-20字，询问需要做什么）
 - 不确定时所有字段保持默认值"""
 
@@ -94,6 +94,8 @@ class SmartRouter:
         if not text and not image_info:
             # 空消息 + 无图片，直接返回默认决策
             return RouteDecision()
+
+        # 构建路由消息
 
         # 构建路由消息
         import zoneinfo as _zi, zhdate as _lunar2
