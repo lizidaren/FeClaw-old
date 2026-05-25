@@ -229,7 +229,7 @@ class SessionToolsMixin(AgentToolsServiceBase):
             logger.error(f"[AgentTools] Failed to generate summary: {e}")
 
     def _generate_summary_sync(self, messages_json: str) -> str:
-        """同步方式生成摘要（用于后台任务）"""
+        """同步生成摘要（两级策略：Qwen Flash 判断价值 → 高价值用 DeepSeek 详细摘要）"""
         import httpx
 
         try:
@@ -245,34 +245,108 @@ class SessionToolsMixin(AgentToolsServiceBase):
             for msg in messages[-10:]
         ])
 
-        prompt = f"""请为以下对话生成一段简洁的摘要（100字以内）：
-- 涵盖主要话题
-- 包含关键结论或答案
-- 用中文回复
+        # Step 1: Qwen Flash 快速判断价值 + 生成摘要
+        qwen_prompt = f"""分析以下对话，输出JSON格式摘要和判断。
 
-对话内容：
+{{
+  "summary": "30-50字中文摘要",
+  "value": "high或low"
+}}
+
+判断标准：
+- high: 有实质信息/问题解答/技术讨论/数据分析/具体请求
+- low: 仅打招呼/简单确认/仅开启新会话/纯图片无文字
+
+注意：
+- 不要过度自信，不确定时选low
+- 就算问题简单（如"今天股票多少"），只要有实质信息需求就算high
+- 摘要必须包含具体的关键信息
+
+对话：
 {conversation_text}
 
-摘要："""
+JSON："""
 
+        qwen_api_key = os.getenv("QWEN_API_KEY", "")
+        if not qwen_api_key:
+            qwen_api_key = "sk-350794ee23df4d5ebbb3c5c7f166d6fe"  # fallback
+
+        quick_summary = ""
+        value = "high"
         try:
             resp = httpx.post(
-                "https://api.deepseek.com/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {settings.DEEPSEEK_API_KEY}",
-                    "Content-Type": "application/json",
-                },
+                "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+                headers={"Authorization": f"Bearer {qwen_api_key}", "Content-Type": "application/json"},
                 json={
-                    "model": "deepseek-chat",
-                    "messages": [{"role": "user", "content": prompt}],
+                    "model": "qwen3.6-flash",
+                    "messages": [{"role": "user", "content": qwen_prompt}],
+                    "thinking": {"type": "disabled"},
                 },
-                timeout=30.0,
+                timeout=15.0,
             )
             resp.raise_for_status()
-            data = resp.json()
-            return data.get("choices", [{}])[0].get("message", {}).get("content", "").strip()
+            qwen_content = resp.json()["choices"][0]["message"]["content"]
+
+            # 解析 JSON
+            try:
+                result = json.loads(qwen_content.strip())
+            except json.JSONDecodeError:
+                match = re.search(r'\{[^}]*"summary"[^}]*"value"[^}]*\}', qwen_content, re.DOTALL)
+                if match:
+                    result = json.loads(match.group())
+                else:
+                    result = {"summary": qwen_content.strip()[:100], "value": "low"}
+
+            quick_summary = result.get("summary", qwen_content.strip()[:100]).strip()
+            value = result.get("value", "low")
+
         except Exception as e:
-            return f"Error generating summary: {e}"
+            # Qwen 失败时降级到 DeepSeek
+            logger.warning(f"[AgentTools] Qwen Flash summary failed, fallback to DeepSeek: {e}")
+            quick_summary = ""
+            value = "high"
+
+        # Step 2: 高价值 → DeepSeek 详细摘要（含用户原话）
+        if value == "high":
+            deepseek_prompt = f"""为以下对话生成一段精炼的摘要。按这个格式：
+
+## 话题
+[对话核心话题]
+
+## 用户
+[用引号保留用户关键原话，如用户问"此楼有几层"就写"此楼有几层"]
+
+## 关键信息
+[助手回答的结论、关键数据、决策]
+
+注意：用户的原话尽量保留原文，这对后续搜索至关重要。
+
+对话：
+{conversation_text}"""
+            try:
+                resp = httpx.post(
+                    "https://api.deepseek.com/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {settings.DEEPSEEK_API_KEY}",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "model": "deepseek-v4-flash",
+                        "messages": [{"role": "user", "content": deepseek_prompt}],
+                        "thinking": {"type": "disabled"},
+                    },
+                    timeout=30.0,
+                )
+                resp.raise_for_status()
+                data = resp.json()
+                detail = data["choices"][0]["message"]["content"].strip()
+                return detail
+            except Exception as e:
+                # DeepSeek 失败时回退到 Qwen 的摘要
+                logger.warning(f"[AgentTools] DeepSeek summary failed, fallback to Qwen: {e}")
+                return quick_summary[:100] if quick_summary else "Error: 摘要生成失败"
+        else:
+            return quick_summary[:100]
 
     def _extract_topic(self, messages: list) -> str:
         """
