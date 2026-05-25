@@ -9,6 +9,7 @@ DNS 说明:
 """
 
 import asyncio
+import functools
 import logging
 import os
 import socket
@@ -65,6 +66,7 @@ class VectorSearchService:
 
         original_getaddrinfo = socket.getaddrinfo
 
+        @functools.wraps(original_getaddrinfo)
         def patched_getaddrinfo(host, port, family=0, type_=0, proto=0, flags=0):
             if host is not None:
                 host_str = host.decode() if isinstance(host, bytes) else host
