@@ -882,19 +882,36 @@ async def setup_message_handler():
                                             _trace("分支: VFS 保存成功", vfs_path=vfs_path)
                                             image_url = vfs_path
                                             
-                                            # Pre-LLM: 用 Qwen3 VL Flash 快速描述图片
+                                            # 延时 3D 预识别（只有当有上下文对话框才立即跑）
                                             image_desc = None
+                                            _do_3d_now = None
                                             try:
-                                                from services.image_describer import describe_image
-                                                _trace("Pre-LLM 描述开始")
-                                                image_desc = await describe_image(plaintext, timeout=15.0)
-                                                if image_desc:
-                                                    _log_perf("pre_llm_desc_done")
-                                                    logger.info(f"[PERF] Pre-LLM desc: OK ({len(image_desc)} chars)")
-                                                else:
-                                                    logger.info("[PERF] Pre-LLM desc: empty result")
-                                            except Exception as e:
-                                                _trace("Pre-LLM 描述异常", error=str(e)[:60])
+                                                from models.database import WeChatMessage, SessionLocal
+                                                _db = SessionLocal()
+                                                try:
+                                                    _recent = _db.query(WeChatMessage).filter(
+                                                        WeChatMessage.binding_id == binding.id,
+                                                    ).order_by(WeChatMessage.created_at.desc()).limit(2).all()
+                                                    if len(_recent) >= 2 and _recent[0].direction == "sent":
+                                                        _do_3d_now = True
+                                                finally:
+                                                    _db.close()
+                                            except Exception:
+                                                pass
+                                            if _do_3d_now:
+                                                try:
+                                                    from services.image_describer import describe_image
+                                                    _trace("Pre-LLM 描述开始")
+                                                    image_desc = await describe_image(plaintext, timeout=15.0)
+                                                    if image_desc:
+                                                        _log_perf("pre_llm_desc_done")
+                                                        logger.info(f"[PERF] Pre-LLM desc: OK ({len(image_desc)} chars)")
+                                                    else:
+                                                        logger.info("[PERF] Pre-LLM desc: empty result")
+                                                except Exception as e:
+                                                    _trace("Pre-LLM 描述异常", error=str(e)[:60])
+                                            else:
+                                                logger.info("[PERF] Pre-LLM desc: skipped (no context, deferred)")
 
                                             # 用 prefix 格式作为 user_input，这样保存到历史记录时更清晰
                                             user_input = (
