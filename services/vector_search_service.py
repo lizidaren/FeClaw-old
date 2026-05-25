@@ -110,8 +110,12 @@ class VectorSearchService:
             _, data = client.get_index(Bucket=VECTOR_BUCKET, Index=index)
             if data and isinstance(data, dict) and "indexName" in data:
                 return  # 已存在
-        except Exception:
-            pass
+        except Exception as e:
+            if "not found" in str(e).lower():
+                pass  # index 不存在，后面创建
+            else:
+                logger.warning(f"_ensure_index check_index failed: {e}")
+                return  # 其他错误直接返回
 
         try:
             client = self._get_client()
@@ -124,8 +128,7 @@ class VectorSearchService:
             )
             logger.info("Created index %s", index)
         except Exception as e:
-            # 可能并发创建导致 AlreadyExists，忽略
-            logger.debug("create_index %s (may already exist): %s", index, e)
+            logger.warning("create_index %s failed: %s", index, e)
 
     # ----- Embedding -----
 
