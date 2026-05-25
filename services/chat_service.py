@@ -210,18 +210,20 @@ class ChatService:
 
         # 0. 当前时间信息
         _now = datetime.utcnow()
-        _cn_hour = _now.hour + 8  # UTC → UTC+8
+        _cn_hour = _now.hour + 8
         _cn_day = _now.day
+        _wd_offset = 0  # 时差导致的日期偏移天数
         if _cn_hour >= 24:
             _cn_hour -= 24
             _cn_day += 1
-        if _cn_day > 28:  # 简单估测月份进位
+            _wd_offset = 1  # UTC+8 比 UTC 多一天
+        if _cn_day > 28:
             import calendar as _cal
             _max = _cal.monthrange(_now.year, _now.month)[1]
             if _cn_day > _max:
                 _cn_day = 1
         _weekday_cn = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
-        _wd = (_now.weekday() + 8 // 24) % 7  # UTC+8 时的星期几
+        _wd = (_now.weekday() + _wd_offset) % 7
         _time_header = (
             f"【当前时间】\n"
             f"北京时间：{_now.year}年{_now.month}月{_cn_day}日 {_weekday_cn[_wd]}"
