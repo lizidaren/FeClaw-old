@@ -613,8 +613,22 @@ class WebToolsMixin(AgentToolsServiceBase):
             result = await self.search.search_qwen(query)
             service_name = "Qwen3.5-Flash"
         elif level == "deep":
-            result = await self.search.search_kimi(query)
-            service_name = "Kimi k2.6"
+            # 并发发动 Kimi + 百度，结果合并
+            _kimi_task = asyncio.create_task(self.search.search_kimi(query))
+            _baidu_task = asyncio.create_task(self._search_baidu(query))
+            _kimi_res, _baidu_res = await asyncio.gather(_kimi_task, _baidu_task, return_exceptions=True)
+            _parts = []
+            if isinstance(_kimi_res, str) and not _kimi_res.startswith("Error:"):
+                _parts.append(f"── Kimi k2.6 ──\n{_kimi_res}")
+            if isinstance(_baidu_res, str) and not _baidu_res.startswith("Error:"):
+                _parts.append(f"── 百度千帆 ──\n{_baidu_res}")
+            if _parts:
+                result = "🔍 深度搜索「%s」\n\n%s" % (query, "\n\n".join(_parts))
+                service_name = "Kimi + 百度"
+            else:
+                # 都失败，用第一个非 Error 的 fallback
+                result = [_kimi_res, _baidu_res][0] if not isinstance([_kimi_res, _baidu_res][0], Exception) else "Error: 搜索失败"
+                service_name = "Kimi + 百度(失败)"
         else:
             return f"Error: 未知的搜索级别 '{level}'，可选: raw, quick, balanced, deep, auto"
 
