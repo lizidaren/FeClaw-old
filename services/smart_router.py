@@ -35,7 +35,8 @@ SR_PROMPT = """你是AI系统的智能路由层，任务是在主模型处理用
 
 字段说明：
 - thinking: 需要深度思考/逻辑推理/数学计算/复杂决策时true
-- prefetch: 提前获取数据的工具列表 [{"tool": "工具名", "query": "关键词"}]
+- prefetch: 提前获取数据的工具列表 [{"tool": "工具名", "query": "关键词"}]。
+  web_search 可返回多条不同角度的搜索词，如 [{"tool":"web_search","query":"XX开放时间"}, {"tool":"web_search","query":"XX政策2026"}]
 - buffer_msg: 等待主模型时的缓冲消息（自然、不重复、语气多样）
 - direct_reply: 极简单的问题直接回复（不走主模型）
 - inject_rules: 注射给主模型的规则提示，每条≤30字，最多3条。精确简洁，让主模型一看就懂
