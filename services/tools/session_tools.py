@@ -340,7 +340,46 @@ JSON："""
                 resp.raise_for_status()
                 data = resp.json()
                 detail = data["choices"][0]["message"]["content"].strip()
-                return detail
+
+                # Step 3: 反思式校验（仅 high 价值）
+                review_prompt = f"""检查以下对话摘要是否准确反映原始对话内容。
+
+对话：
+{conversation_text}
+
+生成的摘要：
+{detail}
+
+请检查：
+1. 摘要中是否有错误或幻觉？
+2. 是否有重要信息被遗漏？
+3. 是否有主观推断被当作事实陈述？
+
+如果无误，回复"✅ 通过"
+如果有误，回复正确的摘要（用中文，200字以内）"""
+
+                try:
+                    review_resp = httpx.post(
+                        "https://api.deepseek.com/chat/completions",
+                        headers={
+                            "Authorization": f"Bearer {settings.DEEPSEEK_API_KEY}",
+                            "Content-Type": "application/json",
+                        },
+                        json={
+                            "model": "deepseek-v4-flash",
+                            "messages": [{"role": "user", "content": review_prompt}],
+                            "thinking": {"type": "disabled"},
+                        },
+                        timeout=15.0,
+                    )
+                    review_resp.raise_for_status()
+                    review_result = review_resp.json()["choices"][0]["message"]["content"].strip()
+                    if "通过" in review_result:
+                        return detail  # 通过，用原摘要
+                    else:
+                        return review_result[:500]  # 反思修正版本
+                except Exception:
+                    return detail  # 反思失败时用原摘要
             except Exception as e:
                 # DeepSeek 失败时回退到 Qwen 的摘要
                 logger.warning(f"[AgentTools] DeepSeek summary failed, fallback to Qwen: {e}")

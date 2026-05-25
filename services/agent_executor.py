@@ -246,7 +246,7 @@ class AgentExecutor:
                     for _i in range(len(working_messages) - 1, -1, -1):
                         if working_messages[_i]["role"] == "user":
                             _user_msg = working_messages[_i].copy()
-                            _user_msg["content"] = _user_msg["content"] + f"\n\n【相关知识】\n{_kb_text}"
+                            _user_msg["content"] = _user_msg["content"] + f"\n\n【相关记忆（历史对话摘要，仅供参考可能有误）】\n{_kb_text}"
                             working_messages[_i] = _user_msg
                             break
 

@@ -238,10 +238,23 @@ class VectorSearchService:
         tasks = [self._query_index(vec, idx, top_k) for idx in indexes]
         results_list = await asyncio.gather(*tasks)
 
-        # 合并、排序、截断
+        # 合并、标记来源、加权、排序、截断
+        source_map = {
+            self._get_index_name("kb"): "knowledge_base",
+            self._get_index_name("conv"): "conversation_memory",
+            "idx-public-kb": "public_knowledge",
+        }
         merged = []
-        for results in results_list:
-            merged.extend(results)
+        for idx, results in zip(indexes, results_list):
+            source = source_map.get(idx, "unknown")
+            for r in results:
+                r["source"] = source
+                # 根据来源加权
+                if source == "public_knowledge":
+                    r["score"] = min(1.0, r["score"] * 1.1)
+                elif source == "conversation_memory":
+                    r["score"] = r["score"] * 0.9
+                merged.append(r)
         merged.sort(key=lambda x: x.get("score", 0), reverse=True)
         return merged[:top_k]
 
