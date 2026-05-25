@@ -995,12 +995,22 @@ async def setup_message_handler():
                         )
                         logger.warning(f"[WeChat] Image with context, passing to LLM: {_has_recent_context}")
                     else:
-                        # 无上下文→缓存，用 SR 生成人设相符的回复
+                        # 无上下文→缓存，3D + SR 并行
+                        # 3D: 提取场景/文字/风格，缓存供用户打字后注入
+                        _3d_task = None
+                        try:
+                            _img_bytes = locals().get("plaintext") or None
+                            if _img_bytes:
+                                from services.image_describer import describe_image
+                                _3d_task = asyncio.create_task(describe_image(_img_bytes, timeout=15.0))
+                        except Exception:
+                            pass
+
                         _PENDING_IMAGE_CACHE[from_user_id] = {
                             "path": image_url,
-                            "desc": image_desc or ""
+                            "desc": None  # 3D 完成后回填
                         }
-                        # 通过 SR 生成包含人设的回复
+                        # SR: 生成人设相符的回复
                         _sr_reply = None
                         try:
                             from services.smart_router import SmartRouter
@@ -1017,10 +1027,20 @@ async def setup_message_handler():
                             _sr_router = SmartRouter()
                             _sr_dec = await _sr_router.route(
                                 text="", context=None,
-                                image_info={"has_image": True, "description": image_desc or ""},
+                                image_info={"has_image": True, "description": ""},
                                 persona=_persona,
                             )
                             _sr_reply = _sr_dec.direct_reply
+
+                        # 3D 结果回填缓存（在 SR 回复后继续等待 3D 完成）
+                        if _3d_task:
+                            try:
+                                _3d_desc = await asyncio.wait_for(_3d_task, timeout=15.0)
+                                if _3d_desc:
+                                    _PENDING_IMAGE_CACHE[from_user_id]["desc"] = _3d_desc
+                                    logger.info(f"[PERF] 3D cached for later ({len(_3d_desc)} chars)")
+                            except Exception:
+                                pass
                         except Exception:
                             pass
                         await wechat_service.send_message(
