@@ -92,6 +92,41 @@ class AgentExecutor:
         except Exception:
             return None
 
+    async def _generate_search_variations(self, original_query: str) -> List[str]:
+        """用 Qwen Flash 生成 3 条搜索词变体"""
+        try:
+            prompt = f"""为搜索词「{original_query}」生成3个不同角度的变体搜索词。
+要求：
+- 保留核心意图，但改变表述角度
+- 每行一条，不要序号
+- 不要多于15字每条
+- 直接输出3行，不要解释"""
+
+            result = ""
+            async for chunk in llm_service.chat(
+                messages=[{"role": "user", "content": prompt}],
+                provider="qwen",
+                model="qwen3.6-flash",
+                stream=False,
+                disable_thinking=True,
+                request_type="search_variations",
+            ):
+                result += chunk
+
+            variations = [line.strip() for line in result.strip().split("\n") if line.strip()]
+            # 去重 + 去空 + 限制数量
+            seen = set()
+            unique = []
+            for v in [original_query] + variations:
+                if v not in seen and len(v) > 3:
+                    seen.add(v)
+                    unique.append(v)
+            logger.info(f"[AgentExecutor] Search variations for '{original_query}': {unique}")
+            return unique[:3]  # 最多3条
+        except Exception as e:
+            logger.warning(f"[AgentExecutor] Search variations failed: {e}")
+            return [original_query]
+
     async def chat_with_tools(
         self,
         messages: List[Dict],
@@ -203,7 +238,25 @@ class AgentExecutor:
                 tool_name = cmd.get("tool", "")
                 query = cmd.get("query", "")
                 args = cmd.get("args", {})
-                if tool_name in ("web_search", "file_read", "file_list") and query:
+                if tool_name == "web_search" and query:
+                    # 多搜索优化：生成 3 条变体并行搜，去重合并
+                    variations = await self._generate_search_variations(query)
+                    tasks = [self.execute_tool(tool_name, {"query": vq, **args}) for vq in variations]
+                    results = await asyncio.gather(*tasks, return_exceptions=True)
+
+                    # 合并+去重
+                    merged = []
+                    seen = set()
+                    for r in results:
+                        if isinstance(r, str) and r not in seen:
+                            seen.add(r)
+                            merged.append(r)
+
+                    combined = "\n---\n".join(merged[:3])  # 最多3条
+                    prefetch_results.append(combined)
+                    logger.info(f"[AgentExecutor] Multi-search({query}): {len(variations)} variations, merged")
+                elif tool_name in ("file_read", "file_list") and query:
+                    # file_read/file_list 保持不变（不走多轮）
                     try:
                         result = await self.execute_tool(tool_name, {"query": query, **args})
                         prefetch_results.append(result)
