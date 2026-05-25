@@ -1457,7 +1457,16 @@ async def setup_message_handler():
                 async for step in agent.chat_with_tools(messages):
                     logger.debug(f"[WeChat] stream_ai_service: got step {step.step_type} for user {user_id}")
 
-                    if step.step_type == "token":
+                    if step.step_type == "thinking":
+                        # 深度思考前的缓冲消息，立即发送
+                        await wechat_service.send_message(
+                            to_user_id=to_user_id,
+                            text=step.content,
+                            context_token=context_token
+                        )
+                        logger.warning(f"[WeChat] Sent thinking buffer msg to {to_user_id[:20]}")
+
+                    elif step.step_type == "token":
                         # 累积 token，不立即发送
                         accumulated_tokens += step.content
                     

@@ -143,6 +143,10 @@ class AgentExecutor:
             yield Step(step_type="final", content=decision.direct_reply)
             return
 
+        # 2a2. 深度思考前先发"缓冲消息"
+        if decision.thinking:
+            yield Step(step_type="thinking", content="好问题，让我仔细想想...🤔")
+
         # 复制消息列表，避免修改原始消息
         working_messages = messages.copy()
         tool_definitions = self._get_tool_definitions()
