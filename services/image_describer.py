@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 # Qwen3.6-35b-a3b API 配置（MoE 架构，3B 激活参数，经实测为所有千问视觉模型中速度最优）
 QWEN_VL_BASE = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
-QWEN_VL_KEY: str = os.getenv("QWEN_VL_KEY", "sk-350794ee23df4d5ebbb3c5c7f166d6fe")
+QWEN_VL_KEY: str = os.getenv("QWEN_API_KEY") or os.getenv("QWEN_VL_KEY", "")
 QWEN_VL_MODEL = "qwen3.6-35b-a3b"
 
 # 快速描述提示词：简短、客观、不联想

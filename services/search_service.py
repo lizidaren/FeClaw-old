@@ -127,9 +127,9 @@ class SearchService:
         """
         import os
 
-        qwen_key = os.getenv("QWEN_VL_KEY", "")
+        qwen_key = os.getenv("QWEN_API_KEY") or os.getenv("QWEN_VL_KEY", "")
         if not qwen_key:
-            return "Error: QWEN_VL_KEY 环境变量未配置"
+            return "Error: QWEN_API_KEY 环境变量未配置"
         try:
             async with httpx.AsyncClient(timeout=30.0) as client:
                 resp = await client.post(
@@ -141,7 +141,7 @@ class SearchService:
                     json={
                         "model": "qwen3.5-flash",
                         "messages": [
-                            {"role": "system", "content": "你是搜索助手。直接输出搜索结果中的核心事实，不要添加任何开场白，立即给出信息。"},
+                            {"role": "system", "content": '你是搜索助手。直接输出搜索结果中的核心事实，不要添加任何开场白。多源交叉验证：对关键信息标注来源数量（如「3个来源一致认为」、「仅1个来源提到」），有矛盾时指出分歧。不确定或信息存疑时明确标注。'},
                             {"role": "user", "content": query},
                         ],
                         "enable_search": True,
