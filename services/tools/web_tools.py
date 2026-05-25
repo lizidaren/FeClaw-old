@@ -627,7 +627,12 @@ class WebToolsMixin(AgentToolsServiceBase):
                 service_name = "Kimi + 百度"
             else:
                 # 都失败，用第一个非 Error 的 fallback
-                result = [_kimi_res, _baidu_res][0] if not isinstance([_kimi_res, _baidu_res][0], Exception) else "Error: 搜索失败"
+                if isinstance(_kimi_res, str) and not _kimi_res.startswith("Error:"):
+                    result = _kimi_res
+                elif isinstance(_baidu_res, str) and not _baidu_res.startswith("Error:"):
+                    result = _baidu_res
+                else:
+                    result = "Error: 深度搜索全部失败"
                 service_name = "Kimi + 百度(失败)"
         else:
             return f"Error: 未知的搜索级别 '{level}'，可选: raw, quick, balanced, deep, auto"
