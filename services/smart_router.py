@@ -51,6 +51,7 @@ SR_PROMPT = """你是AI系统的智能路由层，任务是在主模型处理用
 - 当thinking=true或prefetch有值时，应生成buffer_msg让用户知道在干什么
 - buffer_msg要自然多样，每次不同，10-20字
 - direct_reply：仅打招呼/寒暄/简单确认/感谢时使用
+- 用户只发图无文字时用 direct_reply 友好回应（10-20字，询问需要做什么）
 - 不确定时所有字段保持默认值"""
 
 

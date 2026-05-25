@@ -978,26 +978,44 @@ async def setup_message_handler():
                         )
                         logger.warning(f"[WeChat] Image with context, passing to LLM: {_has_recent_context}")
                     else:
-                        # 无上下文→缓存，等用户打字
-                        import random
-                        _image_msgs = [
-                            "收到图片📸 需要我帮你看看吗？",
-                            "图片收到了～你想让我做什么处理？",
-                            "看到图片了👀 有什么需要我帮忙的？",
-                            "图片看到了，需要我分析一下吗？还是先放着？😊",
-                            "图片已收到～你发这个图是想问什么呀？",
-                            "收到！要我看看这张图吗？😊",
-                        ]
+                        # 无上下文→缓存，用 SR 生成人设相符的回复
                         _PENDING_IMAGE_CACHE[from_user_id] = {
                             "path": image_url,
                             "desc": image_desc or ""
                         }
+                        # 通过 SR 生成包含人设的回复
+                        _sr_reply = None
+                        try:
+                            from services.smart_router import SmartRouter
+                            from models.database import SessionLocal
+                            from models.agent_profile import AgentProfile
+                            _db = SessionLocal()
+                            try:
+                                _profile = _db.query(AgentProfile).filter(
+                                    AgentProfile.hash == binding.agent_hash
+                                ).first()
+                                _persona = f"名称：{_profile.name}" if _profile and _profile.name else None
+                            finally:
+                                _db.close()
+                            _sr_router = SmartRouter()
+                            _sr_dec = await _sr_router.route(
+                                text="", context=None,
+                                image_info={"has_image": True, "description": image_desc or ""},
+                                persona=_persona,
+                            )
+                            _sr_reply = _sr_dec.direct_reply
+                        except Exception:
+                            pass
                         await wechat_service.send_message(
                             to_user_id=from_user_id,
-                            text=random.choice(_image_msgs),
+                            text=_sr_reply or "收到图片📸 需要我帮你看看吗？",
                             context_token=context_token
                         )
-                        logger.warning(f"[WeChat] Image without context, cached for user {from_user_id[:20]}, waiting for text")
+                        # 续 typing（用户回复后继续处理）
+                        asyncio.create_task(
+                            wechat_service.send_typing(from_user_id, context_token)
+                        )
+                        logger.warning(f"[WeChat] Image without context, cached + SR replied: '{_sr_reply}'")
                         _trace("return 前: 纯图片无上下文，等待用户文字")
                         _write_trace_json()
                         return
