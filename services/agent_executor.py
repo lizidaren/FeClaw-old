@@ -199,17 +199,22 @@ class AgentExecutor:
         # 2b. 预取工具执行
         prefetch_results = []
         if decision.prefetch:
-            for cmd in decision.prefetch:
+            async def _run_one(cmd: dict) -> Optional[str]:
                 tool_name = cmd.get("tool", "")
                 query = cmd.get("query", "")
                 args = cmd.get("args", {})
                 if tool_name in ("web_search", "file_read", "file_list") and query:
                     try:
                         result = await self.execute_tool(tool_name, {"query": query, **args})
-                        prefetch_results.append(result)
                         logger.info(f"[AgentExecutor] Prefetch {tool_name}({query[:50]}) OK ({len(result)} chars)")
+                        return result
                     except Exception as e:
                         logger.warning(f"[AgentExecutor] Prefetch {tool_name} failed: {e}")
+                return None
+
+            _tasks = [_run_one(cmd) for cmd in decision.prefetch]
+            _done = await asyncio.gather(*_tasks)
+            prefetch_results = [r for r in _done if r is not None]
                         logger.info(f"[AgentExecutor] Prefetch {tool_name}({query}) OK ({len(result)} chars)")
                     except Exception as e:
                         logger.warning(f"[AgentExecutor] Prefetch {tool_name} failed: {e}")
