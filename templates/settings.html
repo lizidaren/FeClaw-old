@@ -3,716 +3,421 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>FeClaw 设置</title>
+    <title>设置 - FeClaw (内测中)</title>
+    <!-- 液态玻璃风格 CSS -->
+    <link rel="stylesheet" href="/static/css/base.css">
+    <link rel="stylesheet" href="/static/css/glass.css">
+    <link rel="stylesheet" href="/static/css/components.css">
+    <link rel="stylesheet" href="/static/css/layouts.css">
+    <link rel="stylesheet" href="/static/css/animations.css">
+    <link rel="stylesheet" href="/static/css/responsive.css">
+    <link rel="stylesheet" href="/static/css/themes.css">
+    <!-- 认证检查（必须在页面渲染前执行） -->
     <script src="/static/js/auth.js"></script>
     <script>
         (async function() {
             const loggedIn = await Auth.checkAuthBeforeRender();
             if (!loggedIn) {
-                document.write('<div style="display:flex;align-items:center;justify-content:center;height:100vh;background:#0f0f23;color:#fff;font-family:sans-serif;"><p>正在跳转到登录页...</p></div>');
+                document.write('<div style="display:flex;align-items:center;justify-content:center;height:100vh;background:#1a1a2e;color:#fff;font-family:sans-serif;"><p>正在跳转到登录页...</p></div>');
             }
         })();
     </script>
-    <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-            background: #0f0f23;
-            color: #e0e0e0;
-            min-height: 100vh;
-        }
-        .header {
-            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
-            padding: 15px 30px;
-            display: flex; justify-content: space-between; align-items: center;
-            border-bottom: 1px solid #2a2a4a;
-        }
-        .header h1 { font-size: 18px; color: #fff; display: flex; align-items: center; gap: 10px; }
-        .header .agent { color: #888; font-size: 14px; }
-        .header button {
-            padding: 8px 16px;
-            background: rgba(255,255,255,0.1);
-            color: white;
-            border: 1px solid rgba(255,255,255,0.2);
-            border-radius: 6px;
-            cursor: pointer;
-        }
-        .page-layout { display: flex; max-width: 1400px; margin: 0 auto; min-height: calc(100vh - 60px); }
-        .sidebar {
-            width: 220px; flex-shrink: 0;
-            background: #1a1a2e;
-            border-right: 1px solid #2a2a4a;
-            padding: 20px 0;
-        }
-        .sidebar-item {
-            padding: 12px 24px; cursor: pointer;
-            display: flex; align-items: center; gap: 10px;
-            color: #888; transition: all 0.2s;
-            border-left: 3px solid transparent;
-        }
-        .sidebar-item:hover { color: #e0e0e0; background: rgba(102,126,234,0.05); }
-        .sidebar-item.active {
-            color: #fff; background: rgba(102,126,234,0.1);
-            border-left-color: #667eea;
-        }
-        .main-content { flex: 1; padding: 30px; overflow-y: auto; }
-        .section { display: none; }
-        .section.active { display: block; }
-        .section h2 { font-size: 20px; margin-bottom: 24px; }
-
-        .card {
-            background: #1a1a2e;
-            border-radius: 12px; padding: 24px; margin-bottom: 20px;
-            border: 1px solid #2a2a4a;
-        }
-        .card h3 { font-size: 16px; margin-bottom: 16px; display: flex; align-items: center; gap: 8px; }
-        .form-group { margin-bottom: 16px; }
-        .form-group label { display: block; margin-bottom: 6px; color: #888; font-size: 14px; }
-        .form-group input, .form-group textarea {
-            width: 100%; padding: 10px 14px;
-            background: #0f0f1a; border: 1px solid #2a2a4a;
-            border-radius: 8px; color: #fff; font-size: 14px;
-        }
-        .form-group input:focus, .form-group textarea:focus { outline: none; border-color: #667eea; }
-        .form-group textarea { min-height: 80px; resize: vertical; font-family: inherit; }
-        .form-group input[readonly] { color: #888; cursor: default; }
-
-        .btn {
-            padding: 10px 24px; border: none; border-radius: 8px;
-            cursor: pointer; font-size: 14px; transition: opacity 0.2s;
-        }
-        .btn:hover { opacity: 0.9; }
-        .btn:disabled { opacity: 0.5; cursor: not-allowed; }
-        .btn-primary { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; }
-        .btn-danger { background: #e74c3c; color: white; }
-        .btn-sm { padding: 6px 14px; font-size: 13px; }
-        .btn-outline { background: transparent; border: 1px solid #2a2a4a; color: #e0e0e0; }
-
-        .toast {
-            position: fixed; top: 20px; right: 20px; z-index: 9999;
-            padding: 14px 24px; border-radius: 8px;
-            opacity: 0; transform: translateY(-20px);
-            transition: all 0.3s; font-size: 14px;
-        }
-        .toast.show { opacity: 1; transform: translateY(0); }
-        .toast.success { background: #27ae60; color: white; }
-        .toast.error { background: #e74c3c; color: white; }
-
-        .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; margin-bottom: 20px; }
-        .stat-card {
-            background: #0f0f1a; border-radius: 10px; padding: 20px;
-            text-align: center; border: 1px solid #2a2a4a;
-        }
-        .stat-card .value { font-size: 28px; font-weight: 600; color: #667eea; }
-        .stat-card .label { font-size: 13px; color: #888; margin-top: 4px; }
-
-        .wechat-status { display: flex; align-items: center; gap: 12px; padding: 12px 16px; background: #0f0f1a; border-radius: 8px; margin-bottom: 12px; }
-        .wechat-status .dot { width: 8px; height: 8px; border-radius: 50%; }
-        .wechat-status .dot.bound { background: #27ae60; }
-        .wechat-status .dot.unbound { background: #888; }
-
-        .session-item {
-            display: flex; justify-content: space-between; align-items: center;
-            padding: 12px 16px; background: #0f0f1a; border-radius: 8px; margin-bottom: 8px;
-        }
-        .session-item .info { flex: 1; }
-        .session-item .info .topic { font-size: 14px; color: #e0e0e0; }
-        .session-item .info .meta { font-size: 12px; color: #888; margin-top: 2px; }
-
-        .secret-display {
-            display: flex; align-items: center; gap: 10px;
-            padding: 10px 14px; background: #0f0f1a; border-radius: 8px;
-            font-family: 'Monaco', 'Consolas', monospace; font-size: 14px;
-        }
-        .secret-display .value { flex: 1; color: #667eea; letter-spacing: 1px; }
-        .secret-display .copy-btn {
-            background: none; border: 1px solid #2a2a4a; color: #888;
-            padding: 4px 10px; border-radius: 4px; cursor: pointer; font-size: 12px;
-        }
-        .secret-display .copy-btn:hover { color: #fff; border-color: #667eea; }
-
-        .back-link { display: inline-block; padding: 10px 0; color: #667eea; text-decoration: none; margin-bottom: 16px; }
-
-        /* Toggle switch */
-        .toggle-switch { position: relative; width: 44px; height: 24px; display: inline-block; }
-        .toggle-switch input { opacity: 0; width: 0; height: 0; }
-        .toggle-slider {
-            position: absolute; cursor: pointer;
-            top: 0; left: 0; right: 0; bottom: 0;
-            background-color: #2a2a4a; transition: 0.3s; border-radius: 24px;
-        }
-        .toggle-slider:before {
-            position: absolute; content: "";
-            height: 18px; width: 18px; left: 3px; bottom: 3px;
-            background-color: #888; transition: 0.3s; border-radius: 50%;
-        }
-        .toggle-switch input:checked + .toggle-slider { background-color: #667eea; }
-        .toggle-switch input:checked + .toggle-slider:before { transform: translateX(20px); background-color: #fff; }
-
-        /* WeChat dialog */
-        #wechat-dialog-overlay {
-            display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-            background: rgba(0,0,0,0.6); z-index: 10000;
-            align-items: center; justify-content: center;
-        }
-        #wechat-dialog-overlay.active { display: flex; }
-        .wechat-dialog-box {
-            background: #1a1a2e; border: 1px solid #2a2a4a;
-            border-radius: 16px; padding: 32px; max-width: 360px; width: 90%; text-align: center;
-        }
-        .wechat-dialog-box h3 { margin: 0 0 8px; color: #fff; font-size: 18px; }
-        .wechat-dialog-box p { margin: 0 0 20px; color: #888; font-size: 13px; }
-        .wechat-qr { width: 200px; height: 200px; margin: 0 auto 16px; display: flex; align-items: center; justify-content: center; background: #0f0f1a; border-radius: 12px; }
-
-        .empty-state { text-align: center; padding: 40px; color: #888; }
-        .empty-state .icon { font-size: 40px; margin-bottom: 12px; }
-
-        @media (max-width: 768px) {
-            .sidebar { display: none; }
-            .page-layout { flex-direction: column; }
-            .main-content { padding: 16px; }
-            .stat-grid { grid-template-columns: repeat(2, 1fr); }
-        }
-        /* Mobile sidebar toggle */
-        .mobile-nav { display: none; padding: 12px 16px; background: #1a1a2e; border-bottom: 1px solid #2a2a4a; }
-        .mobile-nav select { width: 100%; padding: 8px; background: #0f0f1a; color: #fff; border: 1px solid #2a2a4a; border-radius: 6px; }
-        @media (max-width: 768px) { .mobile-nav { display: block; } }
-    </style>
 </head>
 <body>
-    <div class="header">
-        <div>
-            <h1>⚙️ FeClaw 设置</h1>
-            <span class="agent" id="agentHash">加载中...</span>
-        </div>
-        <button onclick="logout()">退出</button>
+    <!-- 内测提示横幅 -->
+    <div style="background:linear-gradient(90deg,#667eea,#764ba2);color:#fff;text-align:center;padding:8px;font-size:14px;position:fixed;top:0;left:0;right:0;z-index:9999;">
+        🔬 FeClaw 当前处于<strong>内测阶段</strong>，功能可能不稳定，欢迎反馈问题！
     </div>
-    <a href="/" class="back-link" style="padding:10px 30px;display:inline-block;">← 返回主页</a>
-
-    <!-- Mobile nav -->
-    <div class="mobile-nav">
-        <select onchange="switchSection(this.value)" id="mobileSelect">
-            <option value="profile">Agent 信息</option>
-            <option value="config">配置管理</option>
-            <option value="wechat">微信绑定</option>
-            <option value="totp">TOTP 验证</option>
-            <option value="sessions">会话管理</option>
-        </select>
-    </div>
-
-    <div class="page-layout">
-        <div class="sidebar">
-            <div class="sidebar-item active" data-section="profile" onclick="switchSection('profile')">👤 Agent 信息</div>
-            <div class="sidebar-item" data-section="config" onclick="switchSection('config')">⚙️ 配置管理</div>
-            <div class="sidebar-item" data-section="wechat" onclick="switchSection('wechat')">💬 微信绑定</div>
-            <div class="sidebar-item" data-section="totp" onclick="switchSection('totp')">🔑 TOTP 验证</div>
-            <div class="sidebar-item" data-section="sessions" onclick="switchSection('sessions')">💬 会话管理</div>
-        </div>
-
-        <div class="main-content">
-            <!-- Toast -->
-            <div class="toast" id="toast"></div>
-
-            <!-- ===== Section: Agent Profile ===== -->
-            <div class="section active" id="section-profile">
-                <h2>👤 Agent 基本信息</h2>
-                <div class="stat-grid" id="profileStats">
-                    <div class="stat-card"><div class="value" id="statHash">-</div><div class="label">Agent Hash</div></div>
-                    <div class="stat-card"><div class="value" id="statStatus">-</div><div class="label">状态</div></div>
-                    <div class="stat-card"><div class="value" id="statCreated">-</div><div class="label">创建时间</div></div>
-                </div>
-                <div class="card">
-                    <h3>📝 基本信息</h3>
-                    <div class="form-group">
-                        <label>Agent 名称</label>
-                        <input type="text" id="agentName" placeholder="给你的 Agent 起个名字">
-                    </div>
-                    <div class="form-group">
-                        <label>描述 / 角色</label>
-                        <textarea id="agentDescription" placeholder="Agent 的角色描述..."></textarea>
-                    </div>
-                    <button class="btn btn-primary" onclick="saveProfile()">保存</button>
+    <div style="height:36px;"></div>
+    <div class="page page-enter">
+        <!-- 导航栏 -->
+        <nav class="glass-nav">
+            <div class="container flex justify-between items-center">
+                <a href="/" class="navbar-brand">
+                    <span class="brand-icon">
+                        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M12 2L2 7l10 5 10-5-10-5z"/>
+                            <path d="M2 17l10 5 10-5"/>
+                            <path d="M2 12l10 5 10-5"/>
+                        </svg>
+                    </span>
+                    FeClaw
+                </a>
+                <div class="navbar-nav">
+                    <a href="/chat" class="nav-link">聊天</a>
+                    <a href="/files" class="nav-link">文件</a>
+                    <a href="/dashboard" class="nav-link">控制台</a>
+                    <a href="/settings" class="nav-link active">设置</a>
                 </div>
             </div>
+        </nav>
 
-            <!-- ===== Section: Config ===== -->
-            <div class="section" id="section-config">
-                <h2>⚙️ 配置管理</h2>
-                <div class="card">
-                    <h3>🌍 全局配置</h3>
-                    <div class="form-group" style="display:flex;justify-content:space-between;align-items:center;">
-                        <label style="margin:0;">心跳间隔 (秒)</label>
-                        <input type="number" id="heartbeat_interval" value="900" min="60" max="3600" style="width:120px;">
-                    </div>
-                    <div class="form-group" style="display:flex;justify-content:space-between;align-items:center;">
-                        <label style="margin:0;">自动加载会话</label>
-                        <label class="toggle-switch">
-                            <input type="checkbox" id="session_auto_load" checked>
-                            <span class="toggle-slider"></span>
-                        </label>
-                    </div>
-                    <div class="form-group" style="display:flex;justify-content:space-between;align-items:center;">
-                        <label style="margin:0;">摘要触发消息数</label>
-                        <input type="number" id="session_summary_trigger_count" value="50" min="10" max="500" style="width:120px;">
-                    </div>
+        <!-- 主内容区 -->
+        <section class="section">
+            <div class="container container-md">
+                <div class="text-center mb-xl">
+                    <h2>设置</h2>
+                    <p class="text-secondary">管理您的账户和平台配置</p>
                 </div>
-                <div class="card">
-                    <h3>🌐 Web 渠道</h3>
-                    <div class="form-group" style="display:flex;justify-content:space-between;align-items:center;">
-                        <label style="margin:0;">流式输出</label>
-                        <label class="toggle-switch">
-                            <input type="checkbox" id="web_streaming" checked>
-                            <span class="toggle-slider"></span>
-                        </label>
-                    </div>
-                    <div class="form-group" style="display:flex;justify-content:space-between;align-items:center;">
-                        <label style="margin:0;">显示工具调用</label>
-                        <label class="toggle-switch">
-                            <input type="checkbox" id="web_show_tool_calls">
-                            <span class="toggle-slider"></span>
-                        </label>
-                    </div>
-                    <div class="form-group" style="display:flex;justify-content:space-between;align-items:center;">
-                        <label style="margin:0;">深度思考</label>
-                        <label class="toggle-switch">
-                            <input type="checkbox" id="web_deep_thinking">
-                            <span class="toggle-slider"></span>
-                        </label>
-                    </div>
-                </div>
-                <div class="card">
-                    <h3>💬 微信渠道</h3>
-                    <div class="form-group" style="display:flex;justify-content:space-between;align-items:center;">
-                        <label style="margin:0;">显示工具调用</label>
-                        <label class="toggle-switch">
-                            <input type="checkbox" id="wechat_show_tool_calls">
-                            <span class="toggle-slider"></span>
-                        </label>
-                    </div>
-                    <div class="form-group" style="display:flex;justify-content:space-between;align-items:center;">
-                        <label style="margin:0;">深度思考</label>
-                        <label class="toggle-switch">
-                            <input type="checkbox" id="wechat_deep_thinking">
-                            <span class="toggle-slider"></span>
-                        </label>
-                    </div>
-                </div>
-                <button class="btn btn-primary" onclick="saveConfig()">💾 保存配置</button>
-            </div>
 
-            <!-- ===== Section: WeChat ===== -->
-            <div class="section" id="section-wechat">
-                <h2>💬 微信绑定</h2>
-                <div class="card">
-                    <h3>绑定微信</h3>
-                    <p style="color:#888;font-size:14px;margin-bottom:16px;">绑定微信后，可通过微信使用此 Agent</p>
-                    <div id="wechat-status-area">
-                        <div class="wechat-status" id="wechatBoundStatus" style="display:none;">
-                            <span class="dot bound"></span>
-                            <span id="wechatBoundName">已绑定</span>
+                <!-- 设置选项卡 -->
+                <div class="glass-panel">
+                    <!-- Tab 导航 -->
+                    <div class="flex gap-md mb-lg border-bottom" style="border-bottom: 1px solid var(--border-subtle);">
+                        <button class="glass-button active" data-tab="profile">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+                                <circle cx="12" cy="7" r="4"/>
+                            </svg>
+                            个人资料
+                        </button>
+                        <button class="glass-button" data-tab="preferences">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 0-1.2 1.77l-.52.12a2 2 0 0 0-1.54 2.12l.06.4a2 2 0 0 0 1.44 1.73l.4.1a2 2 0 0 0 1.24.99l.18.44a2 2 0 0 0 2.08 1.07l.4-.06a2 2 0 0 0 1.73-1.44l.1-.4a2 2 0 0 0 .99-1.24l.44-.18a2 2 0 0 0 1.07-2.08l-.06-.4a2 2 0 0 0-1.44-1.73l-.4-.1a2 2 0 0 0-.99-1.24l-.18-.44a2 2 0 0 0-2.08-1.07l-.4.06a2 2 0 0 0-1.73 1.44z"/>
+                            </svg>
+                            偏好设置
+                        </button>
+                        <button class="glass-button" data-tab="api">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L7.5 21"/>
+                            </svg>
+                            API 配置
+                        </button>
+                        <button class="glass-button" data-tab="security">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                                <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+                            </svg>
+                            安全
+                        </button>
+                    </div>
+
+                    <!-- 个人资料 Tab -->
+                    <div class="tab-content" id="tab-profile">
+                        <form class="form">
+                            <!-- Avatar -->
+                            <div class="flex justify-center mb-lg">
+                                <div class="avatar avatar-xl">FE</div>
+                            </div>
+
+                            <div class="input-group">
+                                <label for="display_name">显示名称</label>
+                                <input type="text" id="display_name" class="glass-input" value="FeClaw User">
+                            </div>
+
+                            <div class="input-group">
+                                <label for="email">邮箱</label>
+                                <input type="email" id="email" class="glass-input" value="user@feclaw.com">
+                            </div>
+
+                            <div class="input-group">
+                                <label for="bio">简介</label>
+                                <textarea id="bio" class="glass-input" placeholder="介绍一下自己..."></textarea>
+                            </div>
+
+                            <div class="form-actions">
+                                <button type="submit" class="glass-button glass-button-primary">保存更改</button>
+                            </div>
+                        </form>
+                    </div>
+
+                    <!-- 偏好设置 Tab -->
+                    <div class="tab-content" id="tab-preferences" style="display: none;">
+                        <div class="flex flex-col gap-lg">
+                            <!-- 主题设置 -->
+                            <div class="glass-card">
+                                <div class="card-header">
+                                    <h4 class="card-title">外观</h4>
+                                </div>
+                                <div class="card-body">
+                                    <div class="flex justify-between items-center mb-md">
+                                        <span>主题模式</span>
+                                        <select class="glass-input" style="width: auto;">
+                                            <option value="dark">深色模式</option>
+                                            <option value="light">浅色模式</option>
+                                            <option value="auto">跟随系统</option>
+                                        </select>
+                                    </div>
+                                    <div class="flex justify-between items-center">
+                                        <span>动画效果</span>
+                                        <label class="flex items-center gap-sm">
+                                            <input type="checkbox" checked class="glass-checkbox">
+                                            <span class="text-secondary">启用</span>
+                                        </label>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- 语言设置 -->
+                            <div class="glass-card">
+                                <div class="card-header">
+                                    <h4 class="card-title">语言</h4>
+                                </div>
+                                <div class="card-body">
+                                    <div class="flex justify-between items-center">
+                                        <span>界面语言</span>
+                                        <select class="glass-input" style="width: auto;">
+                                            <option value="zh-CN">简体中文</option>
+                                            <option value="en-US">English</option>
+                                        </select>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- 通知设置 -->
+                            <div class="glass-card">
+                                <div class="card-header">
+                                    <h4 class="card-title">通知</h4>
+                                </div>
+                                <div class="card-body">
+                                    <div class="flex flex-col gap-md">
+                                        <div class="flex justify-between items-center">
+                                            <span>邮件通知</span>
+                                            <label class="flex items-center gap-sm">
+                                                <input type="checkbox" checked class="glass-checkbox">
+                                                <span class="text-secondary">启用</span>
+                                            </label>
+                                        </div>
+                                        <div class="flex justify-between items-center">
+                                            <span>Agent 完成通知</span>
+                                            <label class="flex items-center gap-sm">
+                                                <input type="checkbox" checked class="glass-checkbox">
+                                                <span class="text-secondary">启用</span>
+                                            </label>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
                         </div>
-                        <div class="wechat-status" id="wechatUnboundStatus">
-                            <span class="dot unbound"></span>
-                            <span>未绑定</span>
+
+                        <div class="form-actions">
+                            <button class="glass-button glass-button-primary">保存偏好</button>
                         </div>
                     </div>
-                    <button class="btn btn-primary" id="wechatBindBtn" onclick="openWechatDialog()">绑定微信</button>
-                    <button class="btn btn-danger btn-sm" id="wechatUnbindBtn" style="display:none;margin-top:8px;" onclick="unbindWechat()">解绑</button>
-                </div>
-            </div>
 
-            <!-- ===== Section: TOTP ===== -->
-            <div class="section" id="section-totp">
-                <h2>🔑 TOTP 验证</h2>
-                <div class="card">
-                    <h3>您的 TOTP 密钥</h3>
-                    <p style="color:#888;font-size:14px;margin-bottom:16px;">
-                        将此密钥添加到任何 TOTP 验证器（如 Google Authenticator、Authy）即可生成登录码。
-                    </p>
-                    <div class="form-group">
-                        <label>TOTP Secret (Base32)</label>
-                        <div class="secret-display">
-                            <span class="value" id="totpSecret">加载中...</span>
-                            <button class="copy-btn" onclick="copyTotpSecret()">复制</button>
+                    <!-- API 配置 Tab -->
+                    <div class="tab-content" id="tab-api" style="display: none;">
+                        <div class="flex flex-col gap-lg">
+                            <!-- API Keys -->
+                            <div class="glass-card">
+                                <div class="card-header">
+                                    <h4 class="card-title">API Keys</h4>
+                                    <button class="glass-button glass-button-sm glass-button-primary">
+                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                            <line x1="12" y1="5" x2="12" y2="19"/>
+                                            <line x1="5" y1="12" x2="19" y2="12"/>
+                                        </svg>
+                                        新建
+                                    </button>
+                                </div>
+                                <div class="card-body">
+                                    <div class="flex justify-between items-center p-md hover-bg rounded-md mb-md">
+                                        <div class="flex items-center gap-md">
+                                            <div class="glass-badge">sk-****...****</div>
+                                            <span class="text-muted">创建于 2024-05-01</span>
+                                        </div>
+                                        <div class="flex gap-sm">
+                                            <button class="glass-button btn-icon btn-icon-sm">
+                                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+                                                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                                                </svg>
+                                            </button>
+                                            <button class="glass-button btn-icon btn-icon-sm">
+                                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                                    <polyline points="3 6 5 6 21 6"/>
+                                                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                                                </svg>
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- 模型配置 -->
+                            <div class="glass-card">
+                                <div class="card-header">
+                                    <h4 class="card-title">默认模型</h4>
+                                </div>
+                                <div class="card-body">
+                                    <div class="input-group">
+                                        <label>主模型</label>
+                                        <select class="glass-input">
+                                            <option value="claude-sonnet-4-6">Claude Sonnet 4.6</option>
+                                            <option value="claude-opus-4-6">Claude Opus 4.6</option>
+                                            <option value="claude-haiku-4-5">Claude Haiku 4.5</option>
+                                        </select>
+                                    </div>
+
+                                    <div class="input-group">
+                                        <label>备用模型</label>
+                                        <select class="glass-input">
+                                            <option value="claude-haiku-4-5">Claude Haiku 4.5</option>
+                                            <option value="claude-sonnet-4-6">Claude Sonnet 4.6</option>
+                                        </select>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="form-actions">
+                            <button class="glass-button glass-button-primary">保存配置</button>
                         </div>
                     </div>
-                    <div class="form-group">
-                        <label>验证码测试</label>
-                        <div style="display:flex;gap:10px;">
-                            <input type="text" id="totpTestCode" placeholder="000000" maxlength="6" style="width:120px;">
-                            <button class="btn btn-primary btn-sm" onclick="testTotp()">验证</button>
+
+                    <!-- 安全 Tab -->
+                    <div class="tab-content" id="tab-security" style="display: none;">
+                        <div class="flex flex-col gap-lg">
+                            <!-- 密码修改 -->
+                            <div class="glass-card">
+                                <div class="card-header">
+                                    <h4 class="card-title">修改密码</h4>
+                                </div>
+                                <div class="card-body">
+                                    <form class="form">
+                                        <div class="input-group">
+                                            <label>当前密码</label>
+                                            <input type="password" class="glass-input" placeholder="输入当前密码">
+                                        </div>
+                                        <div class="input-group">
+                                            <label>新密码</label>
+                                            <input type="password" class="glass-input" placeholder="输入新密码">
+                                        </div>
+                                        <div class="input-group">
+                                            <label>确认新密码</label>
+                                            <input type="password" class="glass-input" placeholder="再次输入新密码">
+                                        </div>
+                                        <button type="submit" class="glass-button glass-button-primary">修改密码</button>
+                                    </form>
+                                </div>
+                            </div>
+
+                            <!-- 会话管理 -->
+                            <div class="glass-card">
+                                <div class="card-header">
+                                    <h4 class="card-title">活跃会话</h4>
+                                    <button class="glass-button glass-button-sm glass-button-danger">
+                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                            <polyline points="3 6 5 6 21 6"/>
+                                            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                                        </svg>
+                                        清除所有
+                                    </button>
+                                </div>
+                                <div class="card-body">
+                                    <div class="flex justify-between items-center p-md hover-bg rounded-md mb-md">
+                                        <div class="flex items-center gap-md">
+                                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                                <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/>
+                                                <line x1="8" y1="21" x2="16" y2="21"/>
+                                                <line x1="12" y1="17" x2="12" y2="21"/>
+                                            </svg>
+                                            <div>
+                                                <p class="text-primary">Chrome on Windows</p>
+                                                <p class="text-muted" style="font-size: var(--text-xs);">当前会话 · 北京</p>
+                                            </div>
+                                        </div>
+                                        <div class="glass-badge glass-badge-green">活跃</div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- 登录历史 -->
+                            <div class="glass-card">
+                                <div class="card-header">
+                                    <h4 class="card-title">登录历史</h4>
+                                </div>
+                                <div class="card-body">
+                                    <div class="flex flex-col gap-sm" id="login-history">
+                                        <p class="text-muted" style="font-size: var(--text-sm);">加载中...</p>
+                                    </div>
+                                </div>
+                            </div>
                         </div>
-                        <div id="totpTestResult" style="margin-top:8px;font-size:13px;"></div>
                     </div>
                 </div>
             </div>
-
-            <!-- ===== Section: Sessions ===== -->
-            <div class="section" id="section-sessions">
-                <h2>💬 会话管理</h2>
-                <div class="card">
-                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
-                        <h3 style="margin:0;">活跃会话</h3>
-                        <button class="btn btn-sm btn-outline" onclick="loadSessions()">🔄 刷新</button>
-                    </div>
-                    <div id="sessionList">
-                        <div class="empty-state"><div class="icon">💬</div><p>加载中...</p></div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- WeChat Dialog -->
-    <div id="wechat-dialog-overlay">
-        <div class="wechat-dialog-box">
-            <h3>绑定微信</h3>
-            <p>使用微信扫描二维码</p>
-            <div class="wechat-qr" id="wechatDialogQR">
-                <span style="color:#888;">加载中...</span>
-            </div>
-            <p id="wechatDialogStatus" style="font-size:14px;color:#aaa;margin-bottom:16px;">等待扫码...</p>
-            <div style="display:flex;justify-content:center;gap:12px;">
-                <button class="btn btn-sm btn-outline" id="wechatRefreshBtn" style="display:none;" onclick="refreshWechatQR()">刷新二维码</button>
-                <button class="btn btn-sm btn-outline" onclick="closeWechatDialog()">关闭</button>
-            </div>
-        </div>
+        </section>
     </div>
 
     <script>
-        let jwt = localStorage.getItem('feclaw_jwt');
-        let agentHash = null;
-        let wechatPollTimer = null;
-        let wechatDialogOpen = false;
-        let sessionsData = [];
+        // Tab 切换
+        document.querySelectorAll('[data-tab]').forEach(button => {
+            button.addEventListener('click', function() {
+                document.querySelectorAll('[data-tab]').forEach(b => b.classList.remove('active'));
+                document.querySelectorAll('.tab-content').forEach(c => c.style.display = 'none');
+                this.classList.add('active');
+                const tabId = 'tab-' + this.dataset.tab;
+                document.getElementById(tabId).style.display = 'block';
+            });
+        });
 
-        // Parse agent hash from host
-        const host = window.location.host;
-        const hashMatch = host.match(/^([a-f0-9]{4})\./);
-        agentHash = hashMatch ? hashMatch[1] : null;
-        document.getElementById('agentHash').textContent = 'Agent: ' + agentHash;
-
-        if (!jwt) {
-            window.location.href = '/login';
-        }
-
-        // ===== Section switching =====
-        function switchSection(name) {
-            document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
-            document.querySelectorAll('.sidebar-item').forEach(s => s.classList.remove('active'));
-            document.getElementById('section-' + name).classList.add('active');
-            const sidebarItem = document.querySelector(`.sidebar-item[data-section="${name}"]`);
-            if (sidebarItem) sidebarItem.classList.add('active');
-            document.getElementById('mobileSelect').value = name;
-
-            // Lazy load
-            if (name === 'sessions') loadSessions();
-            if (name === 'wechat') checkWechatBinding();
-            if (name === 'profile') loadProfile();
-            if (name === 'totp') loadTotp();
-        }
-
-        // ===== Toast =====
-        function showToast(msg, isError) {
-            const t = document.getElementById('toast');
-            t.textContent = msg;
-            t.className = 'toast ' + (isError ? 'error' : 'success');
-            t.classList.add('show');
-            setTimeout(() => t.classList.remove('show'), 3000);
-        }
-
-        // ===== Profile =====
-        async function loadProfile() {
+        async function loadSettings() {
+            const token = localStorage.getItem('feclaw_jwt');
             try {
-                const res = await Auth.fetch('/api/agent/info?agent_hash=' + agentHash);
-                if (!res.ok) throw new Error('Failed to load');
-                const data = await res.json();
-                document.getElementById('statHash').textContent = data.hash;
-                document.getElementById('statStatus').textContent = data.status === 'initialized' ? '已初始化' : '待初始化';
-                document.getElementById('statCreated').textContent = data.created_at || '-';
-                document.getElementById('agentName').value = data.name || '';
-                document.getElementById('agentDescription').value = '';
-                if (data.user_id) {
-                    document.getElementById('agentDescription').placeholder = 'Agent #' + data.user_id;
-                }
-                // Try loading description from settings
-                loadProfileDescription();
-            } catch (e) {
-                console.error('Failed to load profile:', e);
-            }
-        }
-
-        async function loadProfileDescription() {
-            try {
-                const res = await Auth.fetch('/api/settings');
-                if (res.ok) {
-                    const data = await res.json();
-                    // Look for description in global config or use placeholder
-                }
-            } catch (e) {}
-        }
-
-        async function saveProfile() {
-            const name = document.getElementById('agentName').value;
-            const btn = event.target;
-            btn.disabled = true; btn.textContent = '保存中...';
-            try {
-                const res = await Auth.fetch('/api/agent/initialize', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ persona: '', name: name, description: '' })
+                const resp = await fetch('/api/settings', {
+                    headers: { 'Authorization': 'Bearer ' + token }
                 });
-                if (res.ok) {
-                    showToast('保存成功');
-                    loadProfile();
-                } else {
-                    const err = await res.json();
-                    showToast(err.detail || '保存失败', true);
-                }
-            } catch (e) {
-                showToast('保存失败: ' + e.message, true);
-            }
-            btn.disabled = false; btn.textContent = '保存';
-        }
-
-        // ===== Config =====
-        async function loadConfig() {
-            try {
-                const res = await Auth.fetch('/api/settings');
-                if (!res.ok) { if (res.status === 401) logout(); return; }
-                const data = await res.json();
-                document.getElementById('heartbeat_interval').value = data.global['heartbeat.interval'] || 900;
-                document.getElementById('session_auto_load').checked = data.global['session.auto_load'] !== false;
-                document.getElementById('session_summary_trigger_count').value = data.global['session.summary_trigger_count'] || 50;
-                document.getElementById('web_streaming').checked = data.web['streaming'] !== false;
-                document.getElementById('web_show_tool_calls').checked = data.web['show_tool_calls'] === true;
-                document.getElementById('web_deep_thinking').checked = data.web['deep_thinking'] === true;
-                document.getElementById('wechat_show_tool_calls').checked = data.wechat['show_tool_calls'] === true;
-                document.getElementById('wechat_deep_thinking').checked = data.wechat['deep_thinking'] === true;
-            } catch (e) { showToast('加载配置失败: ' + e.message, true); }
-        }
-
-        async function saveConfig() {
-            const btn = event.target;
-            btn.disabled = true; btn.textContent = '保存中...';
-            const updates = [
-                { key: 'heartbeat.interval', value: document.getElementById('heartbeat_interval').value },
-                { key: 'session.auto_load', value: document.getElementById('session_auto_load').checked.toString() },
-                { key: 'session.summary_trigger_count', value: document.getElementById('session_summary_trigger_count').value },
-                { key: 'streaming', value: document.getElementById('web_streaming').checked.toString(), channel: 'web' },
-                { key: 'show_tool_calls', value: document.getElementById('web_show_tool_calls').checked.toString(), channel: 'web' },
-                { key: 'deep_thinking', value: document.getElementById('web_deep_thinking').checked.toString(), channel: 'web' },
-                { key: 'streaming', value: 'false', channel: 'wechat' },
-                { key: 'show_tool_calls', value: document.getElementById('wechat_show_tool_calls').checked.toString(), channel: 'wechat' },
-                { key: 'deep_thinking', value: document.getElementById('wechat_deep_thinking').checked.toString(), channel: 'wechat' }
-            ];
-            let errors = [];
-            for (const u of updates) {
-                try {
-                    const res = await Auth.fetch('/api/settings', {
-                        method: 'PUT', headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(u)
-                    });
-                    if (!res.ok) { const e = await res.json(); errors.push(e.detail || '?'); }
-                } catch (e) { errors.push(e.message); }
-            }
-            btn.disabled = false; btn.textContent = '💾 保存配置';
-            if (errors.length) showToast('部分配置保存失败', true);
-            else showToast('配置已保存');
-        }
-
-        // ===== WeChat =====
-        function stopWechatPoll() { if (wechatPollTimer) { clearTimeout(wechatPollTimer); wechatPollTimer = null; } }
-
-        function openWechatDialog() {
-            wechatDialogOpen = true;
-            document.getElementById('wechat-dialog-overlay').classList.add('active');
-            document.getElementById('wechatDialogStatus').textContent = '等待扫码...';
-            document.getElementById('wechatRefreshBtn').style.display = 'none';
-            document.getElementById('wechatDialogQR').innerHTML = '<span style="color:#888;">加载中...</span>';
-            fetchWechatQR();
-        }
-
-        function closeWechatDialog() {
-            wechatDialogOpen = false;
-            stopWechatPoll();
-            document.getElementById('wechat-dialog-overlay').classList.remove('active');
-        }
-
-        async function fetchWechatQR() {
-            const qrDiv = document.getElementById('wechatDialogQR');
-            const statusEl = document.getElementById('wechatDialogStatus');
-            const refreshBtn = document.getElementById('wechatRefreshBtn');
-            stopWechatPoll();
-            refreshBtn.style.display = 'none';
-            qrDiv.innerHTML = '<span style="color:#888;">加载中...</span>';
-            try {
-                const resp = await Auth.fetch('/api/v0.2/wechat/qrcode');
-                if (!resp.ok) { qrDiv.innerHTML = '<span style="color:#888;">获取失败</span>'; statusEl.textContent = '获取二维码失败'; refreshBtn.style.display = ''; return; }
+                if (!resp.ok) return;
                 const data = await resp.json();
-                if (data.qrcode_url) {
-                    qrDiv.innerHTML = '<img src="https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=' + encodeURIComponent(data.qrcode_url) + '" style="width:180px;height:180px;border-radius:8px;" alt="QR">';
-                    statusEl.textContent = '等待扫码...';
-                    startWechatPoll();
-                } else { qrDiv.innerHTML = '<span style="color:#888;">暂不可用</span>'; }
-            } catch (e) { qrDiv.innerHTML = '<span style="color:#888;">服务不可用</span>'; statusEl.textContent = '网络错误'; refreshBtn.style.display = ''; }
-        }
+                // 填充已知配置项到表单
+                var global = data.global || {};
+                var web = data.web || {};
 
-        function refreshWechatQR() { fetchWechatQR(); }
+                var nameEl = document.getElementById('display_name');
+                if (nameEl && global.agent_name) nameEl.value = global.agent_name;
 
-        function startWechatPoll() {
-            stopWechatPoll();
-            const statusEl = document.getElementById('wechatDialogStatus');
-            const refreshBtn = document.getElementById('wechatRefreshBtn');
-            const poll = async function() {
-                if (!wechatDialogOpen) return;
-                try {
-                    const resp = await Auth.fetch('/api/v0.2/wechat/status');
-                    const data = await resp.json();
-                    if (data.status === 'scanned') { statusEl.textContent = '已扫码，确认中...'; statusEl.style.color = '#fff'; }
-                    else if (data.status === 'confirmed') {
-                        statusEl.textContent = '绑定中...'; statusEl.style.color = '#fff';
-                        const bindResp = await Auth.fetch('/api/v0.2/wechat/bind', {
-                            method: 'POST', headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ ilink_user_id: data.ilink_user_id, bot_token: data.bot_token, ilink_bot_id: data.ilink_bot_id, base_url: data.base_url })
-                        });
-                        if (bindResp.ok) {
-                            statusEl.textContent = '✅ 绑定成功'; statusEl.style.color = '#4ade80';
-                            stopWechatPoll();
-                            setTimeout(function() { closeWechatDialog(); showWechatBound(data.ilink_user_id); }, 1500);
-                        } else { statusEl.textContent = '绑定失败'; statusEl.style.color = '#f87171'; refreshBtn.style.display = ''; }
-                        return;
-                    } else if (data.status === 'expired') { statusEl.textContent = '二维码已过期'; statusEl.style.color = '#fbbf24'; refreshBtn.style.display = ''; return; }
-                    else if (data.status === 'waiting' || data.status === 'idle') { statusEl.textContent = '等待扫码...'; statusEl.style.color = '#aaa'; }
-                    wechatPollTimer = setTimeout(poll, 1000);
-                } catch(e) { wechatPollTimer = setTimeout(poll, 2000); }
-            };
-            poll();
-        }
-
-        function showWechatBound(name) {
-            document.getElementById('wechatUnboundStatus').style.display = 'none';
-            const bound = document.getElementById('wechatBoundStatus');
-            bound.style.display = 'flex';
-            document.getElementById('wechatBoundName').textContent = '已绑定 ' + (name || '');
-            document.getElementById('wechatBindBtn').style.display = 'none';
-            document.getElementById('wechatUnbindBtn').style.display = 'inline-block';
-        }
-
-        async function checkWechatBinding() {
-            try {
-                const resp = await Auth.fetch('/api/v0.2/wechat/binding');
-                if (resp.ok) {
-                    const data = await resp.json();
-                    if (data.bound) showWechatBound(data.openid || data.ilink_bot_id);
-                }
-            } catch(e) { console.error('WeChat check error:', e); }
-        }
-
-        async function unbindWechat() {
-            if (!confirm('确定要解绑微信吗？')) return;
-            try {
-                const resp = await Auth.fetch('/api/v0.2/wechat/unbind', { method: 'DELETE' });
-                if (resp.ok) {
-                    showToast('已解绑');
-                    document.getElementById('wechatBoundStatus').style.display = 'none';
-                    document.getElementById('wechatUnboundStatus').style.display = 'flex';
-                    document.getElementById('wechatBindBtn').style.display = 'inline-block';
-                    document.getElementById('wechatUnbindBtn').style.display = 'none';
-                } else { showToast('解绑失败', true); }
-            } catch(e) { showToast('解绑失败: ' + e.message, true); }
-        }
-
-        document.getElementById('wechat-dialog-overlay').addEventListener('click', function(e) { if (e.target === this) closeWechatDialog(); });
-
-        // ===== TOTP =====
-        async function loadTotp() {
-            try {
-                const res = await Auth.fetch('/api/agent/info?agent_hash=' + agentHash);
-                if (res.ok) {
-                    // Try to get TOTP secret from agent info
-                    // The current API doesn't expose totp_secret, so show a placeholder
-                    document.getElementById('totpSecret').textContent = '请从控制台获取';
-                }
-            } catch(e) {}
-            // Try console API for TOTP secret
-            try {
-                const res = await Auth.fetch('/api/console/agents/by-hash/' + agentHash);
-                if (res.ok) {
-                    const data = await res.json();
-                    if (data.agent && data.agent.totp_secret) {
-                        document.getElementById('totpSecret').textContent = data.agent.totp_secret;
-                    }
-                }
-            } catch(e) { console.error('Failed to load TOTP secret:', e); }
-        }
-
-        function copyTotpSecret() {
-            const secret = document.getElementById('totpSecret').textContent;
-            if (secret && secret !== '加载中...' && secret !== '请从控制台获取') {
-                navigator.clipboard.writeText(secret).then(() => showToast('已复制')).catch(() => {});
+                var themeSelect = document.querySelector('#tab-preferences select');
+                if (themeSelect && global.theme) themeSelect.value = global.theme;
+            } catch(e) {
+                console.error('Failed to load settings:', e);
             }
         }
 
-        async function testTotp() {
-            const code = document.getElementById('totpTestCode').value;
-            if (code.length !== 6) { document.getElementById('totpTestResult').textContent = '请输入6位验证码'; return; }
+        async function saveSettings(section, data) {
+            const token = localStorage.getItem('feclaw_jwt');
             try {
-                const res = await fetch('/api/totp/verify', {
-                    method: 'POST', headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ agent_hash: agentHash, code: code })
+                const resp = await fetch('/api/settings', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+                    body: JSON.stringify(data)
                 });
-                const el = document.getElementById('totpTestResult');
-                if (res.ok) { el.textContent = '✅ 验证码有效'; el.style.color = '#4ade80'; }
-                else { el.textContent = '❌ 验证码无效'; el.style.color = '#f87171'; }
-            } catch(e) { document.getElementById('totpTestResult').textContent = '❌ 请求失败'; }
-        }
-
-        // ===== Sessions =====
-        async function loadSessions() {
-            const list = document.getElementById('sessionList');
-            list.innerHTML = '<div class="empty-state"><div class="icon">⏳</div><p>加载中...</p></div>';
-            try {
-                const res = await Auth.fetch('/api/chat/sessions');
-                if (!res.ok) throw new Error('Failed');
-                const data = await res.json();
-                sessionsData = data || [];
-                if (sessionsData.length === 0) {
-                    list.innerHTML = '<div class="empty-state"><div class="icon">💬</div><p>暂无活跃会话</p></div>';
-                    return;
+                if (resp.ok) {
+                    var btn = document.querySelector('#tab-' + section + ' .glass-button-primary');
+                    if (btn) {
+                        var orig = btn.textContent;
+                        btn.textContent = '已保存';
+                        setTimeout(function() { btn.textContent = orig; }, 2000);
+                    }
+                } else {
+                    alert('保存失败');
                 }
-                list.innerHTML = sessionsData.map(s => {
-                    const created = s.created_at ? new Date(s.created_at).toLocaleString('zh-CN') : '-';
-                    const topic = s.topic || '[web]';
-                    const msgCount = s.message_count || 0;
-                    return '<div class="session-item">' +
-                        '<div class="info"><div class="topic">' + topic + '</div><div class="meta">' + msgCount + ' 条消息 · ' + created + '</div></div>' +
-                        '<button class="btn btn-danger btn-sm" onclick="archiveSession(\'' + s.session_id + '\')">归档</button>' +
-                    '</div>';
-                }).join('');
-            } catch (e) {
-                list.innerHTML = '<div class="empty-state"><div class="icon">❌</div><p>加载失败: ' + e.message + '</p></div>';
+            } catch(e) {
+                alert('网络错误: ' + e.message);
             }
         }
 
-        async function archiveSession(sessionId) {
-            if (!confirm('确定要归档此会话吗？')) return;
-            try {
-                const res = await Auth.fetch('/api/chat/sessions/' + sessionId, { method: 'DELETE' });
-                if (res.ok) { showToast('会话已归档'); loadSessions(); }
-                else { showToast('归档失败', true); }
-            } catch(e) { showToast('归档失败: ' + e.message, true); }
+        // 个人资料保存
+        var profileForm = document.querySelector('#tab-profile form');
+        if (profileForm) {
+            profileForm.addEventListener('submit', async function(e) {
+                e.preventDefault();
+                var name = document.getElementById('display_name').value;
+                await saveSettings('profile', { key: 'agent_name', value: name, channel: null });
+            });
         }
 
-        // ===== Logout =====
-        function logout() {
-            Auth.clearAuth();
-            window.location.href = '/login';
+        // 偏好保存
+        var prefsSaveBtn = document.querySelector('#tab-preferences .glass-button-primary');
+        if (prefsSaveBtn) {
+            prefsSaveBtn.addEventListener('click', async function() {
+                var theme = document.querySelector('#tab-preferences select').value;
+                await saveSettings('preferences', { key: 'theme', value: theme, channel: null });
+            });
         }
 
-        // ===== Init =====
-        loadConfig();
-        loadProfile();
+        // Page load
+        loadSettings();
     </script>
 </body>
 </html>

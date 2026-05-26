@@ -20,7 +20,7 @@ from models.database import get_db, SessionLocal, User
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/v0.2/oauth", tags=["OAuth"])
+router = APIRouter(prefix="/api/oauth", tags=["OAuth"])
 
 # 存储 state -> session 的临时映射（生产环境应使用 Redis）
 # TODO: 进程内存存储，多 worker 部署需迁移到 Redis/DB；单进程部署可接受

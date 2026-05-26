@@ -61,7 +61,7 @@ class TestVFSImageDedupAPI(unittest.TestCase):
     
     def test_get_stats_empty(self):
         """测试获取统计：空清单"""
-        response = self.client.get("/api/v0.2/vfs-images/stats")
+        response = self.client.get("/api/vfs-images/stats")
         
         self.assertEqual(response.status_code, 200)
         data = response.json()
@@ -79,7 +79,7 @@ class TestVFSImageDedupAPI(unittest.TestCase):
         dedup.register_image("/img1.png", data1)
         dedup.register_image("/img2.jpg", data2)
         
-        response = self.client.get("/api/v0.2/vfs-images/stats")
+        response = self.client.get("/api/vfs-images/stats")
         
         self.assertEqual(response.status_code, 200)
         data = response.json()
@@ -89,7 +89,7 @@ class TestVFSImageDedupAPI(unittest.TestCase):
     
     def test_get_detailed_stats_empty(self):
         """测试获取详细统计：空清单"""
-        response = self.client.get("/api/v0.2/vfs-images/stats/detailed")
+        response = self.client.get("/api/vfs-images/stats/detailed")
         
         self.assertEqual(response.status_code, 200)
         data = response.json()
@@ -114,7 +114,7 @@ class TestVFSImageDedupAPI(unittest.TestCase):
         dedup.register_image("/images/pic.jpg", data_jpg)
         dedup.register_image("/images/anim.gif", data_gif)
         
-        response = self.client.get("/api/v0.2/vfs-images/stats/detailed")
+        response = self.client.get("/api/vfs-images/stats/detailed")
         
         self.assertEqual(response.status_code, 200)
         data = response.json()
@@ -136,7 +136,7 @@ class TestVFSImageDedupAPI(unittest.TestCase):
     def test_cleanup_dry_run(self):
         """测试清理 API：dry_run 模式"""
         response = self.client.post(
-            "/api/v0.2/vfs-images/cleanup",
+            "/api/vfs-images/cleanup",
             json={"dry_run": True}
         )
         
@@ -157,7 +157,7 @@ class TestVFSImageDedupAPI(unittest.TestCase):
         
         # 执行清理（因为图片文件本身不在 COS，应该会被清理）
         response = self.client.post(
-            "/api/v0.2/vfs-images/cleanup",
+            "/api/vfs-images/cleanup",
             json={"dry_run": False}
         )
         
@@ -170,7 +170,7 @@ class TestVFSImageDedupAPI(unittest.TestCase):
     
     def test_get_manifest_list_empty(self):
         """测试获取清单列表：空清单"""
-        response = self.client.get("/api/v0.2/vfs-images/list")
+        response = self.client.get("/api/vfs-images/list")
         
         self.assertEqual(response.status_code, 200)
         data = response.json()
@@ -188,7 +188,7 @@ class TestVFSImageDedupAPI(unittest.TestCase):
         dedup.register_image("/images/list1.png", data1, "list1.png")
         dedup.register_image("/images/list2.jpg", data2, "list2.jpg")
         
-        response = self.client.get("/api/v0.2/vfs-images/list")
+        response = self.client.get("/api/vfs-images/list")
         
         self.assertEqual(response.status_code, 200)
         data = response.json()
@@ -213,14 +213,14 @@ class TestVFSImageDedupAPI(unittest.TestCase):
             dedup.register_image(f"/images/img{i}.png", data)
         
         # 测试 limit
-        response = self.client.get("/api/v0.2/vfs-images/list?limit=2")
+        response = self.client.get("/api/vfs-images/list?limit=2")
         self.assertEqual(response.status_code, 200)
         data = response.json()
         self.assertEqual(data["total_images"], 5)
         self.assertEqual(len(data["images"]), 2)
         
         # 测试 offset
-        response = self.client.get("/api/v0.2/vfs-images/list?limit=2&offset=2")
+        response = self.client.get("/api/vfs-images/list?limit=2&offset=2")
         self.assertEqual(response.status_code, 200)
         data = response.json()
         self.assertEqual(data["total_images"], 5)
@@ -236,7 +236,7 @@ class TestVFSImageDedupAPI(unittest.TestCase):
         
         # 删除记录
         response = self.client.delete(
-            "/api/v0.2/vfs-images/record",
+            "/api/vfs-images/record",
             params={"vfs_path": vfs_path}
         )
         
@@ -246,13 +246,13 @@ class TestVFSImageDedupAPI(unittest.TestCase):
         self.assertIn("已移除记录", data["message"])
         
         # 验证记录已删除
-        stats = self.client.get("/api/v0.2/vfs-images/stats").json()
+        stats = self.client.get("/api/vfs-images/stats").json()
         self.assertEqual(stats["total_images"], 0)
     
     def test_delete_image_record_not_found(self):
         """测试删除记录：不存在"""
         response = self.client.delete(
-            "/api/v0.2/vfs-images/record",
+            "/api/vfs-images/record",
             params={"vfs_path": "/nonexistent/path.png"}
         )
         

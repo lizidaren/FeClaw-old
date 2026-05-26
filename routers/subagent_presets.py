@@ -14,7 +14,7 @@ from services.subagent_presets import (
     get_model_recommendation_info
 )
 
-router = APIRouter(prefix="/api/v0.2/subagent", tags=["Subagent Presets"])
+router = APIRouter(prefix="/api/subagent", tags=["Subagent Presets"])
 
 
 # ============================================================

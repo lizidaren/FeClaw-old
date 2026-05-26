@@ -1,18 +1,18 @@
 """
 Sandbox API 路由
-POST /api/v0.2/sandbox/execute
-GET  /api/v0.2/sandbox/status
-POST /api/v0.2/sandbox/{sandbox_id}/stop
+POST /api/sandbox/execute
+GET  /api/sandbox/status
+POST /api/sandbox/{sandbox_id}/stop
 
 内部 VFS API（子进程通过 httpx 调用）:
-GET  /api/v0.2/sandbox/vfs/file?path=
-PUT  /api/v0.2/sandbox/vfs/file
-GET  /api/v0.2/sandbox/vfs/listdir?path=
-GET  /api/v0.2/sandbox/vfs/stat?path=
-POST /api/v0.2/sandbox/vfs/mkdir
-POST /api/v0.2/sandbox/vfs/rename
-DELETE /api/v0.2/sandbox/vfs/file?path=
-DELETE /api/v0.2/sandbox/vfs/dir?path=
+GET  /api/sandbox/vfs/file?path=
+PUT  /api/sandbox/vfs/file
+GET  /api/sandbox/vfs/listdir?path=
+GET  /api/sandbox/vfs/stat?path=
+POST /api/sandbox/vfs/mkdir
+POST /api/sandbox/vfs/rename
+DELETE /api/sandbox/vfs/file?path=
+DELETE /api/sandbox/vfs/dir?path=
 """
 
 import logging
@@ -29,7 +29,7 @@ from config import settings
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/v0.2/sandbox", tags=["sandbox"])
+router = APIRouter(prefix="/api/sandbox", tags=["sandbox"])
 
 
 # ============================================================================

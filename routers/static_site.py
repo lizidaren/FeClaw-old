@@ -2,15 +2,15 @@
 静态网站托管 API 路由
 
 提供二级域名静态网站空间的管理接口：
-- POST /api/v0.2/static-sites - 创建站点
-- GET /api/v0.2/static-sites - 列出用户的所有站点
-- GET /api/v0.2/static-sites/{site_id} - 获取站点详情
-- PUT /api/v0.2/static-sites/{site_id} - 更新站点配置
-- DELETE /api/v0.2/static-sites/{site_id} - 删除站点
-- GET /api/v0.2/static-sites/{site_id}/files - 列出站点文件
-- POST /api/v0.2/static-sites/{site_id}/files - 上传文件
-- GET /api/v0.2/static-sites/{site_id}/files/{file_path} - 获取文件内容
-- DELETE /api/v0.2/static-sites/{site_id}/files/{file_path} - 删除文件
+- POST /api/static-sites - 创建站点
+- GET /api/static-sites - 列出用户的所有站点
+- GET /api/static-sites/{site_id} - 获取站点详情
+- PUT /api/static-sites/{site_id} - 更新站点配置
+- DELETE /api/static-sites/{site_id} - 删除站点
+- GET /api/static-sites/{site_id}/files - 列出站点文件
+- POST /api/static-sites/{site_id}/files - 上传文件
+- GET /api/static-sites/{site_id}/files/{file_path} - 获取文件内容
+- DELETE /api/static-sites/{site_id}/files/{file_path} - 删除文件
 """
 
 from typing import Optional, List, Dict
@@ -23,7 +23,7 @@ from services.storage_service import get_storage_service
 from utils.auth import get_current_user
 
 
-router = APIRouter(prefix="/api/v0.2/static-sites", tags=["静态网站托管"])
+router = APIRouter(prefix="/api/static-sites", tags=["静态网站托管"])
 
 
 # ==================== Pydantic 模型 ====================

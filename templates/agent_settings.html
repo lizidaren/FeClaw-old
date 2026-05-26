@@ -170,7 +170,7 @@
             qrDiv.innerHTML = '<span class="text-muted">加载中...</span>';
 
             try {
-                var resp = await fetch('/api/v0.2/wechat/qrcode', {
+                var resp = await fetch('/api/wechat/qrcode', {
                     headers: { 'Authorization': 'Bearer ' + token }
                 });
                 if (!resp.ok) {
@@ -205,7 +205,7 @@
                 if (!wechatDialogOpen) return;
 
                 try {
-                    var resp = await fetch('/api/v0.2/wechat/status', {
+                    var resp = await fetch('/api/wechat/status', {
                         headers: { 'Authorization': 'Bearer ' + token }
                     });
                     var data = await resp.json();
@@ -218,7 +218,7 @@
                         statusEl.style.color = 'var(--text-primary, #fff)';
 
                         // 执行绑定
-                        var bindResp = await fetch('/api/v0.2/wechat/bind', {
+                        var bindResp = await fetch('/api/wechat/bind', {
                             method: 'POST',
                             headers: {
                                 'Authorization': 'Bearer ' + token,
@@ -282,7 +282,7 @@
         async function checkWechatBinding() {
             var token = localStorage.getItem('feclaw_jwt');
             try {
-                var resp = await fetch('/api/v0.2/wechat/binding', {
+                var resp = await fetch('/api/wechat/binding', {
                     headers: { 'Authorization': 'Bearer ' + token }
                 });
                 if (resp.ok) {

@@ -7,6 +7,7 @@ import os
 import re
 import fnmatch
 import hashlib
+import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import datetime
@@ -1196,12 +1197,34 @@ class VirtualFileSystem:
                 logger.info(f"[VFS] 已注册新版本: {path}")
             except Exception as ve:
                 logger.warning(f"[VFS] 版本注册失败: {ve}")
-            
+
+            # 异步触发向量化（非阻塞，不干扰写入流程）
+            if self._should_vectorize(path, append):
+                asyncio.create_task(self._async_index_file(path))
+
             return f"OK: 已写入 {len(content)} 字符到 {path}"
 
         except Exception as e:
             logger.error(f"[VFS] 写入失败: {e}")
             return f"Error: 写入失败: {e}"
+
+    def _should_vectorize(self, path: str, append: bool = False) -> bool:
+        """判断文件是否应自动向量化"""
+        if append:
+            return False  # 追加操作暂不触发
+        ext = os.path.splitext(path)[1].lower()
+        return ext in (".md", ".txt")
+
+    def _async_index_file(self, path: str):
+        """异步触发 VFS 文件索引（fire-and-forget）"""
+        try:
+            from services.vfs_indexer import VfsIndexer
+            agent_hash = self.agent_id or ""
+            indexer = VfsIndexer(agent_hash=agent_hash, file_path=path)
+            asyncio.create_task(indexer.run())
+            logger.info(f"[VFS] 已触发异步索引: {path}")
+        except Exception as e:
+            logger.warning(f"[VFS] 触发异步索引失败: {e}")
 
     # ========== grep ==========
 
@@ -1664,6 +1687,21 @@ class VirtualFileSystem:
                 return self._cp_recursive(src_key, dst_key)
 
             self.storage.put_object(dst_key, src_content)
+
+            # 异步触发向量化（非阻塞，不干扰写入流程）
+            if self._should_vectorize(dst):
+                try:
+                    import asyncio
+                    asyncio.create_task(self._async_index_file(dst))
+                except Exception:
+                    pass
+
+            # 检测图片文件，提供更详细的输出
+            img_extensions = ('.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.svg')
+            is_image = any(src.lower().endswith(ext) for ext in img_extensions)
+            if is_image:
+                size_kb = len(src_content) / 1024
+                return f"OK: 已复制图片 ({size_kb:.1f}KB) {src} -> {dst}"
             return f"OK: 已复制 {src} -> {dst}"
         except Exception as e:
             return f"Error: cp 失败: {e}"
@@ -1938,6 +1976,10 @@ class VirtualFileSystem:
             return ""
 
         logger.info(f"[VFS] execute: command={command}, cwd={self._cwd}")
+
+        # python3 管道检测：管道到 python3 暂不支持
+        if "|" in command and "python3" in command:
+            return "Error: 管道到 python3 暂不支持，请直接使用 python3 -c 执行"
 
         try:
             # Tokenize

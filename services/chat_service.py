@@ -166,7 +166,7 @@ class ChatService:
                 return
 
             # 3. 构建系统提示词
-            system_prompt = self.build_system_prompt()
+            system_prompt = await self.build_system_prompt()
 
             # 4. 加载历史消息
             if not skip_history and not self._history_loaded_from_session:
@@ -205,7 +205,7 @@ class ChatService:
                 error_message=str(e)
             )
     
-    def build_system_prompt(self) -> str:
+    async def build_system_prompt(self) -> str:
         """构建系统提示词，优先使用 AgentProfile.system_prompt，否则从 VFS 读取"""
 
         # 0. 当前时间信息（用 Python 标准库，不手算）
@@ -305,6 +305,36 @@ class ChatService:
 规则3️⃣：**预识别提供 {场景/文字/风格/意图} 供参考，但你仍须遵循规则1。**
 
 注意：微信默认图片先发文字后到，所以看到无文字图片时极大概率是用户还在编辑文字。""")
+
+        # Skills 系统（按需加载）
+        skills_index = self._read_vfs_file('/public/feclaw/skills/INDEX.md')
+        if skills_index:
+            parts.append(f"【技能系统】\n{skills_index}")
+
+        # 知识库 RAG：搜索相关 VFS 索引内容（静默失败，不阻塞主流程）
+        try:
+            from services.vector_search_service import VectorSearchService
+            vs = VectorSearchService(agent_hash=self.agent_hash)
+            # 使用空查询搜索最近索引的内容（最多 3 条）
+            rag_results = await vs.search("", top_k=3)
+            if rag_results:
+                rag_lines = ["【知识库参考】", "以下内容来自您之前创建的文件："]
+                for r in rag_results:
+                    meta = r.get("metadata", {})
+                    fp = meta.get("file_path", r.get("key", ""))
+                    text = meta.get("text", "")[:200]
+                    score = r.get("score", 0)
+                    if score > 0.3:  # 相关性阈值
+                        rag_lines.append(f"- {fp}: {text}")
+                if len(rag_lines) > 2:
+                    parts.append("\n".join(rag_lines))
+        except Exception as e:
+            logger.debug(f"[ChatService] RAG search skipped: {e}")
+
+        # BOOTSTRAP.md 初始化引导（存在时注入，不存在则忽略）
+        bootstrap_content = self._read_vfs_file('/workspace/agent/BOOTSTRAP.md')
+        if bootstrap_content:
+            parts.append(f"【初始化引导 — BOOTSTRAP.md】\n{bootstrap_content}")
 
         return "\n\n".join(parts)
     

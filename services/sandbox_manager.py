@@ -18,7 +18,7 @@ import ctypes as _ctypes_lib
 import threading
 import subprocess
 import resource
-from typing import Dict, List, Optional, Set
+from typing import Dict, List, Set
 
 from config import settings
 
@@ -39,6 +39,7 @@ from .sandbox.base import (
 )
 
 logger = logging.getLogger(__name__)
+
 
 # ============================================================================
 # SandboxManager
@@ -167,8 +168,8 @@ class SandboxManager:
             # 5. 生成 sandbox token 并注册
             sandbox_token = register_sandbox_token(self.agent_hash or "")
 
-            # 6. 构建 VFS bootstrap 注入代码（FUSE 可用时跳过）
-            if settings.FUSE_ENABLED and _check_fuse_cached():
+            # 6. 构建 VFS bootstrap 注入代码（FUSE 已挂载且可用时跳过）
+            if self._is_fuse_ready():
                 # FUSE 模式：沙箱直接通过 bind mount 看到 /workspace，无需 monkey-patch
                 full_code = _SECCOMP_SETUP_CODE + "\n\n# === User Code ===\n" + code
             else:
@@ -347,6 +348,22 @@ class SandboxManager:
             safe_uid = re.sub(r'[^a-zA-Z0-9\-_]', '_', str(self.user_id))
             return f"{settings.FUSE_MOUNT_DIR}/user_workspaces/{safe_uid}/workspace"
 
+    def _is_fuse_ready(self) -> bool:
+        """检查 FUSE 是否实际已挂载且可用（检查关键子目录是否存在）"""
+        if not settings.FUSE_ENABLED:
+            return False
+        if not _check_fuse_cached():
+            return False
+        try:
+            mount_dir = self._get_fuse_bind_source()
+            if os.path.isdir(mount_dir):
+                items = os.listdir(mount_dir)
+                if any(d in items for d in ("agents", "config", "public", "user_workspaces")):
+                    return True
+        except Exception:
+            pass
+        return False
+
     def _ensure_sandbox_fuse(self):
         """为当前 sandbox 创建专属 FUSE 实例（懒加载）"""
         if not (settings.FUSE_ENABLED and _check_fuse_cached()):
@@ -397,45 +414,45 @@ class SandboxManager:
     def _build_bwrap_bash_command(self, script_path: str, timeout: int) -> List[str]:
         """构建用于执行 bash 脚本的 bubblewrap 命令（FUSE 模式）"""
         host_path = os.environ.get("PATH", "/usr/bin:/bin")
+        python_bin = os.path.realpath(shutil.which("python3") or "/usr/local/bin/python3.12")
+        bash_bin = os.path.realpath(shutil.which("bash") or "/bin/bash")
 
-        # 确保 sandbox 专属 FUSE 已启动
-        if settings.FUSE_ENABLED and _check_fuse_cached():
-            self._ensure_sandbox_fuse()
-
-        cmd = [
-            "bwrap",
-            "--unshare-pid",
-            "--unshare-ipc",
-            "--unshare-uts",
-            "--unshare-cgroup",
-            "--share-net",
-            "--dev", "/dev",
-            "--proc", "/proc",
-            "--tmpfs", "/tmp",
+        opts = [
+            "bwrap", "--unshare-pid", "--unshare-ipc", "--unshare-uts",
+            "--unshare-cgroup", "--share-net",
+            "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
             "--ro-bind", "/usr", "/usr",
             "--ro-bind", "/lib", "/lib",
             "--ro-bind-try", "/lib64", "/lib64",
             "--ro-bind", "/bin", "/bin",
-            # Sandbox 专属 FUSE → /workspace
-            "--bind", self._get_fuse_bind_source(), "/workspace",
-            "--setenv", "PATH", host_path,
-            "--setenv", "HOME", "/tmp",
-            "--setenv", "FECLAW_USE_FUSE", "1",
         ]
 
-        # 绑定脚本文件
-        cmd.extend(["--bind", script_path, script_path])
+        # Mount parent dirs of resolved binaries (covers separate mount points)
+        real_python_dir = os.path.dirname(python_bin)
+        opts += ["--ro-bind-try", real_python_dir, real_python_dir]
+        real_bash_dir = os.path.dirname(bash_bin)
+        opts += ["--ro-bind-try", real_bash_dir, real_bash_dir]
 
-        # 可选路径
+        # Mount /etc/alternatives for symlink chain resolution
+        if os.path.exists("/etc/alternatives"):
+            opts += ["--ro-bind-try", "/etc/alternatives", "/etc/alternatives"]
+
+        # Mount ld.so.cache for dynamic linker
         if os.path.exists("/etc/ld.so.cache"):
-            cmd.extend(["--ro-bind", "/etc/ld.so.cache", "/etc/ld.so.cache"])
+            opts += ["--ro-bind-try", "/etc/ld.so.cache", "/etc/ld.so.cache"]
 
-        user_site = os.path.expanduser("~/.local/lib/python3.12/site-packages")
-        if os.path.exists(user_site):
-            cmd.extend(["--ro-bind-try", user_site, user_site])
+        if self._is_fuse_ready():
+            opts += ["--bind", self._get_fuse_bind_source(), "/workspace"]
 
-        cmd.extend(["--", "/bin/bash", script_path])
-        return cmd
+        # Conditional site-packages
+        for extra_path in ["/home/lch/.local/lib/python3.12/site-packages"]:
+            if os.path.exists(extra_path):
+                opts += ["--ro-bind-try", extra_path, extra_path]
+
+        opts += ["--setenv", "PATH", host_path, "--setenv", "HOME", "/tmp"]
+        opts += ["--bind", script_path, script_path]
+
+        return opts + ["/bin/bash", script_path]
 
     # ========================================================================
     # 友好错误转译
@@ -511,12 +528,15 @@ class SandboxManager:
 
     def _execute_with_sandbox(self, code: str, timeout: int,
                               sandbox_id: str) -> ExecResult:
-        """选择 bwrap 或 subprocess 执行"""
+        """选择 bwrap 或 subprocess 执行（bwrap 失败自动回退）"""
 
         if self._bwrap_available:
-            return self._execute_with_bwrap(code, timeout, sandbox_id)
-        else:
-            return self._execute_with_subprocess(code, timeout, sandbox_id)
+            result = self._execute_with_bwrap(code, timeout, sandbox_id)
+            if result.exit_code == 0:
+                return result
+            if "bwrap" in (result.stderr or "").lower():
+                logger.warning(f"[Sandbox] bwrap failed, fallback: {result.stderr[:200]}")
+        return self._execute_with_subprocess_safe(code, timeout, sandbox_id)
 
     def _execute_with_bwrap(self, code: str, timeout: int,
                             sandbox_id: str) -> ExecResult:
@@ -555,9 +575,9 @@ class SandboxManager:
                 exit_code=1, sandbox_id=sandbox_id
             )
 
-    def _execute_with_subprocess(self, code: str, timeout: int,
-                                  sandbox_id: str) -> ExecResult:
-        """通过 subprocess.run 执行（带回退资源限制）"""
+    def _execute_with_subprocess_safe(self, code: str, timeout: int,
+                                      sandbox_id: str) -> ExecResult:
+        """通过 subprocess.run 执行（带回退资源限制 + chdir + env 清理）"""
         try:
             script_path = f"/tmp/sandbox_exec_{sandbox_id}.py"
             os.makedirs(os.path.dirname(script_path), exist_ok=True)
@@ -566,6 +586,9 @@ class SandboxManager:
 
             env = os.environ.copy()
             env["PYTHONDONTWRITEBYTECODE"] = "1"
+            # 清理危险环境变量
+            env.pop("LD_PRELOAD", None)
+            env.pop("LD_LIBRARY_PATH", None)
 
             result = subprocess.run(
                 ["python3", script_path],
@@ -573,6 +596,7 @@ class SandboxManager:
                 text=True,
                 timeout=timeout,
                 env=env,
+                cwd="/tmp",
                 preexec_fn=self._make_preexec_fn()
             )
 
@@ -599,79 +623,57 @@ class SandboxManager:
     def _build_bwrap_command(self, script_path: str, timeout: int) -> List[str]:
         """构建 bubblewrap 隔离命令"""
         host_path = os.environ.get("PATH", "/usr/bin:/bin")
-        # 解析 python3 到真实路径（处理 /usr/bin/python3 → /usr/local/bin/python3.12 符号链）
-        python_bin = os.path.realpath(
-            shutil.which("python3") or "/usr/local/bin/python3.12"
-        )
+        python_bin = os.path.realpath(shutil.which("python3") or "/usr/local/bin/python3.12")
 
-        cmd = [
-            "bwrap",
-            # 进程隔离
-            "--unshare-pid",
-            "--unshare-ipc",
-            "--unshare-uts",
-            "--unshare-cgroup",
-            # 网络隔离：暂时用 --share-net
-            # 未来：--unshare-net + 沙箱内启动 loopback 以走 127.0.0.1
-            "--share-net",
-            # 空的 /dev
-            "--dev", "/dev",
-            # 空的 /proc
-            "--proc", "/proc",
-            # 临时 /tmp
-            "--tmpfs", "/tmp",
-            # 只读系统库
+        opts = [
+            "bwrap", "--unshare-pid", "--unshare-ipc", "--unshare-uts",
+            "--unshare-cgroup", "--share-net",
+            "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
             "--ro-bind", "/usr", "/usr",
             "--ro-bind", "/lib", "/lib",
             "--ro-bind-try", "/lib64", "/lib64",
-            # 环境变量
-            "--setenv", "PATH", host_path,
-            "--setenv", "HOME", "/tmp",
-            "--setenv", "PYTHONDONTWRITEBYTECODE", "1",
-            # 设置 PYTHONPATH 包含用户 pip 包（httpx 等）
-            "--setenv", "PYTHONPATH", "/home/lch/.local/lib/python3.12/site-packages",
-            # no-new-privs
-            "--", python_bin, script_path,
         ]
 
-        # 添加条件路径
-        if os.path.exists("/opt/conda/bin/python3"):
-            python_bin = os.path.realpath("/opt/conda/bin/python3")
-            cmd[-2] = python_bin
-        if os.path.exists("/opt"):
-            # 在 -- 之前插入
-            cmd.insert(-3, "--ro-bind-try")
-            cmd.insert(-3, "/opt")
-            cmd.insert(-3, "/opt")
+        # Mount parent dir of resolved python binary.
+        # python3 may resolve through symlinks:
+        #   /usr/bin/python3 -> /etc/alternatives/python3 -> /usr/local/bin/python3.12
+        # Explicitly mount this dir in case it's on a separate mount point
+        # not covered by --ro-bind /usr (e.g. WSL2 with split mounts).
+        real_python_dir = os.path.dirname(python_bin)
+        opts += ["--ro-bind-try", real_python_dir, real_python_dir]
 
+        # Mount /etc/alternatives for the symlink chain itself
+        if os.path.exists("/etc/alternatives"):
+            opts += ["--ro-bind-try", "/etc/alternatives", "/etc/alternatives"]
+
+        # Mount ld.so.cache so the dynamic linker can find shared libraries
         if os.path.exists("/etc/ld.so.cache"):
-            cmd.insert(-3, "--ro-bind")
-            cmd.insert(-3, "/etc/ld.so.cache")
-            cmd.insert(-3, "/etc/ld.so.cache")
+            opts += ["--ro-bind-try", "/etc/ld.so.cache", "/etc/ld.so.cache"]
 
-        # 绑定用户 pip 包路径（httpx 等 VFS 通信依赖）
-        user_site = os.path.expanduser("~/.local/lib/python3.12/site-packages")
-        if os.path.exists(user_site):
-            cmd.insert(-3, "--ro-bind-try")
-            cmd.insert(-3, user_site)
-            cmd.insert(-3, user_site)
-
-        # 绑定脚本文件（覆盖 --tmpfs /tmp）
-        cmd.insert(-3, "--bind")
-        cmd.insert(-3, script_path)
-        cmd.insert(-3, script_path)
-
-        # FUSE 模式：绑定 sandbox 专属 FUSE 到沙箱内 /workspace
-        if settings.FUSE_ENABLED and _check_fuse_cached():
+        # FUSE: only if ready
+        if self._is_fuse_ready():
             self._ensure_sandbox_fuse()
-            cmd.insert(-3, "/workspace")
-            cmd.insert(-3, self._get_fuse_bind_source())
-            cmd.insert(-3, "--bind")
-            cmd.insert(-3, "1")
-            cmd.insert(-3, "FECLAW_USE_FUSE")
-            cmd.insert(-3, "--setenv")
+            opts += ["--bind", self._get_fuse_bind_source(), "/workspace"]
+            opts += ["--setenv", "FECLAW_USE_FUSE", "1"]
 
-        return cmd
+        opts += ["--setenv", "PATH", host_path, "--setenv", "HOME", "/tmp",
+                 "--setenv", "PYTHONDONTWRITEBYTECODE", "1",
+                 "--setenv", "PYTHONPATH", "/home/lch/.local/lib/python3.12/site-packages"]
+
+        # Conditional paths
+        for extra_path in [
+            "/opt/conda/bin/python3",
+            "/opt/conda/lib/python3.12/site-packages",
+            "/home/lch/.local/bin",
+        ]:
+            if os.path.exists(extra_path):
+                dest = extra_path.split("/opt/conda")[1] if "/opt/conda" in extra_path else extra_path
+                opts += ["--ro-bind-try", extra_path, dest if dest.startswith("/") else extra_path]
+
+        # Bind the script (overrides --tmpfs /tmp)
+        opts += ["--bind", script_path, script_path]
+
+        return opts + [python_bin, script_path]
 
     def _make_preexec_fn(self):
         """创建 preexec_fn：资源限制 + no_new_privs + cap_eff_drop + seccomp"""
@@ -904,17 +906,17 @@ class SandboxManager:
         path = params.get("path") or data.get("path", "")
 
         try:
-            if endpoint == "/api/v0.2/sandbox/vfs/file":
+            if endpoint == "/api/sandbox/vfs/file":
                 return self._vfs_file_handler(path, params, data)
-            elif endpoint == "/api/v0.2/sandbox/vfs/listdir":
+            elif endpoint == "/api/sandbox/vfs/listdir":
                 return self._vfs_listdir_handler(path)
-            elif endpoint == "/api/v0.2/sandbox/vfs/stat":
+            elif endpoint == "/api/sandbox/vfs/stat":
                 return self._vfs_stat_handler(path)
-            elif endpoint == "/api/v0.2/sandbox/vfs/mkdir":
+            elif endpoint == "/api/sandbox/vfs/mkdir":
                 return self._vfs_mkdir_handler(path, data)
-            elif endpoint == "/api/v0.2/sandbox/vfs/dir":
+            elif endpoint == "/api/sandbox/vfs/dir":
                 return self._vfs_dir_handler(path, params)
-            elif endpoint == "/api/v0.2/sandbox/vfs/rename":
+            elif endpoint == "/api/sandbox/vfs/rename":
                 return self._vfs_rename_handler(data.get("src", ""), data.get("dst", ""))
             else:
                 return {"error": f"Unknown endpoint: {endpoint}"}

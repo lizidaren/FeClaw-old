@@ -534,7 +534,7 @@ class _VFSFileIO(io.RawIOBase):
         self._dirty = False
 
         # 从 VFS 读取文件内容
-        result = _vfs_api_call("GET", f"/api/v0.2/sandbox/vfs/file?path={{path}}")
+        result = _vfs_api_call("GET", f"/api/sandbox/vfs/file?path={{path}}")
         if result and result.get("exists"):
             self._content = base64.b64decode(result["content"])
             self._size = len(self._content)
@@ -614,7 +614,7 @@ class _VFSFileIO(io.RawIOBase):
         # 如果被修改过，写回 VFS
         if self._dirty and self._content is not None:
             try:
-                _vfs_api_call("PUT", "/api/v0.2/sandbox/vfs/file", {{
+                _vfs_api_call("PUT", "/api/sandbox/vfs/file", {{
                     "path": self._path,
                     "content": base64.b64encode(self._content).decode(),
                     "mode": "upload"
@@ -668,7 +668,7 @@ builtins.open = _vfs_open
 
 def _vfs_listdir(path):
     if _is_vfs_path(path):
-        result = _vfs_api_call("GET", f"/api/v0.2/sandbox/vfs/listdir?path={{path}}")
+        result = _vfs_api_call("GET", f"/api/sandbox/vfs/listdir?path={{path}}")
         if result and result.get("entries"):
             return result["entries"]
         return []
@@ -687,10 +687,10 @@ class _VFSScanEntry:
         self.name = name
         self.path = full_path
     def is_file(self):
-        result = _vfs_api_call("GET", f"/api/v0.2/sandbox/vfs/stat?path={{self.path}}")
+        result = _vfs_api_call("GET", f"/api/sandbox/vfs/stat?path={{self.path}}")
         return result and not result.get("is_dir", True)
     def is_dir(self):
-        result = _vfs_api_call("GET", f"/api/v0.2/sandbox/vfs/stat?path={{self.path}}")
+        result = _vfs_api_call("GET", f"/api/sandbox/vfs/stat?path={{self.path}}")
         return result and result.get("is_dir", False)
     def stat(self):
         return _vfs_stat(self.path)
@@ -699,7 +699,7 @@ class _VFSScanEntry:
 
 def _vfs_stat(path):
     if _is_vfs_path(path):
-        result = _vfs_api_call("GET", f"/api/v0.2/sandbox/vfs/stat?path={{path}}")
+        result = _vfs_api_call("GET", f"/api/sandbox/vfs/stat?path={{path}}")
         if result:
             return os.stat_result((
                 result.get("mode", 33188),  # st_mode
@@ -718,31 +718,31 @@ def _vfs_stat(path):
 
 def _vfs_mkdir(path, mode=0o777):
     if _is_vfs_path(path):
-        result = _vfs_api_call("POST", "/api/v0.2/sandbox/vfs/mkdir", {{"path": path}})
+        result = _vfs_api_call("POST", "/api/sandbox/vfs/mkdir", {{"path": path}})
         return
     return _real_os_mkdir(path, mode)
 
 def _vfs_makedirs(path, mode=0o777, exist_ok=False):
     if _is_vfs_path(path):
-        _vfs_api_call("POST", "/api/v0.2/sandbox/vfs/mkdir", {{"path": path, "parents": True}})
+        _vfs_api_call("POST", "/api/sandbox/vfs/mkdir", {{"path": path, "parents": True}})
         return
     return _real_os_makedirs(path, mode, exist_ok)
 
 def _vfs_unlink(path):
     if _is_vfs_path(path):
-        _vfs_api_call("DELETE", f"/api/v0.2/sandbox/vfs/file?path={{path}}")
+        _vfs_api_call("DELETE", f"/api/sandbox/vfs/file?path={{path}}")
         return
     return _real_os_unlink(path)
 
 def _vfs_remove(path):
     if _is_vfs_path(path):
-        _vfs_api_call("DELETE", f"/api/v0.2/sandbox/vfs/file?path={{path}}")
+        _vfs_api_call("DELETE", f"/api/sandbox/vfs/file?path={{path}}")
         return
     return _real_os_remove(path)
 
 def _vfs_rmdir(path):
     if _is_vfs_path(path):
-        _vfs_api_call("DELETE", f"/api/v0.2/sandbox/vfs/dir?path={{path}}")
+        _vfs_api_call("DELETE", f"/api/sandbox/vfs/dir?path={{path}}")
         return
     return _real_os_rmdir(path)
 
@@ -757,19 +757,19 @@ def _vfs_path_exists(path):
 
 def _vfs_path_isfile(path):
     if _is_vfs_path(path):
-        result = _vfs_api_call("GET", f"/api/v0.2/sandbox/vfs/stat?path={{path}}")
+        result = _vfs_api_call("GET", f"/api/sandbox/vfs/stat?path={{path}}")
         return result and not result.get("is_dir", True)
     return _real_os_path_isfile(path)
 
 def _vfs_path_isdir(path):
     if _is_vfs_path(path):
-        result = _vfs_api_call("GET", f"/api/v0.2/sandbox/vfs/stat?path={{path}}")
+        result = _vfs_api_call("GET", f"/api/sandbox/vfs/stat?path={{path}}")
         return result and result.get("is_dir", False)
     return _real_os_path_isdir(path)
 
 def _vfs_path_getsize(path):
     if _is_vfs_path(path):
-        result = _vfs_api_call("GET", f"/api/v0.2/sandbox/vfs/stat?path={{path}}")
+        result = _vfs_api_call("GET", f"/api/sandbox/vfs/stat?path={{path}}")
         if result:
             return result.get("size", 0)
         raise FileNotFoundError(f"No such file: {{path}}")
@@ -805,7 +805,7 @@ def _vfs_walk(top, topdown=True, onerror=None, followlinks=False):
 
 def _vfs_rename(src, dst):
     if _is_vfs_path(src) or _is_vfs_path(dst):
-        _vfs_api_call("POST", "/api/v0.2/sandbox/vfs/rename", {{"src": src, "dst": dst}})
+        _vfs_api_call("POST", "/api/sandbox/vfs/rename", {{"src": src, "dst": dst}})
         return
     return _real_os_rename(src, dst)
 
@@ -960,7 +960,7 @@ def _vfs_shutil_move(src, dst, **kwargs):
 
 def _vfs_shutil_rmtree(path, **kwargs):
     if _is_vfs_path(path):
-        _vfs_api_call("DELETE", f"/api/v0.2/sandbox/vfs/dir?path={{path}}&recursive=true")
+        _vfs_api_call("DELETE", f"/api/sandbox/vfs/dir?path={{path}}&recursive=true")
         return
     return _real_shutil_rmtree(path, **kwargs)
 

@@ -19,7 +19,7 @@ from config import settings
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/v0.2/console", tags=["Console"])
+router = APIRouter(prefix="/api/console", tags=["Console"])
 
 
 # ==========================================
@@ -70,7 +70,10 @@ async def create_agent(
     body = await request.json()
     name = body.get("name", "")
 
-    agent = agent_init_service.create_agent(db, user.id, name=name)
+    try:
+        agent = agent_init_service.create_agent(db, user.id, name=name)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
     return JSONResponse(content={
         "status": "success",

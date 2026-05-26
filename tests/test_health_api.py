@@ -18,13 +18,13 @@ class TestHealthAPI:
 
     def test_backend_health_endpoint_exists(self):
         """测试后端健康检查端点存在"""
-        response = client.get("/api/v0.2/health/backend")
+        response = client.get("/api/health/backend")
         # 不应该返回 404
         assert response.status_code != 404
 
     def test_backend_health_returns_dict(self):
         """测试后端健康检查返回字典"""
-        response = client.get("/api/v0.2/health/backend")
+        response = client.get("/api/health/backend")
         assert response.status_code == 200
         data = response.json()
 
@@ -36,7 +36,7 @@ class TestHealthAPI:
 
     def test_backend_health_valid_status(self):
         """测试后端健康状态值有效"""
-        response = client.get("/api/v0.2/health/backend")
+        response = client.get("/api/health/backend")
         data = response.json()
 
         valid_statuses = ["healthy", "unhealthy", "degraded", "error"]
@@ -44,7 +44,7 @@ class TestHealthAPI:
 
     def test_backend_health_include_details(self):
         """测试 include_details 参数"""
-        response = client.get("/api/v0.2/health/backend?include_details=true")
+        response = client.get("/api/health/backend?include_details=true")
         data = response.json()
 
         # 应该包含详细信息
@@ -54,7 +54,7 @@ class TestHealthAPI:
 
     def test_backend_health_no_details_by_default(self):
         """测试默认不包含详细信息"""
-        response = client.get("/api/v0.2/health/backend")
+        response = client.get("/api/health/backend")
         data = response.json()
 
         # 不应该包含详细信息
@@ -64,20 +64,20 @@ class TestHealthAPI:
 
     def test_backend_health_custom_url(self):
         """测试自定义 URL 参数"""
-        response = client.get("/api/v0.2/health/backend?backend_url=https://example.com/health")
+        response = client.get("/api/health/backend?backend_url=https://example.com/health")
         data = response.json()
 
         assert data["backend"]["url"] == "https://example.com/health"
 
     def test_heartbeat_stats_endpoint_exists(self):
         """测试心跳统计端点存在"""
-        response = client.get("/api/v0.2/heartbeat/stats")
+        response = client.get("/api/heartbeat/stats")
         # 不应该返回 404
         assert response.status_code != 404
 
     def test_heartbeat_stats_returns_dict(self):
         """测试心跳统计返回字典"""
-        response = client.get("/api/v0.2/heartbeat/stats")
+        response = client.get("/api/heartbeat/stats")
         assert response.status_code == 200
         data = response.json()
 

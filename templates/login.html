@@ -3,7 +3,10 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>FeClaw - 登录</title>
+    <title>{% if is_subdomain %}Agent 登录{% else %}登录{% endif %} - FeClaw</title>
+
+{% if is_subdomain %}
+    {# 子域名：旧版 TOTP #}
     <script src="/static/js/auth.js"></script>
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -60,10 +63,9 @@
     <div class="login-card">
         <div class="logo">
             <h1>✦ FeClaw</h1>
-            <p class="subtitle" id="subtitle">登录到控制台</p>
+            <p class="subtitle" id="subtitle">Agent 控制台 • TOTP 验证</p>
         </div>
 
-        <!-- 子域名模式：TOTP -->
         <div id="totpSection">
             <div class="input-group">
                 <label>Agent Hash</label>
@@ -76,79 +78,42 @@
             <button class="btn btn-primary" onclick="verifyTOTP()" id="loginBtn">验证并登录</button>
         </div>
 
-        <div id="platformSection" style="display:none">
-            <a href="{{ oauth_login_url }}" class="btn btn-primary" style="display:block;text-align:center;text-decoration:none;">
-                使用 FirstEntrance Platform 登录
-            </a>
-            {% if oauth_register_url %}
-            <p style="text-align:center;margin-top:12px;font-size:13px;color:#888;">
-                还没有账号？<a href="{{ oauth_register_url }}" target="_blank" style="color:#667eea;text-decoration:none;">去注册</a>
-            </p>
-            {% endif %}
-        </div>
-
-        <div class="divider" id="loginDivider" style="display:none">
+        <div class="divider" id="loginDivider">
             <span class="divider-text">其他方式</span>
         </div>
-        <button class="btn btn-secondary" id="switchBtn" style="display:none;margin-top:0;"></button>
+        <button class="btn btn-secondary" id="switchBtn" onclick="window.location.href='{{ oauth_login_url }}'">
+            使用 Platform 账号登录
+        </button>
 
-        <a href="/" class="back">← 返回主页</a>
         <div class="error-msg" id="errorMsg"></div>
     </div>
 
     <script>
-        const host = window.location.host;
-        const feclawDomain = 'feclaw.lizidaren.cn';
-        const isSubdomain = host !== feclawDomain && host.endsWith('.' + feclawDomain);
-        const hashMatch = host.match(/^([a-f0-9]{4})\./);
-        const agentHash = hashMatch ? hashMatch[1] : null;
-        const urlParams = new URLSearchParams(window.location.search);
-        const totpParam = urlParams.get('totp');
-        const redirectParam = urlParams.get('redirect') || '/chat/';
-
+        // 子域名：自动填充 hash
+        var agentHash = '{{ agent_hash }}';
         if (agentHash) {
             document.getElementById('agentHashInput').value = agentHash;
         }
 
-        if (isSubdomain) {
-            // 子域名：TOTP 为主，也可跳转 Platform
-            document.getElementById('subtitle').textContent = 'Agent 控制台 • TOTP 验证';
-            document.getElementById('loginDivider').style.display = 'flex';
-            const switchBtn = document.getElementById('switchBtn');
-            switchBtn.style.display = 'block';
-            switchBtn.textContent = '使用 Platform 账号登录';
-            switchBtn.onclick = function() { window.location.href = '/api/oauth/login'; };
-
-            if (totpParam) {
-                document.getElementById('totpInput').value = totpParam;
-                setTimeout(() => verifyTOTP(), 500);
-            }
-        } else {
-            // 根域名：只显示 Platform OAuth
-            document.getElementById('subtitle').textContent = 'FeClaw 管理控制台';
-            document.getElementById('totpSection').style.display = 'none';
-            document.getElementById('platformSection').style.display = 'block';
-        }
-
         async function verifyTOTP() {
-            const code = document.getElementById('totpInput').value.trim();
-            const hash = document.getElementById('agentHashInput').value.trim();
+            var code = document.getElementById('totpInput').value.trim();
+            var hash = document.getElementById('agentHashInput').value.trim();
             if (!code || code.length !== 6) {
                 document.getElementById('errorMsg').textContent = '请输入 6 位验证码';
                 return;
             }
-            const btn = document.getElementById('loginBtn');
+            var btn = document.getElementById('loginBtn');
             btn.disabled = true; btn.textContent = '验证中...';
             try {
-                const res = await fetch('/api/totp/verify', {
+                var res = await fetch('/api/totp/verify', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ agent_hash: hash, code })
+                    body: JSON.stringify({ agent_hash: hash, code: code })
                 });
-                const data = await res.json();
+                var data = await res.json();
                 if (res.ok && data.token) {
                     Auth.setToken(data.token);
-                    window.location.href = redirectParam;
+                    window.location.href = '/chat/';
                 } else {
                     document.getElementById('errorMsg').textContent = data.detail || '验证失败';
                     btn.disabled = false; btn.textContent = '验证并登录';
@@ -159,5 +124,78 @@
             }
         }
     </script>
+{% else %}
+    {# 根域名：新版跳转提示 #}
+    <link rel="stylesheet" href="/static/css/base.css">
+    <link rel="stylesheet" href="/static/css/glass.css">
+    <link rel="stylesheet" href="/static/css/components.css">
+    <link rel="stylesheet" href="/static/css/layouts.css">
+    <link rel="stylesheet" href="/static/css/animations.css">
+    <style>
+        body {
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+        }
+        .login-panel {
+            max-width: 400px;
+            width: 100%;
+            text-align: center;
+        }
+        .spinner {
+            width: 32px;
+            height: 32px;
+            margin: 0 auto 20px;
+            border: 3px solid rgba(255,255,255,0.1);
+            border-top-color: var(--accent);
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .redirect-note {
+            color: var(--text-muted);
+            font-size: var(--text-sm);
+            margin-top: 20px;
+        }
+        .redirect-note a {
+            color: var(--accent);
+            text-decoration: none;
+        }
+        .redirect-note a:hover { text-decoration: underline; }
+    </style>
+</head>
+<body>
+    <div class="glass-panel login-panel animate-scale-in">
+        <div class="brand mb-xl text-center">
+            <span class="brand-icon" style="display:inline-flex;margin-bottom:12px;">
+                <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                    <path d="M12 2L2 7l10 5 10-5-10-5z"/>
+                    <path d="M2 17l10 5 10-5"/>
+                    <path d="M2 12l10 5 10-5"/>
+                </svg>
+            </span>
+            <h2 class="hero-title" style="font-size:var(--text-xl);">FeClaw</h2>
+            <p class="text-secondary">正在跳转到 FirstEntrance Platform...</p>
+        </div>
+
+        <div class="spinner"></div>
+
+        <a href="{{ oauth_login_url }}" class="glass-button glass-button-primary glass-button-full" id="loginBtn">
+            使用 Platform 账号登录
+        </a>
+
+        <p class="redirect-note">
+            如果未自动跳转，请点击上方按钮
+        </p>
+    </div>
+
+    <script>
+        setTimeout(function() {
+            window.location.href = document.getElementById('loginBtn').getAttribute('href');
+        }, 1200);
+    </script>
+{% endif %}
 </body>
 </html>

@@ -30,7 +30,7 @@ from utils.auth import get_current_user
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/v0.2/wechat", tags=["微信接入"])
+router = APIRouter(prefix="/api/wechat", tags=["微信接入"])
 
 # ========== 常量 ==========
 # 历史消息压缩配置
@@ -1243,7 +1243,7 @@ async def setup_message_handler():
             logger.info(f"[WeChat] stream_ai_service: ChatService created for user {user_id}, agent_hash={agent_hash or 'fallback'}")
 
             # 使用 ChatService 构建系统提示词（从 VFS 读取 soul/identity/user/memory）
-            system_prompt = chat_service.build_system_prompt()
+            system_prompt = await chat_service.build_system_prompt()
             # 添加微信特有的提示
             system_prompt = "你正在通过微信与用户交流。\n\n请友好地与用户交流，帮助他们解决问题。\n\n" + system_prompt
 

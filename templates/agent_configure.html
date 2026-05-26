@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Agent 配置 - FeClaw (内测中)</title>
+    <link rel="stylesheet" href="/static/css/base.css">
+    <link rel="stylesheet" href="/static/css/glass.css">
+    <link rel="stylesheet" href="/static/css/components.css">
+    <link rel="stylesheet" href="/static/css/layouts.css">
+    <link rel="stylesheet" href="/static/css/animations.css">
+    <link rel="stylesheet" href="/static/css/responsive.css">
+    <link rel="stylesheet" href="/static/css/themes.css">
+    <style>
+        .config-layout {
+            display: flex;
+            flex-direction: column;
+            gap: var(--spacing-lg);
+        }
+        .config-form { min-width: 0; }
+        .ai-panel { }
+        .ai-panel.collapsed .ai-panel-body { display: none; }
+        .ai-panel.collapsed .ai-panel-toggle .toggle-icon { transform: rotate(-90deg); }
+        .ai-panel-toggle {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            width: 100%;
+            padding: var(--spacing-md) var(--spacing-lg);
+            background: none;
+            border: none;
+            color: var(--text-primary);
+            cursor: pointer;
+            font-size: 1rem;
+            font-weight: 600;
+        }
+        .ai-panel-toggle:hover { background: rgba(255,255,255,0.03); }
+        .toggle-icon {
+            transition: transform 0.2s;
+            display: inline-flex;
+            align-items: center;
+        }
+        .form-textarea {
+            width: 100%;
+            background: var(--bg-secondary);
+            border: 1px solid var(--border-subtle);
+            border-radius: var(--radius-md);
+            padding: var(--spacing-md);
+            color: var(--text-primary);
+            font-size: 0.875rem;
+            font-family: 'Fira Code', 'Consolas', 'Monaco', monospace;
+            resize: vertical;
+            line-height: 1.5;
+        }
+        .form-textarea:focus {
+            outline: none;
+            border-color: var(--accent-blue);
+            box-shadow: 0 0 0 2px rgba(0, 217, 255, 0.15);
+        }
+        .form-textarea.soul { min-height: 200px; }
+        .form-textarea.identity { min-height: 150px; }
+        .form-textarea.user { min-height: 120px; }
+        .form-textarea.hidden-bootstrap {
+            position: absolute;
+            width: 1px; height: 1px;
+            padding: 0; margin: -1px;
+            overflow: hidden;
+            clip: rect(0,0,0,0);
+            border: 0;
+        }
+        .section-label {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: var(--spacing-sm);
+        }
+        .section-label h4 {
+            margin: 0;
+            font-size: 0.95rem;
+            color: var(--text-primary);
+        }
+        .char-count {
+            font-size: 0.75rem;
+            color: var(--text-secondary);
+        }
+        .ai-input-row {
+            display: flex;
+            gap: var(--spacing-sm);
+            padding: var(--spacing-md) var(--spacing-lg);
+        }
+        .ai-input-row input {
+            flex: 1;
+            background: var(--bg-secondary);
+            border: 1px solid var(--border-subtle);
+            border-radius: var(--radius-md);
+            padding: var(--spacing-sm) var(--spacing-md);
+            color: var(--text-primary);
+            font-size: 0.875rem;
+        }
+        .ai-input-row input:focus {
+            outline: none;
+            border-color: var(--accent-blue);
+        }
+        .ai-stream-output {
+            padding: var(--spacing-md) var(--spacing-lg);
+            max-height: 250px;
+            overflow-y: auto;
+            white-space: pre-wrap;
+            font-size: 0.825rem;
+            line-height: 1.6;
+            color: var(--text-secondary);
+            font-family: 'Fira Code', 'Consolas', monospace;
+        }
+        .ai-stream-output:empty { display: none; }
+        .ai-stream-output .section-tag {
+            display: block;
+            color: var(--accent-blue);
+            font-weight: 600;
+            margin-top: var(--spacing-sm);
+        }
+        .ai-stream-output .section-tag:first-child { margin-top: 0; }
+        .copy-btn-group {
+            display: flex;
+            gap: var(--spacing-xs);
+            padding: var(--spacing-sm) var(--spacing-lg);
+            flex-wrap: wrap;
+            border-top: 1px solid var(--border-subtle);
+        }
+        .copy-btn-group:empty { display: none; }
+        .copy-btn {
+            padding: 4px 10px;
+            font-size: 0.75rem;
+            border-radius: var(--radius-sm);
+            background: var(--bg-secondary);
+            border: 1px solid var(--border-subtle);
+            color: var(--text-secondary);
+            cursor: pointer;
+            transition: all 0.15s;
+        }
+        .copy-btn:hover { border-color: var(--accent-blue); color: var(--text-primary); }
+        .copy-btn.copied { border-color: var(--accent-green); color: var(--accent-green); }
+        .spinner {
+            display: inline-block;
+            width: 16px;
+            height: 16px;
+            border: 2px solid var(--border-subtle);
+            border-top-color: var(--accent-blue);
+            border-radius: 50%;
+            animation: spin 0.6s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .generate-btn .spinner { margin-right: 6px; }
+        .agent-info-grid {
+            display: grid;
+            grid-template-columns: auto 1fr;
+            gap: var(--spacing-sm) var(--spacing-md);
+            align-items: center;
+        }
+        .agent-info-grid .label {
+            font-size: 0.825rem;
+            color: var(--text-secondary);
+        }
+        .agent-info-grid .value {
+            font-size: 0.9rem;
+            color: var(--text-primary);
+            font-family: monospace;
+        }
+        .config-sections { margin-top: var(--spacing-lg); }
+        .config-section { margin-bottom: var(--spacing-xl); }
+        .btn-group-bar {
+            display: flex;
+            gap: var(--spacing-md);
+            justify-content: flex-end;
+            padding-top: var(--spacing-lg);
+            border-top: 1px solid var(--border-subtle);
+            margin-top: var(--spacing-xl);
+        }
+        .generate-btn {
+            padding: 6px 16px;
+            font-size: 0.8rem;
+        }
+        .btn-group-bar .glass-button {
+            padding: 8px 20px;
+            font-size: 0.85rem;
+        }
+    </style>
+    <script src="/static/js/auth.js"></script>
+    <script>
+        (async function() {
+            const loggedIn = await Auth.checkAuthBeforeRender();
+            if (!loggedIn) {
+                document.write('<div style="display:flex;align-items:center;justify-content:center;height:100vh;background:#1a1a2e;color:#fff;font-family:sans-serif;"><p>正在跳转到登录页...</p></div>');
+            }
+        })();
+    </script>
+</head>
+<body>
+    <div class="page page-enter">
+        <!-- 导航栏 -->
+        <nav class="glass-nav">
+            <div class="container flex justify-between items-center">
+                <a href="/" class="navbar-brand">
+                    <span class="brand-icon">
+                        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M12 2L2 7l10 5 10-5-10-5z"/>
+                            <path d="M2 17l10 5 10-5"/>
+                            <path d="M2 12l10 5 10-5"/>
+                        </svg>
+                    </span>
+                    FeClaw
+                </a>
+                <div class="navbar-nav">
+                    <a href="/agent/{{ agent_hash }}/chat" class="nav-link">聊天</a>
+                    <a href="/agent/{{ agent_hash }}/files" class="nav-link">文件</a>
+                    <a href="/agent/{{ agent_hash }}" class="nav-link">控制台</a>
+                    <a href="/agent/{{ agent_hash }}/settings" class="nav-link">设置</a>
+                </div>
+            </div>
+        </nav>
+
+        <!-- 主内容区 -->
+        <section class="section">
+            <div class="container">
+                <div class="text-center mb-xl">
+                    <h2>Agent 配置</h2>
+                    <p class="text-secondary">为 Agent <code>{{ agent_hash }}</code> 设置人格与指令</p>
+                </div>
+
+                <div class="config-layout">
+                    <!-- 顶部：AI 助手面板 -->
+                    <div class="glass-card ai-panel" id="aiPanel">
+                        <button class="ai-panel-toggle" onclick="toggleAiPanel()">
+                            <span>✨ AI 配置助手</span>
+                            <span class="toggle-icon">▼</span>
+                        </button>
+                        <div class="ai-panel-body">
+                            <div class="ai-input-row">
+                                <input type="text" id="aiDescription" placeholder="描述你想要的 Agent 是什么样的..." maxlength="500">
+                                <button class="glass-button glass-button-primary generate-btn" onclick="generatePersona()" id="generateBtn">
+                                    生成
+                                </button>
+                            </div>
+                            <div class="ai-stream-output" id="aiStreamOutput"></div>
+                            <div class="copy-btn-group" id="copyBtnGroup"></div>
+                        </div>
+                    </div>
+
+                    <!-- 底部：配置表单 -->
+                    <div class="config-form">
+                        <!-- Agent 信息 -->
+                        <div class="glass-card mb-lg">
+                            <h4 class="mb-md">Agent 信息</h4>
+                            <div class="agent-info-grid">
+                                <span class="label">Agent Hash</span>
+                                <span class="value" id="agentHash">{{ agent_hash }}</span>
+                                <span class="label">名称</span>
+                                <span class="value" id="agentName">加载中...</span>
+                                <span class="label">状态</span>
+                                <span class="value" id="agentStatus">加载中...</span>
+                            </div>
+                        </div>
+
+                        <!-- Persona / SOUL.md -->
+                        <div class="config-section">
+                            <div class="section-label">
+                                <h4>SOUL.md — 人格定义</h4>
+                                <span class="char-count" id="soulCount">0 字</span>
+                            </div>
+                            <textarea class="form-textarea soul" id="soulInput" placeholder="Agent 的性格、身份、行为准则..." oninput="updateCounts()"></textarea>
+                        </div>
+
+                        <!-- identity.md -->
+                        <div class="config-section">
+                            <div class="section-label">
+                                <h4>identity.md — 身份卡（角色、专长、职责）</h4>
+                                <span class="char-count" id="identityCount">0 字</span>
+                            </div>
+                            <textarea class="form-textarea identity" id="identityInput" placeholder="Agent 的角色、专长、职责..." oninput="updateCounts()"></textarea>
+                        </div>
+
+                        <!-- user.md -->
+                        <div class="config-section">
+                            <div class="section-label">
+                                <h4>user.md — 用户画像（用户偏好、背景信息）</h4>
+                                <span class="char-count" id="userCount">0 字</span>
+                            </div>
+                            <textarea class="form-textarea user" id="userInput" placeholder="用户的偏好、背景、期望..." oninput="updateCounts()"></textarea>
+                        </div>
+
+                        <!-- BOOTSTRAP.md (hidden — written by backend during save) -->
+                        <textarea class="form-textarea hidden-bootstrap" id="bootstrapInput" readonly></textarea>
+
+                        <!-- 底部按钮 -->
+                        <div class="btn-group-bar">
+                            <button class="glass-button" onclick="cancelConfig()">取消</button>
+                            <button class="glass-button glass-button-primary" onclick="saveConfig()" id="saveBtn">保存配置</button>
+                        </div>
+                        <div id="saveStatus" style="display:none;" class="mt-md"></div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Footer -->
+        <footer class="footer">
+            <div class="container text-center">
+                <p class="text-muted">FeClaw Agent 配置 · {{ agent_hash }}</p>
+            </div>
+        </footer>
+    </div>
+
+    <script>
+        const AGENT_HASH = '{{ agent_hash }}';
+        let aiGenerated = null;
+        let generating = false;
+
+        // ========== 页面初始化 ==========
+        document.addEventListener('DOMContentLoaded', () => {
+            loadAgentInfo();
+            loadConfig();
+        });
+
+        // ========== Agent 信息加载 ==========
+        async function loadAgentInfo() {
+            const token = localStorage.getItem('feclaw_jwt');
+            try {
+                const resp = await fetch(`/api/agent/info?agent_hash=${AGENT_HASH}`, {
+                    headers: { 'Authorization': `Bearer ${token}` }
+                });
+                if (resp.ok) {
+                    const data = await resp.json();
+                    document.getElementById('agentName').textContent = data.name || '未命名';
+                    document.getElementById('agentStatus').textContent = data.status || '未知';
+                }
+            } catch(e) {
+                console.error('Failed to load agent info', e);
+            }
+        }
+
+        // ========== 配置加载 ==========
+        async function loadConfig() {
+            const token = localStorage.getItem('feclaw_jwt');
+            try {
+                const resp = await fetch(`/api/agent/${AGENT_HASH}/config`, {
+                    headers: { 'Authorization': `Bearer ${token}` }
+                });
+                if (resp.ok) {
+                    const data = await resp.json();
+                    if (data.status === 'success') {
+                        document.getElementById('soulInput').value = data.soul || '';
+                        document.getElementById('identityInput').value = data.identity || '';
+                        document.getElementById('userInput').value = data.user || '';
+                        updateCounts();
+                        // Auto-send welcome message if all sections are empty
+                        if (!data.soul && !data.identity && !data.user) {
+                            const input = document.getElementById('aiDescription');
+                            input.value = '让我帮助你创建Agent！你希望ta有怎样的性格？希望ta了解关于你的什么信息？';
+                            setTimeout(() => generatePersona(), 500);
+                        }
+                    }
+                }
+            } catch(e) {
+                console.error('Failed to load config', e);
+            }
+        }
+
+        // ========== 字数统计 ==========
+        function updateCounts() {
+            document.getElementById('soulCount').textContent = document.getElementById('soulInput').value.length + ' 字';
+            document.getElementById('identityCount').textContent = document.getElementById('identityInput').value.length + ' 字';
+            document.getElementById('userCount').textContent = document.getElementById('userInput').value.length + ' 字';
+        }
+
+        // ========== AI 面板折叠 ==========
+        function toggleAiPanel() {
+            document.getElementById('aiPanel').classList.toggle('collapsed');
+        }
+
+        // ========== AI 生成 Persona ==========
+        async function generatePersona() {
+            if (generating) return;
+            generating = true;
+            const description = document.getElementById('aiDescription').value.trim();
+            if (!description) {
+                document.getElementById('aiDescription').focus();
+                document.getElementById('aiDescription').style.borderColor = 'var(--accent-red)';
+                setTimeout(() => document.getElementById('aiDescription').style.borderColor = '', 2000);
+                generating = false;
+                return;
+            }
+
+            const btn = document.getElementById('generateBtn');
+            const output = document.getElementById('aiStreamOutput');
+            const copyGroup = document.getElementById('copyBtnGroup');
+            const currentSoul = document.getElementById('soulInput').value;
+            const currentIdentity = document.getElementById('identityInput').value;
+            const currentUser = document.getElementById('userInput').value;
+
+            btn.disabled = true;
+            btn.innerHTML = '<span class="spinner"></span>生成中...';
+            output.textContent = '';
+            output.style.display = 'block';
+            copyGroup.innerHTML = '';
+            aiGenerated = null;
+
+            const token = localStorage.getItem('feclaw_jwt');
+
+            try {
+                // Try streaming first
+                const resp = await fetch(`/api/agent/${AGENT_HASH}/generate-persona/stream`, {
+                    method: 'POST',
+                    headers: {
+                        'Authorization': `Bearer ${token}`,
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        description,
+                        current_soul: currentSoul,
+                        current_identity: currentIdentity,
+                        current_user: currentUser
+                    })
+                });
+
+                if (!resp.ok || !resp.body) throw new Error("Stream not available");
+
+                const reader = resp.body.getReader();
+                const decoder = new TextDecoder();
+                let fullText = '';
+
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+
+                    const chunk = decoder.decode(value, { stream: true });
+                    const lines = chunk.split('\n');
+                    for (const line of lines) {
+                        if (line.startsWith('data: ')) {
+                            try {
+                                const data = JSON.parse(line.slice(6));
+                                if (data.content) {
+                                    fullText += data.content;
+                                    output.textContent = fullText;
+                                    output.scrollTop = output.scrollHeight;
+                                }
+                                if (data.done) {
+                                    aiGenerated = data.parsed;
+                                    showCopyButtons(data.parsed);
+                                }
+                                if (data.error) {
+                                    output.textContent = '错误: ' + data.error;
+                                }
+                            } catch(e) {}
+                        }
+                    }
+                }
+            } catch(e) {
+                // Only fall back to non-streaming if no content was received at all
+                if (!aiGenerated) {
+                    try {
+                        const resp = await fetch(`/api/agent/${AGENT_HASH}/generate-persona`, {
+                            method: 'POST',
+                            headers: {
+                                'Authorization': `Bearer ${token}`,
+                                'Content-Type': 'application/json'
+                            },
+                            body: JSON.stringify({
+                                description,
+                                current_soul: currentSoul,
+                                current_identity: currentIdentity,
+                                current_user: currentUser
+                            })
+                        });
+                        const data = await resp.json();
+                        if (resp.ok) {
+                            aiGenerated = data;
+                            const text = formatParsedContent(data);
+                            output.textContent = text;
+                            showCopyButtons(data);
+                        } else {
+                            output.textContent = '生成失败: ' + (data.detail || '未知错误');
+                        }
+                    } catch(e2) {
+                        output.textContent = '请求失败: ' + e2.message;
+                    }
+                } else {
+                    output.textContent += '\n\n[内容生成不完全，已显示部分结果]';
+                }
+            }
+
+            btn.disabled = false;
+            btn.innerHTML = '生成';
+            generating = false;
+        }
+
+        function formatParsedContent(parsed) {
+            let text = '';
+            if (parsed.soul) text += '===SOUL===\n' + parsed.soul + '\n\n';
+            if (parsed.identity) text += '===IDENTITY===\n' + parsed.identity + '\n\n';
+            if (parsed.user) text += '===USER===\n' + parsed.user;
+            return text.trim();
+        }
+
+        function showCopyButtons(parsed) {
+            const group = document.getElementById('copyBtnGroup');
+            group.innerHTML = '';
+            if (parsed.soul) {
+                const btn = createCopyBtn('SOUL.md', parsed.soul);
+                group.appendChild(btn);
+            }
+            if (parsed.identity) {
+                const btn = createCopyBtn('IDENTITY.md', parsed.identity);
+                group.appendChild(btn);
+            }
+            if (parsed.user) {
+                const btn = createCopyBtn('USER.md', parsed.user);
+                group.appendChild(btn);
+            }
+            const allBtn = createCopyBtn('[全部填入]', formatParsedContent(parsed), true);
+            group.appendChild(allBtn);
+        }
+
+        function createCopyBtn(label, content, fillAll = false) {
+            const btn = document.createElement('button');
+            btn.className = 'copy-btn';
+            btn.textContent = label;
+            btn.onclick = function() {
+                if (fillAll) {
+                    // Fill all fields
+                    if (aiGenerated) {
+                        if (aiGenerated.soul) document.getElementById('soulInput').value = aiGenerated.soul;
+                        if (aiGenerated.identity) document.getElementById('identityInput').value = aiGenerated.identity;
+                        if (aiGenerated.user) document.getElementById('userInput').value = aiGenerated.user;
+                        updateCounts();
+                    }
+                } else {
+                    // Copy to clipboard
+                    navigator.clipboard.writeText(content).then(() => {
+                        btn.textContent = '✓ 已复制';
+                        btn.classList.add('copied');
+                        setTimeout(() => {
+                            btn.textContent = label;
+                            btn.classList.remove('copied');
+                        }, 2000);
+                    });
+                }
+            };
+            return btn;
+        }
+
+        // ========== 保存配置 ==========
+        async function saveConfig() {
+            const soul = document.getElementById('soulInput').value.trim();
+            const identity = document.getElementById('identityInput').value.trim();
+            const user = document.getElementById('userInput').value.trim();
+            const saveBtn = document.getElementById('saveBtn');
+            const statusEl = document.getElementById('saveStatus');
+
+            if (!soul && !identity && !user) {
+                showStatus('请至少填写一项配置内容', 'error');
+                return;
+            }
+
+            saveBtn.disabled = true;
+            saveBtn.textContent = '保存中...';
+            statusEl.style.display = 'none';
+
+            const token = localStorage.getItem('feclaw_jwt');
+
+            try {
+                const resp = await fetch(`/api/agent/${AGENT_HASH}/configure`, {
+                    method: 'POST',
+                    headers: {
+                        'Authorization': `Bearer ${token}`,
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ soul, identity, user })
+                });
+                const data = await resp.json();
+                if (resp.ok) {
+                    showStatus('✅ 配置已保存！正在跳转...', 'success');
+                    setTimeout(() => {
+                        window.location.href = `/agent/${AGENT_HASH}`;
+                    }, 1200);
+                } else {
+                    showStatus('❌ 保存失败: ' + (data.detail || '未知错误'), 'error');
+                }
+            } catch(e) {
+                showStatus('❌ 保存失败: ' + e.message, 'error');
+            }
+
+            saveBtn.disabled = false;
+            saveBtn.textContent = '保存配置';
+        }
+
+        function showStatus(msg, type) {
+            const el = document.getElementById('saveStatus');
+            el.textContent = msg;
+            el.className = 'mt-md';
+            el.style.display = 'block';
+            if (type === 'error') {
+                el.style.color = 'var(--accent-red)';
+                el.style.background = 'rgba(255,107,107,0.1)';
+                el.style.padding = '12px 16px';
+                el.style.borderRadius = '12px';
+            } else {
+                el.style.color = 'var(--accent-green)';
+                el.style.background = 'rgba(74,222,128,0.1)';
+                el.style.padding = '12px 16px';
+                el.style.borderRadius = '12px';
+            }
+        }
+
+        // ========== 取消返回 ==========
+        function cancelConfig() {
+            window.location.href = `/agent/${AGENT_HASH}`;
+        }
+    </script>
+</body>
+</html>

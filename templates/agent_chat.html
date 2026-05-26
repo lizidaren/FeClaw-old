@@ -1,37 +1,18 @@
-"""
-FeClaw 聊天界面页面
-
-GET /chat/ - 聊天界面
-"""
-from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse
-
-router = APIRouter(tags=["FeClaw Chat UI"])
-
-
-@router.get("/chat/", response_class=HTMLResponse)
-@router.get("/chat", response_class=HTMLResponse)
-async def chat_page(request: Request):
-    """FeClaw 聊天界面"""
-    return await _render_chat_page(request)
-
-
-async def _render_chat_page(request: Request):
-    """
-    FeClaw 聊天界面
-    
-    支持流式对话，会话管理
-    """
-    html = """<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>FeClaw Chat</title>
+    <script src="/static/js/auth.js"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <!-- Markdown & Code Highlighting -->
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <!-- KaTeX for math rendering -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
     <script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/highlight.min.js"></script>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/styles/github-dark.min.css">
     <style>
@@ -644,8 +625,12 @@ async def _render_chat_page(request: Request):
     </div>
 
     <script>
+        // ======== 配置 ========
+        const USE_WEBSOCKET = false;  // 改为 true 启用 WebSocket（CDN 需要配置支持）
+        const WS_URL = (location.protocol === 'https:' ? 'wss://' : 'ws://') + window.location.host + '/api/chat/ws';
+
         // 状态
-        let jwt = localStorage.getItem('feclaw_jwt');
+        let jwt = (typeof Auth !== 'undefined') ? Auth.getToken() : localStorage.getItem('feclaw_jwt');
         let currentSessionId = null;
         let isStreaming = false;
         let selectedImageBase64 = null;  // 选中的图片 base64 数据
@@ -791,11 +776,171 @@ async def _render_chat_page(request: Request):
                 </div>
             `).join('');
             
+            // 渲染 LaTeX 公式
+            if (typeof katex !== 'undefined') {
+                try {
+                    var allMsgs = container.querySelectorAll('.message');
+                    for (var mi = 0; mi < allMsgs.length; mi++) {
+                        var html = allMsgs[mi].innerHTML;
+                        html = html.replace(/\$\$([\s\S]*?)\$\$/g, function(_, eq) {
+                            try { return katex.renderToString(eq, {displayMode: true, throwOnError: false}); }
+                            catch(e) { return '$$' + eq + '$$'; }
+                        });
+                        html = html.replace(/\\\[([\s\S]*?)\\\]/g, function(_, eq) {
+                            try { return katex.renderToString(eq, {displayMode: true, throwOnError: false}); }
+                            catch(e) { return '\\[' + eq + '\\]'; }
+                        });
+                        html = html.replace(/\$([^$\n]+?)\$/g, function(_, eq) {
+                            try { return katex.renderToString(eq, {displayMode: false, throwOnError: false}); }
+                            catch(e) { return '$' + eq + '$'; }
+                        });
+                        html = html.replace(/\\\(([^)]+?)\\\)/g, function(_, eq) {
+                            try { return katex.renderToString(eq, {displayMode: false, throwOnError: false}); }
+                            catch(e) { return '\\(' + eq + '\\)'; }
+                        });
+                        allMsgs[mi].innerHTML = html;
+                    }
+                } catch(e) {}
+            }
+            
             scrollToBottom();
+        }
+
+        // WebSocket 发送消息
+        async function sendMessageWS() {
+            const input = document.getElementById('inputField');
+            const content = input.value.trim();
+
+            // 如果没有内容且没有图片，不发送
+            if ((!content && !selectedImageBase64) || isStreaming) return;
+
+            // 清空输入
+            input.value = '';
+            input.style.height = 'auto';
+
+            // 显示用户消息
+            appendMessage('user', content, false, selectedImageBase64);
+
+            // 保存图片数据用于发送
+            const imageData = selectedImageBase64;
+
+            // 清除选中的图片
+            clearSelectedImage();
+
+            // 显示 AI 消息占位
+            const aiMessageEl = appendMessage('assistant', '', true);
+
+            // 禁用发送按钮
+            setStreaming(true);
+
+            let ws = null;
+            let fullContent = '';
+            let retries = 0;
+            let doneReceived = false;
+            const MAX_RETRIES = 3;
+
+            function connect() {
+                return new Promise((resolve, reject) => {
+                    const url = WS_URL + '?token=' + encodeURIComponent(jwt);
+                    ws = new WebSocket(url);
+
+                    ws.onopen = () => {
+                        retries = 0;
+                        ws.send(JSON.stringify({
+                            content: content || '',
+                            session_id: currentSessionId,
+                            image_url: imageData
+                        }));
+                    };
+
+                    ws.onmessage = (event) => {
+                        try {
+                            const msg = JSON.parse(event.data);
+
+                            if (msg.type === 'token') {
+                                fullContent += msg.content || '';
+                                updateMessage(aiMessageEl, fullContent);
+                            } else if (msg.type === 'thinking') {
+                                const thinkEl = document.createElement('div');
+                                thinkEl.className = 'thinking-indicator';
+                                thinkEl.textContent = '🤔 ' + (msg.content || '思考中...');
+                                document.getElementById('messagesContainer').appendChild(thinkEl);
+                            } else if (msg.type === 'tool') {
+                                const toolEl = document.createElement('div');
+                                toolEl.className = 'tool-call';
+                                toolEl.innerHTML = '🔧 ' + escapeHtml(msg.tool_name || msg.content || '执行工具');
+                                document.getElementById('messagesContainer').appendChild(toolEl);
+                                scrollToBottom();
+                            } else if (msg.type === 'tool_result') {
+                                const resultEl = document.createElement('div');
+                                resultEl.className = 'tool-result';
+                                const resultText = msg.content || '';
+                                const preview = resultText.length > 100 ? resultText.slice(0, 100) + '...' : resultText;
+                                resultEl.innerHTML = '✅ ' + escapeHtml(preview);
+                                document.getElementById('messagesContainer').appendChild(resultEl);
+                                scrollToBottom();
+                            } else if (msg.type === 'done') {
+                                doneReceived = true;
+                                currentSessionId = msg.session_id;
+                                removeCursor(aiMessageEl);
+                                loadSessions();
+                                cleanup();
+                                resolve();
+                            } else if (msg.type === 'error') {
+                                showError(msg.message || '发送失败');
+                                aiMessageEl.remove();
+                                cleanup();
+                                reject(new Error(msg.message));
+                            }
+                            // ping 忽略
+                        } catch (e) {
+                            console.error('WS 消息解析失败:', e, event.data);
+                        }
+                    };
+
+                    ws.onerror = (err) => {
+                        console.error('WebSocket error:', err);
+                    };
+
+                    ws.onclose = (event) => {
+                        if (doneReceived) return;
+                        if (retries < MAX_RETRIES) {
+                            retries++;
+                            console.log(`WS 断线，重试 ${retries}/${MAX_RETRIES}...`);
+                            setTimeout(() => {
+                                connect().then(resolve).catch(reject);
+                            }, 1000);
+                        } else {
+                            showError('连接失败，请检查网络后重试');
+                            aiMessageEl.remove();
+                            cleanup();
+                            reject(new Error('max retries'));
+                        }
+                    };
+                });
+            }
+
+            function cleanup() {
+                setStreaming(false);
+                if (ws && ws.readyState === WebSocket.OPEN) {
+                    ws.close();
+                }
+            }
+
+            try {
+                await connect();
+            } catch (error) {
+                console.error('WebSocket 发送失败:', error);
+                cleanup();
+            }
         }
 
         // 发送消息
         async function sendMessage() {
+            if (USE_WEBSOCKET) {
+                return sendMessageWS();
+            }
+
             const input = document.getElementById('inputField');
             const content = input.value.trim();
             
@@ -845,6 +990,13 @@ async def _render_chat_page(request: Request):
                     throw new Error(`HTTP ${response.status}`);
                 }
                 
+                // 检查是否支持 ReadableStream
+                if (!response.body || !response.body.getReader) {
+                    // 不支持流式，直接读取全部内容
+                    setStreaming(false);
+                    throw new Error('浏览器不支持流式读取');
+                }
+                
                 // 读取流
                 const reader = response.body.getReader();
                 const decoder = new TextDecoder();
@@ -876,12 +1028,45 @@ async def _render_chat_page(request: Request):
                         
                         if (!dataStr) continue;
                         
+                        // 每个事件处理前让出给浏览器渲染
+                        await new Promise(r => setTimeout(r, 0));
+                        
                         try {
                             const data = JSON.parse(dataStr);
                             
                             if (eventType === 'token' && data.content) {
                                 fullContent += data.content;
                                 updateMessage(aiMessageEl, fullContent);
+                                // 让出控制权给浏览器，及时渲染每个 token
+                                await new Promise(r => setTimeout(r, 0));
+                            }
+                            
+                            if (eventType === 'thinking') {
+                                // Agent 思考中，显示思考提示
+                                const thinkEl = document.createElement('div');
+                                thinkEl.className = 'thinking-indicator';
+                                thinkEl.textContent = '🤔 ' + (data.content || '思考中...');
+                                document.getElementById('messagesContainer').appendChild(thinkEl);
+                            }
+                            
+                            if (eventType === 'tool') {
+                                // 工具调用
+                                const toolEl = document.createElement('div');
+                                toolEl.className = 'tool-call';
+                                toolEl.innerHTML = '🔧 ' + escapeHtml(data.tool_name || data.content || '执行工具');
+                                document.getElementById('messagesContainer').appendChild(toolEl);
+                                scrollToBottom();
+                            }
+                            
+                            if (eventType === 'tool_result') {
+                                // 工具执行结果
+                                const resultEl = document.createElement('div');
+                                resultEl.className = 'tool-result';
+                                const resultText = data.content || '';
+                                const preview = resultText.length > 100 ? resultText.slice(0, 100) + '...' : resultText;
+                                resultEl.innerHTML = '✅ ' + escapeHtml(preview);
+                                document.getElementById('messagesContainer').appendChild(resultEl);
+                                scrollToBottom();
                             }
                             
                             if (eventType === 'done') {
@@ -949,6 +1134,31 @@ async def _render_chat_page(request: Request):
             const cursor = el.querySelector('.typing-cursor');
             const isAssistant = el.classList.contains('assistant');
             el.innerHTML = isAssistant ? renderMarkdown(content) : escapeHtml(content);
+            // 渲染 LaTeX 公式（使用 katex.renderToString 正则替换）
+            if (typeof katex !== 'undefined') {
+                try {
+                    var html = el.innerHTML;
+                    // 块公式 $$...$$ 或 \[...\]
+                    html = html.replace(/\$\$([\s\S]*?)\$\$/g, function(_, eq) {
+                        try { return katex.renderToString(eq, {displayMode: true, throwOnError: false}); }
+                        catch(e) { return '$$' + eq + '$$'; }
+                    });
+                    html = html.replace(/\\\[([\s\S]*?)\\\]/g, function(_, eq) {
+                        try { return katex.renderToString(eq, {displayMode: true, throwOnError: false}); }
+                        catch(e) { return '\\[' + eq + '\\]'; }
+                    });
+                    // 行内公式 $...$ 或 \(...\)
+                    html = html.replace(/\$([^$\n]+?)\$/g, function(_, eq) {
+                        try { return katex.renderToString(eq, {displayMode: false, throwOnError: false}); }
+                        catch(e) { return '$' + eq + '$'; }
+                    });
+                    html = html.replace(/\\\(([^)]+?)\\\)/g, function(_, eq) {
+                        try { return katex.renderToString(eq, {displayMode: false, throwOnError: false}); }
+                        catch(e) { return '\\(' + eq + '\\)'; }
+                    });
+                    el.innerHTML = html;
+                } catch(e) {}
+            }
             if (cursor) el.appendChild(cursor);
             scrollToBottom();
         }
@@ -1098,5 +1308,4 @@ async def _render_chat_page(request: Request):
         });
     </script>
 </body>
-</html>"""
-    return html
+</html>

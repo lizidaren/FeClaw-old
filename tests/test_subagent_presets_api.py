@@ -21,7 +21,7 @@ class TestSubagentPresetsAPI(unittest.TestCase):
 
     def test_get_preset_roles_list(self):
         """测试获取预置角色列表"""
-        response = self.client.get("/api/v0.2/subagent/roles")
+        response = self.client.get("/api/subagent/roles")
         self.assertEqual(response.status_code, 200)
         data = response.json()
         self.assertIn("roles", data)
@@ -37,7 +37,7 @@ class TestSubagentPresetsAPI(unittest.TestCase):
 
     def test_get_preset_roles_with_prompt(self):
         """测试获取预置角色列表（包含 system prompt）"""
-        response = self.client.get("/api/v0.2/subagent/roles?include_prompt=true")
+        response = self.client.get("/api/subagent/roles?include_prompt=true")
         self.assertEqual(response.status_code, 200)
         data = response.json()
         
@@ -51,7 +51,7 @@ class TestSubagentPresetsAPI(unittest.TestCase):
 
     def test_get_single_role(self):
         """测试获取单个预置角色"""
-        response = self.client.get("/api/v0.2/subagent/roles/code_review")
+        response = self.client.get("/api/subagent/roles/code_review")
         self.assertEqual(response.status_code, 200)
         data = response.json()
         
@@ -62,13 +62,13 @@ class TestSubagentPresetsAPI(unittest.TestCase):
 
     def test_get_single_role_not_found(self):
         """测试获取不存在的预置角色"""
-        response = self.client.get("/api/v0.2/subagent/roles/nonexistent_role")
+        response = self.client.get("/api/subagent/roles/nonexistent_role")
         self.assertEqual(response.status_code, 404)
 
     def test_recommend_model_post(self):
         """测试模型推荐（POST）"""
         response = self.client.post(
-            "/api/v0.2/subagent/recommend",
+            "/api/subagent/recommend",
             json={
                 "task": "分析这段代码的安全性并提出改进建议",
                 "preset_role": "code_review",
@@ -88,7 +88,7 @@ class TestSubagentPresetsAPI(unittest.TestCase):
     def test_recommend_model_get(self):
         """测试模型推荐（GET）"""
         response = self.client.get(
-            "/api/v0.2/subagent/recommend",
+            "/api/subagent/recommend",
             params={
                 "task": "快速翻译这段英文",
                 "prefer_speed": True
@@ -106,7 +106,7 @@ class TestSubagentPresetsAPI(unittest.TestCase):
         """测试基于关键词的模型推荐"""
         # 深度分析关键词
         response = self.client.get(
-            "/api/v0.2/subagent/recommend",
+            "/api/subagent/recommend",
             params={"task": "分析系统架构设计方案的优劣"}
         )
         self.assertEqual(response.status_code, 200)
@@ -116,7 +116,7 @@ class TestSubagentPresetsAPI(unittest.TestCase):
         
         # 快速任务关键词
         response = self.client.get(
-            "/api/v0.2/subagent/recommend",
+            "/api/subagent/recommend",
             params={"task": "快速总结这篇文章的核心观点"}
         )
         self.assertEqual(response.status_code, 200)
@@ -126,7 +126,7 @@ class TestSubagentPresetsAPI(unittest.TestCase):
     def test_recommend_model_with_vision_keyword(self):
         """测试视觉关键词的模型推荐"""
         response = self.client.get(
-            "/api/v0.2/subagent/recommend",
+            "/api/subagent/recommend",
             params={"task": "识别这张图片中的文字内容"}
         )
         self.assertEqual(response.status_code, 200)
@@ -136,7 +136,7 @@ class TestSubagentPresetsAPI(unittest.TestCase):
 
     def test_get_available_models(self):
         """测试获取可用模型信息"""
-        response = self.client.get("/api/v0.2/subagent/models")
+        response = self.client.get("/api/subagent/models")
         self.assertEqual(response.status_code, 200)
         data = response.json()
         
@@ -154,7 +154,7 @@ class TestSubagentPresetsAPI(unittest.TestCase):
 
     def test_get_full_recommendation_info(self):
         """测试获取完整推荐系统信息"""
-        response = self.client.get("/api/v0.2/subagent/info")
+        response = self.client.get("/api/subagent/info")
         self.assertEqual(response.status_code, 200)
         data = response.json()
         
@@ -179,7 +179,7 @@ class TestSubagentPresetsAPI(unittest.TestCase):
 
     def test_role_recommendations_count(self):
         """测试预置角色数量"""
-        response = self.client.get("/api/v0.2/subagent/roles")
+        response = self.client.get("/api/subagent/roles")
         self.assertEqual(response.status_code, 200)
         data = response.json()
         
@@ -196,7 +196,7 @@ class TestSubagentPresetsAPI(unittest.TestCase):
     def test_empty_task_recommendation(self):
         """测试空任务描述的模型推荐"""
         response = self.client.get(
-            "/api/v0.2/subagent/recommend",
+            "/api/subagent/recommend",
             params={"task": ""}
         )
         self.assertEqual(response.status_code, 200)

@@ -16,7 +16,7 @@ from utils.auth import generate_salt, hash_password, create_jwt_token
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/v0.2/user", tags=["User"])
+router = APIRouter(prefix="/api/user", tags=["User"])
 
 
 @router.post("/register")

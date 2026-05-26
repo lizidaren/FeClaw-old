@@ -2,10 +2,10 @@
 VFS 图片去重管理 API 路由
 
 提供图片去重清单的管理接口：
-- GET /api/v0.2/vfs-images/stats - 获取去重统计
-- GET /api/v0.2/vfs-images/stats/detailed - 获取详细统计
-- POST /api/v0.2/vfs-images/cleanup - 清理过期记录
-- GET /api/v0.2/vfs-images/list - 获取去重清单列表（可选）
+- GET /api/vfs-images/stats - 获取去重统计
+- GET /api/vfs-images/stats/detailed - 获取详细统计
+- POST /api/vfs-images/cleanup - 清理过期记录
+- GET /api/vfs-images/list - 获取去重清单列表（可选）
 """
 
 from typing import Optional, List, Dict, Any
@@ -17,7 +17,7 @@ from services.storage_service import get_storage_service
 from utils.auth import get_current_user
 
 
-router = APIRouter(prefix="/api/v0.2/vfs-images", tags=["VFS 图片去重"])
+router = APIRouter(prefix="/api/vfs-images", tags=["VFS 图片去重"])
 
 
 # ==================== Pydantic 模型 ====================

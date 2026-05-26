@@ -8,7 +8,7 @@ from typing import Optional
 
 from services.heartbeat_service import HeartbeatService
 
-router = APIRouter(prefix="/api/v0.2", tags=["Health"])
+router = APIRouter(prefix="/api", tags=["Health"])
 
 
 # 创建全局 HeartbeatService 实例

@@ -12,6 +12,26 @@
     <link rel="stylesheet" href="/static/css/animations.css">
     <link rel="stylesheet" href="/static/css/responsive.css">
     <link rel="stylesheet" href="/static/css/themes.css">
+    <script src="/static/js/auth.js"></script>
+    <script>
+        // 检查 URL 中是否有 OAuth 回调带来的 token 并保存
+        (async function() {
+            var params = new URLSearchParams(window.location.search);
+            var token = params.get("token");
+            if (token) {
+                // 先清除 URL 中的 token，避免泄露
+                params.delete("token");
+                var newUrl = window.location.pathname + (params.toString() ? "?" + params.toString() : "");
+                window.history.replaceState({}, "", newUrl);
+                // token 来自 OAuth 回调，直接存储（auth.js 后续请求会验证）
+                localStorage.setItem("feclaw_jwt", token);
+                // 同时设置 cookie，供服务端页面路由认证使用
+                document.cookie = "feclaw_jwt=" + token + "; path=/; SameSite=Lax; max-age=" + (60*60*24*7);
+                // 跳转到控制台
+                window.location.href = "/dashboard";
+            }
+        })();
+    </script>
 </head>
 <body>
     <div class="page page-enter">
@@ -29,9 +49,12 @@
                     FeClaw
                 </a>
                 <div class="navbar-nav">
-                    <a href="/login" class="nav-link">登录</a>
+                    {% if is_logged_in %}
                     <a href="/dashboard" class="nav-link">控制台</a>
                     <a href="/settings" class="nav-link">设置</a>
+                    {% else %}
+                    <a href="/login" class="nav-link">登录</a>
+                    {% endif %}
                 </div>
             </div>
         </nav>
@@ -45,12 +68,12 @@
                         强大的 AI Agent 平台，让智能助手为您服务
                     </p>
                     <div class="flex justify-center gap-lg">
-                        <a href="/login" class="glass-button glass-button-primary glass-button-lg">
-                            开始使用
-                        </a>
-                        <a href="/dashboard" class="glass-button glass-button-lg">
-                            了解更多
-                        </a>
+                        {% if is_logged_in %}
+                        <a href="/dashboard" class="glass-button glass-button-primary glass-button-lg">进入控制台</a>
+                        {% else %}
+                        <a href="/login" class="glass-button glass-button-primary glass-button-lg">开始使用</a>
+                        <a href="/dashboard" class="glass-button glass-button-lg">了解更多</a>
+                        {% endif %}
                     </div>
                 </div>
 

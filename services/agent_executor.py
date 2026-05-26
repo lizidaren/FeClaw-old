@@ -88,9 +88,12 @@ class AgentExecutor:
     def _read_vfs_file(self, path: str) -> Optional[str]:
         """读取 VFS 文件（压缩为纯文本）"""
         try:
-            return self.tools.vfs.read(path, raw=True)
-        except Exception:
-            return None
+            content = self.tools.vfs.cat(path)
+            if content and not content.startswith('Error'):
+                return content.strip()
+        except Exception as e:
+            logger.warning(f"[AgentExecutor] VFS read error for {path}: {e}")
+        return None
 
     async def chat_with_tools(
         self,

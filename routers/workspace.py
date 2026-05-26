@@ -27,7 +27,7 @@ from services.totp_service import totp_service
 from services.storage_service import storage_service
 
 
-router = APIRouter(prefix="/api/v0.2/workspace", tags=["工作区管理"])
+router = APIRouter(prefix="/api/workspace", tags=["工作区管理"])
 
 
 class WorkspaceResponse(BaseModel):

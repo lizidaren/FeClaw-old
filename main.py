@@ -39,6 +39,7 @@ from routers import static_site, static_site_public, workspace, wechat, oauth, c
 from routers.feclaw_domain import router as feclaw_domain_router
 from routers.feclaw_chat import router as feclaw_chat_router
 from routers.agent_config_ui import router as agent_config_ui_router
+from routers.agent_config import router as agent_config_router
 from routers.user import router as user_router
 from routers.wechat import ensure_message_handler
 from services.agent_init_service import ensure_default_agent_5178
@@ -202,6 +203,7 @@ app.include_router(wechat.router)  # 微信接入
 app.include_router(console.router)  # 控制台 API (必须在 static_site_public 之前)
 app.include_router(user_router)  # 用户 API (注册、登录)
 app.include_router(agent_config_ui_router)  # Agent 配置界面
+app.include_router(agent_config_router)  # Agent 配置 API
 app.include_router(static_site.router)  # 静态网站托管 API
 app.include_router(health.router)  # 健康检查 API (必须在 static_site_public 之前)
 app.include_router(subagent_presets.router)  # Subagent 预置角色 API

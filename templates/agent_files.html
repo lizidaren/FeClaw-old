@@ -187,6 +187,11 @@
         let region = '';
         let userPrefix = '';
 
+        // 转义路径中的特殊字符，防止 XSS
+        function escapeJsStr(s) {
+            return String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '\\"').replace(/\n/g, '\\n').replace(/\r/g, '\\r');
+        }
+
         const host = window.location.host;
         const hashMatch = host.match(/^([a-f0-9]{4})\./);
         const agentHash = hashMatch ? hashMatch[1] : null;
@@ -323,18 +328,21 @@
                 return;
             }
 
-            list.innerHTML = files.map(f => `
-                <div class="file-item" onclick="${f.type === 'dir' ? `navigate('${f.path}')` : `openFile('${f.path}')`}">
+            list.innerHTML = files.map(f => {
+                const safePath = escapeJsStr(f.path);
+                const safeName = escapeJsStr(f.name);
+                return `
+                <div class="file-item" onclick="${f.type === 'dir' ? `navigate('${safePath}')` : `openFile('${safePath}')`}">
                     <span class="icon">${f.type === 'dir' ? '📁' : '📄'}</span>
                     <span class="name">${f.name}</span>
                     <span class="size">${formatSize(f.size)}</span>
                     <div class="actions" onclick="event.stopPropagation()">
-                        ${f.type !== 'dir' ? `<button class="download" onclick="downloadFile('${f.path}')">📥</button>` : ''}
-                        ${f.type !== 'dir' ? `<button class="edit" onclick="openFile('${f.path}')">✏️</button>` : ''}
-                        <button class="delete" onclick="deleteFile('${f.path}', '${f.name}')">🗑️</button>
+                        ${f.type !== 'dir' ? `<button class="download" onclick="downloadFile('${safePath}')">📥</button>` : ''}
+                        ${f.type !== 'dir' ? `<button class="edit" onclick="openFile('${safePath}')">✏️</button>` : ''}
+                        <button class="delete" onclick="deleteFile('${safePath}', '${safeName}')">🗑️</button>
                     </div>
                 </div>
-            `).join('');
+            `}).join('');
         }
 
         function formatSize(bytes) {
@@ -351,11 +359,11 @@
                 bc.innerHTML = '<a href="/">📁 根目录</a>';
             } else {
                 const parts = currentPath.split('/').filter(p => p);
-                let html = '<a href="javascript:navigate(\'\\'\\')">📁 根目录</a>';
+                let html = '<a href="javascript:navigate(\'\')">📁 根目录</a>';
                 let path = '';
                 parts.forEach((part, i) => {
                     path += (path ? '/' : '') + part;
-                    html += ' / <a href="javascript:navigate(\'' + path + '\\')">' + part + '</a>';
+                    html += ' / <a href="javascript:navigate(\'' + escapeJsStr(path) + '\')">' + escapeJsStr(part) + '</a>';
                 });
                 bc.innerHTML = html;
             }

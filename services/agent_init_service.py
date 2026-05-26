@@ -383,9 +383,12 @@ class AgentInitService:
         return f"agents/{agent_hash}/{name}"
 
     @staticmethod
-    def _read_config_db(agent_hash: str, name: str) -> Optional[str]:
+    def _read_config_db(agent_hash: str, name: str, db: Session = None) -> Optional[str]:
         """从 AgentConfig 表读取配置值"""
-        db = SessionLocal()
+        close_db = False
+        if db is None:
+            db = SessionLocal()
+            close_db = True
         try:
             key = AgentInitService._config_key(agent_hash, name)
             config = db.query(AgentConfig).filter(
@@ -399,12 +402,16 @@ class AgentInitService:
             logger.warning(f"Failed to read config {name} for agent {agent_hash}: {e}")
             return None
         finally:
-            db.close()
+            if close_db:
+                db.close()
 
     @staticmethod
-    def _write_config_db(agent_hash: str, name: str, value: str):
+    def _write_config_db(agent_hash: str, name: str, value: str, db: Session = None):
         """写入配置到 AgentConfig 表"""
-        db = SessionLocal()
+        close_db = False
+        if db is None:
+            db = SessionLocal()
+            close_db = True
         try:
             key = AgentInitService._config_key(agent_hash, name)
             config = db.query(AgentConfig).filter(
@@ -426,8 +433,10 @@ class AgentInitService:
         except Exception as e:
             logger.error(f"Failed to write config {name} for agent {agent_hash}: {e}")
             db.rollback()
+            raise  # Let caller handle it
         finally:
-            db.close()
+            if close_db:
+                db.close()
 
     @staticmethod
     def _config_exists(agent_hash: str, name: str) -> bool:
@@ -456,11 +465,19 @@ class AgentInitService:
             AgentProfile 实例
         """
         import secrets
+        from sqlalchemy import func
+
+        # 检查 Agent 数量限制（最多 5 个）
+        agent_count = db.query(func.count(AgentProfile.id)).filter(
+            AgentProfile.user_id == user_id
+        ).scalar() or 0
+        if agent_count >= 5:
+            raise ValueError("每个用户最多创建 5 个 Agent")
 
         # 生成唯一的 4 位 hash
         if not hash_value:
             def generate_hash():
-                return secrets.token_hex(4)  # 8 位十六进制（65536 倍于原 4 位）
+                return secrets.token_hex(2)  # 4 位十六进制，匹配 DB String(4)
 
             hash_value = generate_hash()
             max_attempts = 100
@@ -471,14 +488,6 @@ class AgentInitService:
                 attempts += 1
                 if attempts >= max_attempts:
                     raise ValueError("Failed to generate unique hash")
-
-        # 检查 hash 是否已存在
-        existing = db.query(AgentProfile).filter(AgentProfile.hash == hash_value).first()
-        if existing:
-            # 如果已存在且属于同一用户，直接返回
-            if existing.user_id == user_id:
-                return existing
-            raise ValueError(f"Agent hash {hash_value} already exists")
 
         # 生成 TOTP secret
         totp_secret = TOTPService.generate_secret()
@@ -538,7 +547,7 @@ class AgentInitService:
         persona_content = persona or self.DEFAULT_PERSONA
         self._write_config_db(agent_hash, "persona", persona_content)
 
-        # 2. 保存 tools 配置到数据库
+        # 2. 保存 tools 配置到数据库（仅当不存在时写入默认值）
         default_tools = {
             "enabled": [
                 "file_read", "file_write", "file_list", "file_delete",
@@ -550,9 +559,11 @@ class AgentInitService:
             "disabled": []
         }
         tools_content = tools_config or default_tools
-        self._write_config_db(agent_hash, "tools", json.dumps(tools_content))
+        existing_tools = self._read_config_db(agent_hash, "tools", db=db)
+        if not existing_tools:
+            self._write_config_db(agent_hash, "tools", json.dumps(tools_content), db=db)
 
-        # 3. 保存 agent 配置到数据库
+        # 3. 保存 agent 配置到数据库（仅当不存在时写入默认值）
         default_config = {
             "llm_provider": settings.AGENT_LLM_PROVIDER,
             "llm_model": settings.AGENT_LLM_MODEL,
@@ -561,7 +572,9 @@ class AgentInitService:
             "max_tool_rounds": 50
         }
         config_content = agent_config or default_config
-        self._write_config_db(agent_hash, "config", json.dumps(config_content))
+        existing_config = self._read_config_db(agent_hash, "config", db=db)
+        if not existing_config:
+            self._write_config_db(agent_hash, "config", json.dumps(config_content), db=db)
 
         # 3.5 预填默认配置
         from services.agent_tools_service import DEFAULT_CONFIG
@@ -569,6 +582,7 @@ class AgentInitService:
             config_key = f"agents/{agent_hash}/{key}"
             existing = db.query(AgentConfig).filter(
                 AgentConfig.key == config_key,
+                AgentConfig.agent_hash == agent_hash,
             ).first()
             if not existing:
                 db.add(AgentConfig(
@@ -600,11 +614,11 @@ class AgentInitService:
         # 4.5 创建 Agent 元数据文件（agents/{hash}/agent/）
         if self.storage:
             agent_files = {
-                "agent/BOOTSTRAP.md": DEFAULT_BOOTSTRAP,
-                "agent/soul.md": DEFAULT_SOUL,
-                "agent/identity.md": DEFAULT_IDENTITY,
-                "agent/user.md": DEFAULT_USER,
-                "agent/memory.md": DEFAULT_MEMORY_HEADER,
+                "workspace/agent/BOOTSTRAP.md": DEFAULT_BOOTSTRAP,
+                "workspace/agent/soul.md": DEFAULT_SOUL,
+                "workspace/agent/identity.md": DEFAULT_IDENTITY,
+                "workspace/agent/user.md": DEFAULT_USER,
+                "workspace/agent/memory.md": DEFAULT_MEMORY_HEADER,
             }
             for rel_path, content in agent_files.items():
                 file_key = f"{vfs_base}{rel_path}"
@@ -613,6 +627,11 @@ class AgentInitService:
                     logger.info(f"Created agent metadata file: {file_key}")
                 except Exception as e:
                     logger.warning(f"Failed to create agent metadata file {file_key}: {e}")
+
+        # Also write config to DB for the config page to find
+        self._write_config_db(agent_hash, "soul", DEFAULT_SOUL, db=db)
+        self._write_config_db(agent_hash, "identity", DEFAULT_IDENTITY, db=db)
+        self._write_config_db(agent_hash, "user", DEFAULT_USER, db=db)
 
         # 5. 创建默认 memory.md（memory/memory.md）
         if self.storage:

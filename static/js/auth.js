@@ -16,8 +16,8 @@ const Auth = {
   ROOT_DOMAIN: 'feclaw.lizidaren.cn',
 
   // API 端点
-  API_BASE: '/api/v0.2/workspace',
-  VERIFY_TOTP_ENDPOINT: '/api/v0.2/workspace/totp/verify',
+  API_BASE: '/api/workspace',
+  VERIFY_TOTP_ENDPOINT: '/api/workspace/totp/verify',
 
   // 登录页面路径
   LOGIN_PATH: '/login',

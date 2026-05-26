@@ -11,7 +11,7 @@ FeClaw 域名专用路由
 - /settings → 设置页面
 - /api/xxx → API 接口
 
-所有路由都是简化路径，不带 /api/v0.2/feclaw 前缀。
+所有路由都是简化路径，不带 /api/feclaw 前缀。
 """
 
 import logging
@@ -79,7 +79,7 @@ def get_agent_info(agent_hash: str) -> Optional[dict]:
             return None
         
         channels = []
-        wechat_binding = db.query(WeChatBinding).filter(WeChatBinding.user_id == agent.user_id).first()
+        wechat_binding = db.query(WeChatBinding).filter(WeChatBinding.agent_hash == agent.hash).first()
         if wechat_binding:
             channels.append({
                 "type": "wechat",
@@ -350,6 +350,10 @@ class FileUpdateRequest(PydanticModel):
 @router.get("/api/file", response_model=FileContentResponse)
 async def get_file(path: str, request: Request, user: User = Depends(get_current_user)):
     """获取文件内容"""
+    # Validate path (prevent path traversal)
+    import os as _os
+    if _os.path.isabs(path) or ".." in path:
+        raise HTTPException(status_code=400, detail="Invalid path")
     agent_hash = extract_hash_from_host(_get_domain(request))
     if not agent_hash:
         from fastapi import HTTPException
@@ -373,6 +377,10 @@ async def get_file(path: str, request: Request, user: User = Depends(get_current
 @router.put("/api/file")
 async def update_file(path: str, body: FileUpdateRequest, req: Request, user: User = Depends(get_current_user)) -> dict:
     """更新文件内容"""
+    # Validate path (prevent path traversal)
+    import os as _os
+    if _os.path.isabs(path) or ".." in path:
+        raise HTTPException(status_code=400, detail="Invalid path")
     agent_hash = extract_hash_from_host(_get_domain(req))
     if not agent_hash:
         from fastapi import HTTPException
@@ -390,6 +398,10 @@ async def update_file(path: str, body: FileUpdateRequest, req: Request, user: Us
 @router.delete("/api/file")
 async def delete_file(path: str, request: Request, user: User = Depends(get_current_user)) -> dict:
     """删除文件"""
+    # Validate path (prevent path traversal)
+    import os as _os
+    if _os.path.isabs(path) or ".." in path:
+        raise HTTPException(status_code=400, detail="Invalid path")
     agent_hash = extract_hash_from_host(_get_domain(request))
     if not agent_hash:
         from fastapi import HTTPException
@@ -521,15 +533,17 @@ async def home(request: Request):
 
     if agent_hash:
         # Agent 子域名：返回 Agent 控制台
-        return templates.TemplateResponse(request, "dashboard.html", {"request": request, "agent_hash": agent_hash})
+        return templates.TemplateResponse(request, "agent_dashboard.html", {"request": request, "agent_hash": agent_hash})
     else:
         # 检查是否为无效子域名（非 4 位 hex 的子域名）→ 302 回主域名
         feclaw_domain = settings.FECLAW_DOMAIN
         if host and host.endswith(f".{feclaw_domain}") and host != feclaw_domain:
             logger.info(f"Invalid subdomain detected: {host}, redirecting to {feclaw_domain}")
             return RedirectResponse(url=f"https://{feclaw_domain}", status_code=302)
-        # 主域名：返回介绍页
-        return templates.TemplateResponse(request, "index.html", {"request": request})
+        # 主域名：返回介绍页（带登录状态）
+        user_id = await get_user_for_page(request)
+        is_logged_in = user_id is not None
+        return templates.TemplateResponse(request, "index.html", {"request": request, "is_logged_in": is_logged_in})
 
 
 @router.get("/login", response_class=HTMLResponse)
@@ -570,6 +584,8 @@ async def dashboard_page(request: Request, agent: Optional[int] = Query(None)):
         return RedirectResponse(url="/login", status_code=302)
     host = _get_domain(request)
     agent_hash = extract_hash_from_host(host)
+    if agent_hash:
+        return templates.TemplateResponse(request, "agent_dashboard.html", {"request": request, "agent_hash": agent_hash})
     return templates.TemplateResponse(request, "dashboard.html", {"request": request, "agent_hash": agent_hash})
 
 
@@ -579,6 +595,10 @@ async def files_page(request: Request, path: str = ""):
     """文件管理页面（新 UI，需登录）"""
     if not await get_user_for_page(request):
         return RedirectResponse(url="/login", status_code=302)
+    host = _get_domain(request)
+    agent_hash = extract_hash_from_host(host)
+    if agent_hash:
+        return templates.TemplateResponse(request, "agent_files.html", {"request": request, "agent_hash": agent_hash})
     return templates.TemplateResponse(request, "files.html", {"request": request})
 
 
@@ -600,7 +620,8 @@ async def chat_page(request: Request, agent: Optional[int] = Query(None)):
     # 从子域名提取 agent_hash
     host = _get_domain(request)
     agent_hash = extract_hash_from_host(host)
-    resp = templates.TemplateResponse(request, "chat.html", {"request": request, "agent_hash": agent_hash})
+    template_name = "agent_chat.html" if agent_hash else "chat.html"
+    resp = templates.TemplateResponse(request, template_name, {"request": request, "agent_hash": agent_hash})
     resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
     resp.headers["Pragma"] = "no-cache"
     resp.headers["Expires"] = "0"
@@ -613,6 +634,10 @@ async def settings_page(request: Request):
     """设置页面（新 UI，需登录）"""
     if not await get_user_for_page(request):
         return RedirectResponse(url="/login", status_code=302)
+    host = _get_domain(request)
+    agent_hash = extract_hash_from_host(host)
+    if agent_hash:
+        return templates.TemplateResponse(request, "agent_settings_main.html", {"request": request, "agent_hash": agent_hash})
     return templates.TemplateResponse(request, "settings.html", {"request": request})
 
 
@@ -628,6 +653,17 @@ def _verify_agent_ownership(agent_hash: str, user_id: str) -> bool:
         db.close()
 
 
+def _check_agent_configured(agent_hash: str) -> bool:
+    """检查 Agent 是否已完成配置页保存"""
+    from models.database import SessionLocal, AgentProfile
+    db = SessionLocal()
+    try:
+        agent = db.query(AgentProfile).filter(AgentProfile.hash == agent_hash).first()
+        return agent is not None and agent.configured_at is not None
+    finally:
+        db.close()
+
+
 @router.get("/agent/{agent_hash}", response_class=HTMLResponse)
 async def agent_dashboard(agent_hash: str, request: Request):
     """Agent 控制台（路径 fallback，子域名不通时使用）"""
@@ -636,7 +672,9 @@ async def agent_dashboard(agent_hash: str, request: Request):
         return RedirectResponse(url=f"/login?redirect_to=/agent/{agent_hash}", status_code=302)
     if not _verify_agent_ownership(agent_hash, user_id):
         raise HTTPException(status_code=403, detail="无权访问")
-    return templates.TemplateResponse(request, "dashboard.html", {"request": request, "agent_hash": agent_hash})
+    if not _check_agent_configured(agent_hash):
+        return RedirectResponse(url=f"/agent/{agent_hash}/configure", status_code=302)
+    return templates.TemplateResponse(request, "agent_dashboard.html", {"request": request, "agent_hash": agent_hash})
 
 
 @router.get("/agent/{agent_hash}/chat", response_class=HTMLResponse)
@@ -647,9 +685,9 @@ async def agent_chat(agent_hash: str, request: Request):
         return RedirectResponse(url=f"/login?redirect_to=/agent/{agent_hash}/chat", status_code=302)
     if not _verify_agent_ownership(agent_hash, user_id):
         raise HTTPException(status_code=403, detail="无权访问")
-    return templates.TemplateResponse(request, "chat.html", {"request": request, "agent_hash": agent_hash})
-
-
+    if not _check_agent_configured(agent_hash):
+        return RedirectResponse(url=f"/agent/{agent_hash}/configure", status_code=302)
+    return templates.TemplateResponse(request, "agent_chat.html", {"request": request, "agent_hash": agent_hash})
 @router.get("/agent/{agent_hash}/files", response_class=HTMLResponse)
 async def agent_files(agent_hash: str, request: Request):
     """Agent 文件管理（路径 fallback，子域名不通时使用）"""
@@ -658,7 +696,9 @@ async def agent_files(agent_hash: str, request: Request):
         return RedirectResponse(url=f"/login?redirect_to=/agent/{agent_hash}/files", status_code=302)
     if not _verify_agent_ownership(agent_hash, user_id):
         raise HTTPException(status_code=403, detail="无权访问")
-    return templates.TemplateResponse(request, "files.html", {"request": request, "agent_hash": agent_hash})
+    if not _check_agent_configured(agent_hash):
+        return RedirectResponse(url=f"/agent/{agent_hash}/configure", status_code=302)
+    return templates.TemplateResponse(request, "agent_files.html", {"request": request, "agent_hash": agent_hash})
 
 
 @router.get("/agent/{agent_hash}/settings", response_class=HTMLResponse)
@@ -669,7 +709,20 @@ async def agent_settings(agent_hash: str, request: Request):
         return RedirectResponse(url=f"/login?redirect_to=/agent/{agent_hash}/settings", status_code=302)
     if not _verify_agent_ownership(agent_hash, user_id):
         raise HTTPException(status_code=403, detail="无权访问")
+    if not _check_agent_configured(agent_hash):
+        return RedirectResponse(url=f"/agent/{agent_hash}/configure", status_code=302)
     return templates.TemplateResponse(request, "agent_settings.html", {"request": request, "agent_hash": agent_hash})
+
+
+@router.get("/agent/{agent_hash}/configure", response_class=HTMLResponse)
+async def agent_configure(agent_hash: str, request: Request):
+    """Agent 配置页面（新建后配置人格与指令）"""
+    user_id = await get_user_for_page(request)
+    if not user_id:
+        return RedirectResponse(url=f"/login?redirect_to=/agent/{agent_hash}/configure", status_code=302)
+    if not _verify_agent_ownership(agent_hash, user_id):
+        raise HTTPException(status_code=403, detail="无权访问")
+    return templates.TemplateResponse(request, "agent_configure.html", {"request": request, "agent_hash": agent_hash})
 
 
 # ==================== Agent 初始化 API ====================

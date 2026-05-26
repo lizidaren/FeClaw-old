@@ -29,6 +29,7 @@ class AgentProfile(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, nullable=True, onupdate=datetime.utcnow)
     initialized_at = Column(DateTime, nullable=True)
+    configured_at = Column(DateTime, nullable=True)  # 配置页完成保存时间
     
     def __repr__(self):
         return f"<AgentProfile(hash={self.hash}, user_id={self.user_id}, status={self.status})>"
