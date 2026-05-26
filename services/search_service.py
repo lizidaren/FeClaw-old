@@ -127,7 +127,7 @@ class SearchService:
         """
         import os
 
-        qwen_key = os.getenv("QWEN_API_KEY") or os.getenv("QWEN_VL_KEY", "")
+        qwen_key = settings.QWEN_API_KEY or settings.QWEN_VL_KEY or ""
         if not qwen_key:
             return "Error: QWEN_API_KEY 环境变量未配置"
         try:

@@ -1429,11 +1429,11 @@ class WeChatService:
     # ========== 数据库操作 ==========
 
     def bind_user(self, user_id: int, wx_openid: str, login_data: Dict[str, Any]) -> WeChatBinding:
-        """绑定用户"""
+        """绑定用户（按 agent_hash 查找已有绑定，支持同一用户多个 agent 各自绑定）"""
         db = SessionLocal()
         try:
             existing = db.query(WeChatBinding).filter(
-                WeChatBinding.user_id == user_id
+                WeChatBinding.agent_hash == login_data.get("agent_hash", "")
             ).first()
 
             if existing:
@@ -1492,13 +1492,13 @@ class WeChatService:
             db.close()
 
     def get_binding_by_ilink_user_id(self, ilink_user_id: str) -> Optional[WeChatBinding]:
-        """根据 ilink_user_id 获取绑定（问题3修复）"""
+        """根据 ilink_user_id 获取绑定（返回最新的 active 绑定）"""
         db = SessionLocal()
         try:
             return db.query(WeChatBinding).filter(
                 WeChatBinding.ilink_user_id == ilink_user_id,
                 WeChatBinding.status == "active"
-            ).first()
+            ).order_by(WeChatBinding.id.desc()).first()
         finally:
             db.close()
 

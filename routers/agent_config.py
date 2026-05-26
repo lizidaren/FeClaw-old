@@ -293,6 +293,7 @@ async def save_agent_config(
 
     # 标记配置已完成
     agent.configured_at = datetime.utcnow()
+    db.commit()  # 确保 configured_at 持久化
 
     # 如果 Agent 还是 pending 状态，初始化并更新为 initialized
     if agent.status == "pending":

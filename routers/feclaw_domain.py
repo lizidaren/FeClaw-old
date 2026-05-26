@@ -577,7 +577,7 @@ async def dashboard_page(request: Request, agent: Optional[int] = Query(None)):
         try:
             agent_profile = db.query(AgentProfile).filter(AgentProfile.id == agent).first()
             if agent_profile:
-                return RedirectResponse(url=f"/agent/{agent_profile.hash}", status_code=302)
+                return RedirectResponse(url=f"https://{agent_profile.hash}.feclaw.lizidaren.cn", status_code=302)
         finally:
             db.close()
     if not await get_user_for_page(request):
@@ -664,54 +664,61 @@ def _check_agent_configured(agent_hash: str) -> bool:
         db.close()
 
 
+def _redirect_to_subdomain(agent_hash: str, path: str = "") -> RedirectResponse:
+    """将根域名 agent 路径重定向到子域名"""
+    return RedirectResponse(url=f"https://{agent_hash}.feclaw.lizidaren.cn{path}", status_code=302)
+
+
 @router.get("/agent/{agent_hash}", response_class=HTMLResponse)
 async def agent_dashboard(agent_hash: str, request: Request):
-    """Agent 控制台（路径 fallback，子域名不通时使用）"""
+    """Agent 控制台 — 重定向到子域名"""
     user_id = await get_user_for_page(request)
     if not user_id:
         return RedirectResponse(url=f"/login?redirect_to=/agent/{agent_hash}", status_code=302)
     if not _verify_agent_ownership(agent_hash, user_id):
         raise HTTPException(status_code=403, detail="无权访问")
     if not _check_agent_configured(agent_hash):
-        return RedirectResponse(url=f"/agent/{agent_hash}/configure", status_code=302)
-    return templates.TemplateResponse(request, "agent_dashboard.html", {"request": request, "agent_hash": agent_hash})
+        return RedirectResponse(url=f"/agent/{agent_hash}/configure?reason=unconfigured", status_code=302)
+    return _redirect_to_subdomain(agent_hash)
 
 
 @router.get("/agent/{agent_hash}/chat", response_class=HTMLResponse)
 async def agent_chat(agent_hash: str, request: Request):
-    """Agent 聊天（路径 fallback，子域名不通时使用）"""
+    """Agent 聊天 — 重定向到子域名"""
     user_id = await get_user_for_page(request)
     if not user_id:
         return RedirectResponse(url=f"/login?redirect_to=/agent/{agent_hash}/chat", status_code=302)
     if not _verify_agent_ownership(agent_hash, user_id):
         raise HTTPException(status_code=403, detail="无权访问")
     if not _check_agent_configured(agent_hash):
-        return RedirectResponse(url=f"/agent/{agent_hash}/configure", status_code=302)
-    return templates.TemplateResponse(request, "agent_chat.html", {"request": request, "agent_hash": agent_hash})
+        return RedirectResponse(url=f"/agent/{agent_hash}/configure?reason=unconfigured", status_code=302)
+    return _redirect_to_subdomain(agent_hash, "/chat")
+
+
 @router.get("/agent/{agent_hash}/files", response_class=HTMLResponse)
 async def agent_files(agent_hash: str, request: Request):
-    """Agent 文件管理（路径 fallback，子域名不通时使用）"""
+    """Agent 文件管理 — 重定向到子域名"""
     user_id = await get_user_for_page(request)
     if not user_id:
         return RedirectResponse(url=f"/login?redirect_to=/agent/{agent_hash}/files", status_code=302)
     if not _verify_agent_ownership(agent_hash, user_id):
         raise HTTPException(status_code=403, detail="无权访问")
     if not _check_agent_configured(agent_hash):
-        return RedirectResponse(url=f"/agent/{agent_hash}/configure", status_code=302)
-    return templates.TemplateResponse(request, "agent_files.html", {"request": request, "agent_hash": agent_hash})
+        return RedirectResponse(url=f"/agent/{agent_hash}/configure?reason=unconfigured", status_code=302)
+    return _redirect_to_subdomain(agent_hash, "/files")
 
 
 @router.get("/agent/{agent_hash}/settings", response_class=HTMLResponse)
 async def agent_settings(agent_hash: str, request: Request):
-    """Agent 设置（路径 fallback，含微信绑定）"""
+    """Agent 设置 — 重定向到子域名"""
     user_id = await get_user_for_page(request)
     if not user_id:
         return RedirectResponse(url=f"/login?redirect_to=/agent/{agent_hash}/settings", status_code=302)
     if not _verify_agent_ownership(agent_hash, user_id):
         raise HTTPException(status_code=403, detail="无权访问")
     if not _check_agent_configured(agent_hash):
-        return RedirectResponse(url=f"/agent/{agent_hash}/configure", status_code=302)
-    return templates.TemplateResponse(request, "agent_settings.html", {"request": request, "agent_hash": agent_hash})
+        return RedirectResponse(url=f"/agent/{agent_hash}/configure?reason=unconfigured", status_code=302)
+    return _redirect_to_subdomain(agent_hash, "/settings")
 
 
 @router.get("/agent/{agent_hash}/configure", response_class=HTMLResponse)

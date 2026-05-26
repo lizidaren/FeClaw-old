@@ -681,7 +681,6 @@ class AIToolsMixin(AgentToolsServiceBase):
                 else:
                     break
 
-        import traceback
         elapsed_time = time.time() - start_time
         error_msg = f"Error: spawn_subagent failed after {attempt + 1} attempt(s): {type(last_error).__name__}: {last_error}"
 

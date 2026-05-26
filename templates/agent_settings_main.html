@@ -574,13 +574,18 @@
                         statusEl.textContent = '绑定中...'; statusEl.style.color = '#fff';
                         const bindResp = await Auth.fetch('/api/wechat/bind', {
                             method: 'POST', headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ ilink_user_id: data.ilink_user_id, bot_token: data.bot_token, ilink_bot_id: data.ilink_bot_id, base_url: data.base_url })
+                            body: JSON.stringify({ ilink_user_id: data.ilink_user_id, bot_token: data.bot_token, ilink_bot_id: data.ilink_bot_id, base_url: data.base_url, agent_hash: agentHash })
                         });
                         if (bindResp.ok) {
                             statusEl.textContent = '✅ 绑定成功'; statusEl.style.color = '#4ade80';
                             stopWechatPoll();
                             setTimeout(function() { closeWechatDialog(); showWechatBound(data.ilink_user_id); }, 1500);
-                        } else { statusEl.textContent = '绑定失败'; statusEl.style.color = '#f87171'; refreshBtn.style.display = ''; }
+                        } else { 
+                            const errData = await bindResp.json().catch(() => ({}));
+                            statusEl.textContent = '绑定失败: ' + (errData.detail || errData.message || bindResp.status); 
+                            statusEl.style.color = '#f87171'; 
+                            refreshBtn.style.display = ''; 
+                        }
                         return;
                     } else if (data.status === 'expired') { statusEl.textContent = '二维码已过期'; statusEl.style.color = '#fbbf24'; refreshBtn.style.display = ''; return; }
                     else if (data.status === 'waiting' || data.status === 'idle') { statusEl.textContent = '等待扫码...'; statusEl.style.color = '#aaa'; }

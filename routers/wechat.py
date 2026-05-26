@@ -193,6 +193,7 @@ class QRCodeStatusResponse(BaseModel):
 class BindRequest(BaseModel):
     """绑定请求"""
     ilink_user_id: str
+    agent_hash: str = ""  # which agent to bind to
     bot_token: Optional[str] = None
     ilink_bot_id: Optional[str] = None
     base_url: Optional[str] = None
@@ -306,11 +307,29 @@ async def bind_wechat(request: BindRequest, user: User = Depends(get_current_use
         # 前端通过代理直接调 iLink 轮询状态，所以 _login_state 可能没同步
         # 不再依赖 _login_state["status"]，直接用请求数据绑定
         # 同时更新 _login_state（兼容其他端点）
+        # 验证 agent_hash 属于当前用户
+        if not request.agent_hash:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="agent_hash 不能为空，请从 Agent 设置页进入绑定"
+            )
+        from models.agent_profile import AgentProfile
+        agent_owner = db.query(AgentProfile).filter(
+            AgentProfile.hash == request.agent_hash,
+            AgentProfile.user_id == current_user.id
+        ).first()
+        if not agent_owner:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Agent not found or does not belong to the current user"
+            )
+
         login_data = {
             "bot_token": request.bot_token or "",
             "ilink_bot_id": request.ilink_bot_id or "",
             "ilink_user_id": request.ilink_user_id or "",
             "base_url": request.base_url or "",
+            "agent_hash": request.agent_hash,
         }
 
         # 更新全局状态（供其他端点使用）
@@ -1234,11 +1253,15 @@ async def setup_message_handler():
                 # 积分检查失败不阻止请求
 
             # 使用 ChatService（渠道无关的聊天服务）
-            if agent_hash:
-                chat_service = ChatService(agent_hash=agent_hash, channel="wechat")
-            else:
-                # 向后兼容：使用 user_id
-                chat_service = ChatService(user_id=str(user_id), channel="wechat")
+            if not agent_hash:
+                await wechat_service.send_message(
+                    to_user_id=to_user_id,
+                    text="抱歉，您的微信账号未绑定任何 Agent，请先通过管理后台绑定后再使用。",
+                    context_token=context_token
+                )
+                return
+
+            chat_service = ChatService(agent_hash=agent_hash, channel="wechat")
             agent = chat_service.agent  # 获取底层 AgentService 用于 chat_with_tools
             logger.info(f"[WeChat] stream_ai_service: ChatService created for user {user_id}, agent_hash={agent_hash or 'fallback'}")
 

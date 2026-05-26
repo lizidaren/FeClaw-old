@@ -412,46 +412,8 @@ class SandboxManager:
             pass
 
     def _build_bwrap_bash_command(self, script_path: str, timeout: int) -> List[str]:
-        """构建用于执行 bash 脚本的 bubblewrap 命令（FUSE 模式）"""
-        host_path = os.environ.get("PATH", "/usr/bin:/bin")
-        python_bin = os.path.realpath(shutil.which("python3") or "/usr/local/bin/python3.12")
-        bash_bin = os.path.realpath(shutil.which("bash") or "/bin/bash")
-
-        opts = [
-            "bwrap", "--unshare-pid", "--unshare-ipc", "--unshare-uts",
-            "--unshare-cgroup", "--share-net",
-            "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
-            "--ro-bind", "/usr", "/usr",
-            "--ro-bind", "/lib", "/lib",
-            "--ro-bind-try", "/lib64", "/lib64",
-            "--ro-bind", "/bin", "/bin",
-        ]
-
-        # Mount parent dirs of resolved binaries (covers separate mount points)
-        real_python_dir = os.path.dirname(python_bin)
-        opts += ["--ro-bind-try", real_python_dir, real_python_dir]
-        real_bash_dir = os.path.dirname(bash_bin)
-        opts += ["--ro-bind-try", real_bash_dir, real_bash_dir]
-
-        # Mount /etc/alternatives for symlink chain resolution
-        if os.path.exists("/etc/alternatives"):
-            opts += ["--ro-bind-try", "/etc/alternatives", "/etc/alternatives"]
-
-        # Mount ld.so.cache for dynamic linker
-        if os.path.exists("/etc/ld.so.cache"):
-            opts += ["--ro-bind-try", "/etc/ld.so.cache", "/etc/ld.so.cache"]
-
-        if self._is_fuse_ready():
-            opts += ["--bind", self._get_fuse_bind_source(), "/workspace"]
-
-        # Conditional site-packages
-        for extra_path in ["/home/lch/.local/lib/python3.12/site-packages"]:
-            if os.path.exists(extra_path):
-                opts += ["--ro-bind-try", extra_path, extra_path]
-
-        opts += ["--setenv", "PATH", host_path, "--setenv", "HOME", "/tmp"]
-        opts += ["--bind", script_path, script_path]
-
+        """构建用于执行 bash 脚本的 bubblewrap 命令"""
+        opts = self._build_bwrap_base_opts(script_path)
         return opts + ["/bin/bash", script_path]
 
     # ========================================================================
@@ -620,59 +582,68 @@ class SandboxManager:
     # bubblewrap 命令构建
     # ========================================================================
 
-    def _build_bwrap_command(self, script_path: str, timeout: int) -> List[str]:
-        """构建 bubblewrap 隔离命令"""
+    def _build_bwrap_base_opts(self, script_path: str) -> List[str]:
+        """构建 bwrap 公共挂载选项（两个沙箱执行路径共享）"""
         host_path = os.environ.get("PATH", "/usr/bin:/bin")
         python_bin = os.path.realpath(shutil.which("python3") or "/usr/local/bin/python3.12")
+        real_python_dir = os.path.dirname(python_bin)
 
         opts = [
             "bwrap", "--unshare-pid", "--unshare-ipc", "--unshare-uts",
             "--unshare-cgroup", "--share-net",
             "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
+            # 系统二进制
             "--ro-bind", "/usr", "/usr",
+            "--ro-bind", "/bin", "/bin",
             "--ro-bind", "/lib", "/lib",
             "--ro-bind-try", "/lib64", "/lib64",
+            # Python 真实路径（符号链终点）
+            "--ro-bind-try", real_python_dir, real_python_dir,
+            # 符号链解析
+            "--ro-bind-try", "/etc/alternatives", "/etc/alternatives",
+            # 动态链接器
+            "--ro-bind-try", "/etc/ld.so.cache", "/etc/ld.so.cache",
+            # HTTPS 证书
+            "--ro-bind-try", "/etc/ssl", "/etc/ssl",
+            # 时区信息
+            "--ro-bind-try", "/etc/localtime", "/etc/localtime",
+            "--ro-bind-try", "/usr/share/zoneinfo", "/usr/share/zoneinfo",
         ]
 
-        # Mount parent dir of resolved python binary.
-        # python3 may resolve through symlinks:
-        #   /usr/bin/python3 -> /etc/alternatives/python3 -> /usr/local/bin/python3.12
-        # Explicitly mount this dir in case it's on a separate mount point
-        # not covered by --ro-bind /usr (e.g. WSL2 with split mounts).
-        real_python_dir = os.path.dirname(python_bin)
-        opts += ["--ro-bind-try", real_python_dir, real_python_dir]
+        # /etc/resolv.conf 和 /etc/hosts — 若存在则绑定
+        for etc_path in ["/etc/resolv.conf", "/etc/hosts"]:
+            if os.path.exists(etc_path):
+                opts += ["--ro-bind", etc_path, etc_path]
 
-        # Mount /etc/alternatives for the symlink chain itself
-        if os.path.exists("/etc/alternatives"):
-            opts += ["--ro-bind-try", "/etc/alternatives", "/etc/alternatives"]
+        # 条件路径绑定
+        for extra_path in [
+            "/home/lch/.local/lib/python3.12/site-packages",
+            "/home/lch/.local/bin",
+        ]:
+            if os.path.exists(extra_path):
+                opts += ["--ro-bind-try", extra_path, extra_path]
 
-        # Mount ld.so.cache so the dynamic linker can find shared libraries
-        if os.path.exists("/etc/ld.so.cache"):
-            opts += ["--ro-bind-try", "/etc/ld.so.cache", "/etc/ld.so.cache"]
-
-        # FUSE: only if ready
+        # FUSE 挂载
         if self._is_fuse_ready():
             self._ensure_sandbox_fuse()
             opts += ["--bind", self._get_fuse_bind_source(), "/workspace"]
             opts += ["--setenv", "FECLAW_USE_FUSE", "1"]
 
-        opts += ["--setenv", "PATH", host_path, "--setenv", "HOME", "/tmp",
-                 "--setenv", "PYTHONDONTWRITEBYTECODE", "1",
-                 "--setenv", "PYTHONPATH", "/home/lch/.local/lib/python3.12/site-packages"]
+        # 环境变量设置
+        opts += [
+            "--setenv", "PATH", host_path,
+            "--setenv", "HOME", "/tmp",
+            "--setenv", "PYTHONDONTWRITEBYTECODE", "1",
+            "--setenv", "PYTHONPATH", "/home/lch/.local/lib/python3.12/site-packages",
+            "--bind", script_path, script_path,  # 覆写 --tmpfs /tmp
+        ]
 
-        # Conditional paths
-        for extra_path in [
-            "/opt/conda/bin/python3",
-            "/opt/conda/lib/python3.12/site-packages",
-            "/home/lch/.local/bin",
-        ]:
-            if os.path.exists(extra_path):
-                dest = extra_path.split("/opt/conda")[1] if "/opt/conda" in extra_path else extra_path
-                opts += ["--ro-bind-try", extra_path, dest if dest.startswith("/") else extra_path]
+        return opts
 
-        # Bind the script (overrides --tmpfs /tmp)
-        opts += ["--bind", script_path, script_path]
-
+    def _build_bwrap_command(self, script_path: str, timeout: int) -> List[str]:
+        """构建 bubblewrap 隔离命令"""
+        python_bin = os.path.realpath(shutil.which("python3") or "/usr/local/bin/python3.12")
+        opts = self._build_bwrap_base_opts(script_path)
         return opts + [python_bin, script_path]
 
     def _make_preexec_fn(self):
