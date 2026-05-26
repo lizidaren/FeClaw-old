@@ -85,6 +85,16 @@ class AgentExecutor:
                 db.close()
         return self._agent_profile
 
+    def _refresh_agent_profile(self):
+        """从 DB 重新加载 AgentProfile（用于获取最新设置，如 sr_enabled）"""
+        db = SessionLocal()
+        try:
+            profile = db.query(AgentProfile).filter(AgentProfile.hash == self.agent_hash).first()
+            if profile:
+                self._agent_profile = profile
+        finally:
+            db.close()
+
     def _read_vfs_file(self, path: str) -> Optional[str]:
         """读取 VFS 文件（压缩为纯文本）"""
         try:
@@ -128,11 +138,22 @@ class AgentExecutor:
         if total_tokens > CONTEXT_LIMIT and not self._skip_compact:
             messages = await self._compact_context(messages)
 
-        # 2. SmartRouter 阶段（仅在首次调用时执行）
+        # 2. SmartRouter 阶段（仅在首次调用且 sr_enabled 时执行）
         decision = RouteDecision()
         _vec_task = None
-        if not self._skip_smart_router:
-            last_text = messages[-1]["content"] if messages else ""
+        last_text = messages[-1]["content"] if messages else ""
+
+        # 并行启动向量搜索（与 SR 同时进行，SR 关闭时也运行）
+        try:
+            from services.vector_search_service import VectorSearchService
+            _vs = VectorSearchService(agent_hash=self.agent_hash)
+            _vec_task = asyncio.create_task(_vs.search(last_text, top_k=5))
+        except Exception as e:
+            logger.warning(f"[AgentExecutor] VectorSearch init failed: {e}")
+
+        # 每次 SR 检查前从 DB 刷新 profile，确保使用最新的 sr_enabled 设置
+        self._refresh_agent_profile()
+        if not self._skip_smart_router and self.agent_profile.sr_enabled:
             # 提取 image_info（由上游注入的图片预识别描述）
             image_info = None
             for msg in reversed(messages):
@@ -156,14 +177,6 @@ class AgentExecutor:
             except Exception:
                 pass
             _persona = "\n".join(_persona_parts) if _persona_parts else None
-
-            # 并行启动向量搜索（与 SR 同时进行）
-            try:
-                from services.vector_search_service import VectorSearchService
-                _vs = VectorSearchService(agent_hash=self.agent_hash)
-                _vec_task = asyncio.create_task(_vs.search(last_text, top_k=5))
-            except Exception as e:
-                logger.warning(f"[AgentExecutor] VectorSearch init failed: {e}")
 
             try:
                 router = SmartRouter()

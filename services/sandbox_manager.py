@@ -588,17 +588,28 @@ class SandboxManager:
         python_bin = os.path.realpath(shutil.which("python3") or "/usr/local/bin/python3.12")
         real_python_dir = os.path.dirname(python_bin)
 
+        # Python stdlib 路径: /usr/local/bin/python3.12 → /usr/local/lib/python3.12/
+        _py_ver = os.path.basename(python_bin).replace("python", "", 1)
+        python_lib = os.path.join(os.path.dirname(real_python_dir), "lib", f"python{_py_ver}")
+
+        # 收集需显式挂载的 Python 路径，覆盖符号链 + 二进制目录 + stdlib
+        _py_mounts = set()
+        # 符号链解析路径的每个分量
+        _py_mounts.add(real_python_dir)       # /usr/local/bin
+        _py_mounts.add(python_lib)            # /usr/local/lib/python3.12
+        _py_mounts.add(os.path.dirname(python_lib))  # /usr/local/lib（若 /usr/local 是独立挂载点）
+
         opts = [
             "bwrap", "--unshare-pid", "--unshare-ipc", "--unshare-uts",
             "--unshare-cgroup", "--share-net",
             "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
-            # 系统二进制
+            # 系统二进制（标准路径，非递归 bind-mount 覆盖不到子挂载点如 /usr/local）
             "--ro-bind", "/usr", "/usr",
             "--ro-bind", "/bin", "/bin",
             "--ro-bind", "/lib", "/lib",
             "--ro-bind-try", "/lib64", "/lib64",
-            # Python 真实路径（符号链终点）
-            "--ro-bind-try", real_python_dir, real_python_dir,
+            # Python 二进制和 stdlib 的显式绑定（解决 /usr/local 是独立挂载点的问题）
+            *[mnt for p in _py_mounts if os.path.exists(p) for mnt in ("--ro-bind-try", p, p)],
             # 符号链解析
             "--ro-bind-try", "/etc/alternatives", "/etc/alternatives",
             # 动态链接器

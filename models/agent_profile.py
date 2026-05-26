@@ -26,6 +26,7 @@ class AgentProfile(Base):
     system_prompt = Column(Text, nullable=True)  # 自定义系统提示词模板
     parallel_sandbox = Column(Boolean, default=False)  # 是否允许多个并行 sandbox
     lock_behavior = Column(String(16), default="wait_3s")  # 文件锁行为: "eagain" | "wait_3s"
+    sr_enabled = Column(Boolean, default=False)  # 是否启用 Smart Router
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, nullable=True, onupdate=datetime.utcnow)
     initialized_at = Column(DateTime, nullable=True)

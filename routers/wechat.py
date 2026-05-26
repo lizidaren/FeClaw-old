@@ -1014,64 +1014,81 @@ async def setup_message_handler():
                         )
                         logger.warning(f"[WeChat] Image with context, passing to LLM: {_has_recent_context}")
                     else:
-                        # 无上下文→缓存，3D + SR 并行
-                        # 3D: 提取场景/文字/风格，缓存供用户打字后注入
-                        _3d_task = None
+                        # 无上下文→缓存，预识别 + 回复并行
+                        # SR ON: 3D + SR 并行，SR OFF: 4D（含意图） + 通用回复
+                        _pre_task = None
+                        _sr_enabled = False
+                        try:
+                            from models.database import SessionLocal, AgentProfile
+                            _db = SessionLocal()
+                            try:
+                                _ap = _db.query(AgentProfile).filter(
+                                    AgentProfile.hash == binding.agent_hash
+                                ).first()
+                                if _ap:
+                                    _sr_enabled = _ap.sr_enabled
+                            finally:
+                                _db.close()
+                        except Exception:
+                            pass
+
                         try:
                             _img_bytes = locals().get("plaintext") or None
                             if _img_bytes:
-                                from services.image_describer import describe_image
-                                _3d_task = asyncio.create_task(describe_image(_img_bytes, timeout=15.0))
+                                if _sr_enabled:
+                                    from services.image_describer import describe_image
+                                    _pre_task = asyncio.create_task(describe_image(_img_bytes, timeout=15.0))
+                                else:
+                                    from services.image_describer import describe_image_4d
+                                    _pre_task = asyncio.create_task(describe_image_4d(_img_bytes, timeout=15.0))
                         except Exception:
                             pass
 
                         _PENDING_IMAGE_CACHE[from_user_id] = {
                             "path": image_url,
-                            "desc": None  # 3D 完成后回填
+                            "desc": None  # 预识别完成后回填
                         }
-                        # SR: 生成人设相符的回复
-                        _sr_reply = None
-                        try:
-                            from services.smart_router import SmartRouter
-                            from models.database import SessionLocal
-                            from models.agent_profile import AgentProfile
-                            _db = SessionLocal()
-                            try:
-                                _profile = _db.query(AgentProfile).filter(
-                                    AgentProfile.hash == binding.agent_hash
-                                ).first()
-                                _persona = f"名称：{_profile.name}" if _profile and _profile.name else None
-                            finally:
-                                _db.close()
-                            _sr_router = SmartRouter()
-                            _sr_dec = await _sr_router.route(
-                                text="", context=None,
-                                image_info={"has_image": True, "description": ""},
-                                persona=_persona,
-                            )
-                            _sr_reply = _sr_dec.direct_reply
-                        except Exception:
-                            pass
 
-                        # 3D 结果回填缓存（在 SR 回复后继续等待 3D 完成）
-                        if _3d_task:
+                        # SR ON 时：用 SR 生成人设相符的回复；SR OFF 时：通用回复
+                        _reply_text = None
+                        if _sr_enabled:
                             try:
-                                _3d_desc = await asyncio.wait_for(_3d_task, timeout=15.0)
-                                if _3d_desc:
-                                    _PENDING_IMAGE_CACHE[from_user_id]["desc"] = _3d_desc
-                                    logger.info(f"[PERF] 3D cached for later ({len(_3d_desc)} chars)")
+                                from services.smart_router import SmartRouter
+                                _persona = f"名称：{_ap.name}" if _ap and _ap.name else None
+                                _sr_router = SmartRouter()
+                                _sr_dec = await _sr_router.route(
+                                    text="", context=None,
+                                    image_info={"has_image": True, "description": ""},
+                                    persona=_persona,
+                                )
+                                _reply_text = _sr_dec.direct_reply
                             except Exception:
                                 pass
+                        else:
+                            # SR OFF: 生成通用图片回复，不含人设
+                            _reply_text = "收到图片📸 需要我帮你看看吗？"
+
+                        # 预识别结果回填缓存
+                        if _pre_task:
+                            try:
+                                _pre_desc = await asyncio.wait_for(_pre_task, timeout=15.0)
+                                if _pre_desc:
+                                    _PENDING_IMAGE_CACHE[from_user_id]["desc"] = _pre_desc
+                                    _dim = "4D" if not _sr_enabled else "3D"
+                                    logger.info(f"[PERF] {_dim} cached for later ({len(_pre_desc)} chars)")
+                            except Exception:
+                                pass
+
                         await wechat_service.send_message(
                             to_user_id=from_user_id,
-                            text=_sr_reply or "收到图片📸 需要我帮你看看吗？",
+                            text=_reply_text or "收到图片📸 需要我帮你看看吗？",
                             context_token=context_token
                         )
                         # 续 typing（用户回复后继续处理）
                         asyncio.create_task(
                             wechat_service.send_typing(from_user_id, context_token)
                         )
-                        logger.warning(f"[WeChat] Image without context, cached + SR replied: '{_sr_reply}'")
+                        logger.warning(f"[WeChat] Image without context, cached + {'SR' if _sr_enabled else 'generic'} replied: '{_reply_text}'")
                         _trace("return 前: 纯图片无上下文，等待用户文字")
                         _write_trace_json()
                         return

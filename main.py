@@ -69,6 +69,14 @@ async def lifespan(app: FastAPI):
             conn.commit()
             logger.info("Added email column to users table")
 
+        # 数据库迁移：检查 agent_profiles 表是否有 sr_enabled 列
+        result = conn.execute(text("PRAGMA table_info(agent_profiles)"))
+        columns = [row[1] for row in result.fetchall()]
+        if 'sr_enabled' not in columns:
+            conn.execute(text("ALTER TABLE agent_profiles ADD COLUMN sr_enabled BOOLEAN DEFAULT 0"))
+            conn.commit()
+            logger.info("Added sr_enabled column to agent_profiles table")
+
     # 创建默认管理员用户（如果不存在）
     db = SessionLocal()
     try:

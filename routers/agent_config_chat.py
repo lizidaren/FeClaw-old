@@ -71,7 +71,7 @@ async def agent_config_chat(
     async def proxy_stream():
         async with httpx.AsyncClient(timeout=120) as client:
             payload = dict(body)
-            payload.setdefault("stream", True)
+            payload["stream"] = True
             payload.setdefault("model", llm_model)
 
             try:

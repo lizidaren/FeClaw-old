@@ -838,29 +838,52 @@ class WeChatService:
                                 storage.put_object(cos_key, img_bytes)
                                 saved_image_path = f"/workspace/{filename}"
                                 logger.info(f"[WeChat] Saved image to {cos_key}")
-                                # 并发：3D 预识别 + 发送typing，让用户更快看到"对方正在输入"
-                                async def _run_3d_and_typing():
-                                    async def _do_3d():
+                                # 并发：预识别 + 发送typing，让用户更快看到"对方正在输入"
+                                # SR OFF 时用 4D（含意图），SR ON 时用 3D（后续由 SR 处理意图）
+                                _use_4d = False
+                                try:
+                                    from models.database import AgentProfile, SessionLocal
+                                    _adb = SessionLocal()
+                                    try:
+                                        _ap = _adb.query(AgentProfile).filter(
+                                            AgentProfile.hash == binding.agent_hash
+                                        ).first()
+                                        if _ap and not _ap.sr_enabled:
+                                            _use_4d = True
+                                    finally:
+                                        _adb.close()
+                                except Exception:
+                                    pass
+                                async def _run_pre_and_typing():
+                                    async def _do_pre():
                                         try:
-                                            from services.image_describer import describe_image_3d
-                                            _t = time.time()
-                                            _desc = await describe_image_3d(img_bytes, timeout=15.0)
-                                            if _desc:
-                                                logger.info(f"[PERF] wechat_service: 3d_parallel ({time.time()-_t:.1f}s, {len(_desc)} chars)")
-                                                logger.debug(f"[DESC] 3D parallel content:\n{_desc}")
+                                            if _use_4d:
+                                                from services.image_describer import describe_image_4d
+                                                _t = time.time()
+                                                _desc = await describe_image_4d(img_bytes, timeout=15.0)
+                                                if _desc:
+                                                    logger.info(f"[PERF] wechat_service: 4d_parallel ({time.time()-_t:.1f}s, {len(_desc)} chars)")
+                                                    logger.debug(f"[DESC] 4D parallel content:\n{_desc}")
+                                            else:
+                                                from services.image_describer import describe_image_3d
+                                                _t = time.time()
+                                                _desc = await describe_image_3d(img_bytes, timeout=15.0)
+                                                if _desc:
+                                                    logger.info(f"[PERF] wechat_service: 3d_parallel ({time.time()-_t:.1f}s, {len(_desc)} chars)")
+                                                    logger.debug(f"[DESC] 3D parallel content:\n{_desc}")
                                             return _desc
                                         except Exception as e:
-                                            logger.debug(f"[DEBUG] 3D desc failed: {e}")
+                                            logger.debug(f"[DEBUG] Pre-recognition failed: {e}")
                                             return None
                                     async def _do_typing():
                                         try:
                                             await self.send_typing(from_user_id, context_token)
                                         except Exception:
                                             pass
-                                    desc_task = asyncio.create_task(_do_3d())
+                                    desc_task = asyncio.create_task(_do_pre())
                                     await _do_typing()
                                     return await desc_task
-                                _img_desc = await _run_3d_and_typing()
+                                _img_desc = await _run_pre_and_typing()
                     except Exception as e:
                         logger.error(f"[WeChat] Failed to save image: {e}", exc_info=True)
 
@@ -1433,7 +1456,8 @@ class WeChatService:
         db = SessionLocal()
         try:
             existing = db.query(WeChatBinding).filter(
-                WeChatBinding.agent_hash == login_data.get("agent_hash", "")
+                WeChatBinding.user_id == user_id,
+                WeChatBinding.agent_hash == login_data["agent_hash"]
             ).first()
 
             if existing:

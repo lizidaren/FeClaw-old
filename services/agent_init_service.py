@@ -650,6 +650,16 @@ class AgentInitService:
 
         logger.info(f"Agent {agent_hash} initialized successfully")
 
+        # 7. 创建向量索引（kb + conv），确保搜索功能就绪
+        try:
+            from services.vector_search_service import VectorSearchService
+            vs = VectorSearchService(agent_hash=agent_hash)
+            vs._ensure_index(vs._get_index_name("kb"))
+            vs._ensure_index(vs._get_index_name("conv"))
+            logger.info(f"Vector indexes created for agent {agent_hash}")
+        except Exception as e:
+            logger.warning(f"Failed to create vector indexes for {agent_hash}: {e}")
+
         return {
             "status": "success",
             "agent_hash": agent_hash,

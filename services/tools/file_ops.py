@@ -29,9 +29,21 @@ class FileOpsMixin(AgentToolsServiceBase):
 
         try:
             content = self.storage.get_file_content(key)
+            # 文件在 workspace 中不存在 → 尝试 public 目录回退
+            if content is None:
+                for _pub_prefix in ["/public/feclaw/tools", "/public/feclaw/skills", "/public/feclaw"]:
+                    _pub_path = f"{_pub_prefix}/{path.lstrip('/')}"
+                    _pub_key, _pub_err = self._vfs._resolve_path(_pub_path)
+                    if not _pub_err:
+                        content = self.storage.get_file_content(_pub_key)
+                        if content is not None:
+                            break
             if content is None:
                 return f"Error: 文件不存在: {path}"
-            return content.decode("utf-8")
+            try:
+                return content.decode("utf-8")
+            except UnicodeDecodeError:
+                return f"Error: 无法读取二进制文件（非文本格式）: {path}"
         except Exception as e:
             return f"Error: 读取失败: {e}"
 

@@ -860,6 +860,7 @@ async def get_settings_api(request: Request, user: User = Depends(get_current_us
         if str(agent.user_id) != str(user.id):
             from fastapi import HTTPException
             raise HTTPException(status_code=403, detail="无权访问")
+        _sr_enabled = agent.sr_enabled
     finally:
         db.close()
 
@@ -878,7 +879,8 @@ async def get_settings_api(request: Request, user: User = Depends(get_current_us
     return {
         "global": global_config,
         "web": web_config,
-        "wechat": wechat_config
+        "wechat": wechat_config,
+        "sr_enabled": _sr_enabled
     }
 
 
@@ -906,6 +908,13 @@ async def update_settings_api(request: Request, body: SettingsUpdateRequest, use
         if str(agent.user_id) != str(user.id):
             from fastapi import HTTPException
             raise HTTPException(status_code=403, detail="无权访问")
+
+        # sr_enabled 是 AgentProfile 字段，直接更新
+        if body.key == "sr_enabled":
+            val = (body.value or "").lower() in ("true", "1", "yes")
+            agent.sr_enabled = val
+            db.commit()
+            return {"status": "success", "message": f"sr_enabled set to {val}"}
     finally:
         db.close()
 

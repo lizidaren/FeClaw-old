@@ -486,8 +486,8 @@ class StorageService:
 
         except Exception as e:
             logger.error(f"[StorageService] 生成 STS 凭证失败: {e}")
-            import traceback
-            logger.debug(traceback.format_exc())
+            import traceback as _tb
+            logger.debug(_tb.format_exc())
             return None
 
 
