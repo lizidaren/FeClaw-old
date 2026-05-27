@@ -511,15 +511,9 @@ class AIToolsMixin(AgentToolsServiceBase):
             content = task
 
         if preset_role:
-            from services.subagent_presets import get_preset_role_prompt
-            system_prompt = get_preset_role_prompt(preset_role)
-            if not system_prompt:
-                return f"Error: Unknown preset_role '{preset_role}'. Available: code_review, data_analysis, content_creation, math_solver, debug_assistant, architecture"
-            messages = [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": content}
-            ]
-        elif custom_system_prompt:
+            pass  # preset_role 已禁用（2026-05-27），由主模型自然语言决定子任务
+
+        if custom_system_prompt:
             if len(custom_system_prompt) > 2000:
                 return f"Error: custom_system_prompt 长度超过限制（最大 2000 字符，当前 {len(custom_system_prompt)} 字符）"
             messages = [
