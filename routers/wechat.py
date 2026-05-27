@@ -1493,6 +1493,12 @@ async def setup_message_handler():
                     cached = None
             if cached:
                 img_info = f'用户之前发了一张图片，已保存到"{cached["path"]}"。'
+                # 如果预识别还没完成，等一会儿（最多 3s）
+                if not cached.get("desc"):
+                    for _ in range(10):
+                        await asyncio.sleep(0.3)
+                        if cached.get("desc"):
+                            break
                 if cached["desc"]:
                     img_info += f'\n图片概述: {cached["desc"]}'
                 user_content = img_info + "\n\n" + user_content
