@@ -16,7 +16,7 @@ class FileOpsMixin(AgentToolsServiceBase):
 
     # ========== 文件工具 ==========
 
-    @tool(description="读取 workspace 目录下的文件", category="file")
+    @tool(description="读取文件。path 用绝对路径（以 / 开头），如 /workspace/soul.md", category="file")
     def file_read(self, path: str) -> str:
         """从 COS 读取文件"""
         if not self._check_read(path):
@@ -47,7 +47,7 @@ class FileOpsMixin(AgentToolsServiceBase):
         except Exception as e:
             return f"Error: 读取失败: {e}"
 
-    @tool(description="写入内容到 workspace 目录下的文件", category="file")
+    @tool(description="写入内容到文件。path 用绝对路径（以 / 开头），如 /workspace/notes.txt", category="file")
     def file_write(self, path: str, content: str) -> str:
         """写入文件到 COS"""
         if not self._check_write(path):
@@ -64,9 +64,9 @@ class FileOpsMixin(AgentToolsServiceBase):
         except Exception as e:
             return f"Error: 写入失败: {e}"
 
-    @tool(description="列出 workspace 目录下的文件", category="file")
+    @tool(description="列出目录下的文件。dir 用绝对路径（以 / 开头），如 /workspace。返回的路径也是绝对路径。", category="file")
     def file_list(self, dir: str = "") -> str:
-        """列出 workspace 目录下的文件"""
+        """列出目录下的文件"""
         if ".." in dir:
             return "Error: 路径不允许 .."
 
@@ -78,12 +78,20 @@ class FileOpsMixin(AgentToolsServiceBase):
             entries = self._vfs._parse_dir_contents(cos_prefix)
             if not entries:
                 return "（空目录）"
-            names = [e.name + "/" if e.type == "directory" else e.name for e in entries]
+            names = []
+            for e in entries:
+                name = e.name + "/" if e.type == "directory" else e.name
+                # 返回绝对路径
+                if dir and dir != "/":
+                    base = dir.rstrip("/")
+                else:
+                    base = ""
+                names.append(f"{base}/{name}" if base else f"/{name}")
             return "\n".join(names)
         except Exception as e:
             return f"Error: 列出失败: {e}"
 
-    @tool(description="删除 workspace 目录下的文件（禁止删除 agent/ 目录）", category="file")
+    @tool(description="删除文件（禁止删除 agent/ 目录）。path 用绝对路径（以 / 开头）。", category="file")
     def file_delete(self, path: str) -> str:
         """从 COS 删除文件，禁止删除 agent/ 目录"""
         if not self._check_write(path):
