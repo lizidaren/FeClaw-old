@@ -80,6 +80,8 @@ class FileOpsMixin(AgentToolsServiceBase):
                 return "（空目录）"
             names = []
             for e in entries:
+                if e.name == ".directory":
+                    continue
                 name = e.name + "/" if e.type == "directory" else e.name
                 # 返回绝对路径
                 if dir and dir != "/":
@@ -88,7 +90,7 @@ class FileOpsMixin(AgentToolsServiceBase):
                     base = ""
                 names.append(f"{base}/{name}" if base else f"/{name}")
 
-            # 在结果前提示当前工作路径和实际列出的绝对路径
+            # 在结果前提示正在列出的绝对路径
             cwd = self._vfs._cwd or ""
             if dir and not dir.startswith("/"):
                 actual_path = f"/{cwd}/{dir}".rstrip("/") if cwd else f"/{dir}".rstrip("/")
@@ -96,8 +98,7 @@ class FileOpsMixin(AgentToolsServiceBase):
                 actual_path = dir.rstrip("/")
             else:
                 actual_path = f"/{cwd}" if cwd else "/"
-            cwd_hint = f"【当前工作路径: /{cwd}】正在列出 {actual_path}/:\n"
-            return cwd_hint + "\n".join(names)
+            return f"【{actual_path}/】\n" + "\n".join(names)
         except Exception as e:
             return f"Error: 列出失败: {e}"
 
