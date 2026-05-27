@@ -487,8 +487,9 @@ class AIToolsMixin(AgentToolsServiceBase):
                 {"role": "user", "content": content}
             ]
         else:
-            # 无 system prompt：结果不是给用户看的，浪费 tokens，完全由主模型决定
+            # 极简 system prompt，仅让模型知道要做事，内容完全由主模型 task 决定
             messages = [
+                {"role": "system", "content": "按照用户要求完成任务，直接输出结果。"},
                 {"role": "user", "content": content}
             ]
 
