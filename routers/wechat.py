@@ -1777,41 +1777,38 @@ async def setup_message_handler():
             try:
                 from services.storage_service import StorageService
                 _store = StorageService()
-                _base = f"feclaw/agents/{agent_hash}/"
+                _base = f"feclaw/agents/{agent_hash}/workspace/agent/"
                 def _read_persona(key):
                     d = _store.get_file_content(_base + key)
                     return d.decode("utf-8", errors="replace").strip() if d else ""
 
-                _soul = _read_persona("agent/soul.md")
-                _identity = _read_persona("agent/identity.md")
-                _user_info = _read_persona("agent/user.md")
+                _soul = _read_persona("soul.md")
+                _identity = _read_persona("identity.md")
+                _user_info = _read_persona("user.md")
+                _memory = _read_persona("memory.md")
 
                 if _soul: persona_parts.append(f"【性格设定】\n{_soul[:500]}")
                 if _identity: persona_parts.append(f"【身份配置】\n{_identity[:500]}")
                 if _user_info: persona_parts.append(f"【用户信息】\n{_user_info[:500]}")
+                if _memory: persona_parts.append(f"【长期记忆】\n{_memory[:500]}")
             except Exception:
                 pass
 
             persona_section = "\n\n".join(persona_parts) if persona_parts else ""
 
             # 3. 构建打招呼专用系统提示词
-            greeting_system = (
-                "你是一个友好的AI助手，正在和用户开启一段新对话。\n\n"
-            )
+            greeting_system = ""
             if persona_section:
                 greeting_system += persona_section + "\n\n"
             greeting_system += (
-                "请用你的人设风格和性格，自然地跟用户打个招呼。\n\n"
-                "【规则】\n"
-                "- 轻快的打招呼，**核心是问候，不是续聊**\n"
-                "- 只说一句话，简短自然，不要列选项\n"
-                "- 老话题**轻轻提一下就好**，给用户两个选择：继续聊旧话题 or 聊点别的\n"
-                "  口吻像是「回来啦～要继续上次那个话题还是聊点别的？」\n"
-                "  ✅ 好例子：「哈喽～上次那道物理题想明白了没？或者想聊别的也行～」\n"
-                "  ✅ 好例子：「欢迎回来！要继续之前的话题还是有什么新想法？」\n"
-                "  ❌ 不要追着问、不要主导话题、不要像接着聊一样\n"
-                "- **不要调用任何重型工具**（web_search、spawn_subagent、image_generate等）\n"
-                "- 如果没有适合提的旧话题，只说一句轻松的招呼就好\n"
+                "用户开启了新会话，请以上述人设向用户打个招呼。\n\n"
+                "将人设中的性格、语气、说话风格完全代入，输出你的第一次问候。\n"
+                "不需要列方案或选项，简短一句即可。\n\n"
+                "【补充指引】\n"
+                "- 核心是问候，不是续聊\n"
+                "- 如果记得之前的事，可以轻松提及一句（顺带一提）\n"
+                "- 不要调用任何工具\n"
+                "- 不需要开场白或解释，直接说话\n"
             )
 
             if recent_context:
