@@ -4,7 +4,7 @@ Path utilities for VirtualFileSystem - COS 路径映射 + path 合法性检查
 import hashlib
 import os
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import List, Optional, Tuple
 
 
@@ -30,10 +30,12 @@ def parse_cos_date(date_str: str) -> float:
     """解析 COS 的 LastModified 时间字符串为 Unix epoch"""
     try:
         dt = datetime.strptime(date_str, "%Y-%m-%dT%H:%M:%S.%fZ")
+        dt = dt.replace(tzinfo=timezone.utc)
         return dt.timestamp()
     except Exception:
         try:
             dt = datetime.strptime(date_str, "%Y-%m-%dT%H:%M:%SZ")
+            dt = dt.replace(tzinfo=timezone.utc)
             return dt.timestamp()
         except Exception:
             return 0.0

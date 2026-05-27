@@ -825,8 +825,10 @@ class WeChatService:
                         if agent_hash:
                             from services.storage_service import StorageService
                             import uuid
+                            from datetime import datetime
                             storage = StorageService()
-                            filename = f"images/wechat_{uuid.uuid4().hex[:12]}.png"
+                            ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+                            filename = f"images/wechat_{ts}_{uuid.uuid4().hex[:4]}.png"
                             cos_key = f"feclaw/agents/{agent_hash}/workspace/{filename}"
                             
                             # 尝试从 CDN 下载
