@@ -79,6 +79,7 @@ class SessionToolsMixin(AgentToolsServiceBase):
         except Exception as e:
             return f"Error generating summary: {e}"
 
+    @tool(description="结束当前对话并保存会话记录", category="agent")
     def end_conversation(self, messages_json: str = None, summary: str = None) -> str:
         """
         结束当前会话，自动存档（无参数版本）
