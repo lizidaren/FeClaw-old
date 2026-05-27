@@ -1701,8 +1701,8 @@ async def setup_message_handler():
         finally:
             try:
                 db.close()
-            except Exception:
-                pass
+            except Exception as e:
+                logger.debug(f"db.close() failed in stream_ai_service cleanup: {e}")
 
     async def _generate_greeting_message(user_id: str, agent_hash: str = None) -> str:
         """

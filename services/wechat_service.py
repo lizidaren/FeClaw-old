@@ -722,7 +722,8 @@ class WeChatService:
         retry_count = 0
         max_retries = 3
 
-        while self._polling_running and next(iter(self._polling_running), None) and self._polling_running.get(next(iter(self._polling_running)), False):
+        first_key = next(iter(self._polling_running), None)
+        while first_key and self._polling_running.get(first_key, False):
             try:
                 data = await self.get_updates(base_info or self._current_base_info)
 
