@@ -1106,7 +1106,7 @@ async def setup_message_handler():
                             logger.info(f"[PERF] 4D cached for later ({len(_pre_desc)} chars)")
 
                         # 构造用户消息，带4D描述，直接走主模型
-                        _user_input = f'用户给你发送了一张图片，已保存到"{image_url}"。'
+                        _user_input = f'用户给你发送了一张图片，已保存到VFS路径"{image_url}"。'
                         if _pre_desc:
                             _user_input += f'\n\n图片概述：\n{_pre_desc}\n\n（此为预识别结果，供参考。如有疑问，请重新查看图片。）'
 
