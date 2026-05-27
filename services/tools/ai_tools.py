@@ -515,32 +515,22 @@ class AIToolsMixin(AgentToolsServiceBase):
             system_prompt = get_preset_role_prompt(preset_role)
             if not system_prompt:
                 return f"Error: Unknown preset_role '{preset_role}'. Available: code_review, data_analysis, content_creation, math_solver, debug_assistant, architecture"
+            messages = [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": content}
+            ]
         elif custom_system_prompt:
             if len(custom_system_prompt) > 2000:
                 return f"Error: custom_system_prompt 长度超过限制（最大 2000 字符，当前 {len(custom_system_prompt)} 字符）"
-            system_prompt = custom_system_prompt
+            messages = [
+                {"role": "system", "content": custom_system_prompt},
+                {"role": "user", "content": content}
+            ]
         else:
-            system_prompt = """你是一个 AI 助手。你会收到一个任务描述和可选的图片。
-
-你的任务：
-1. 分析收到的图片（如果有图片）
-2. 使用可用的工具来完成任务（如文件读取、网络搜索等）
-3. 根据任务描述，返回自然语言的处理结果
-
-注意：
-- 不要尝试保存文件或修改文件
-- 不要返回JSON或结构化数据（除非任务明确要求）
-- 只返回自然语言的文本分析结果
-
-示例输出格式：
-- 对于GGB请求："基于图片，我看到一个3D立方体。GGB命令：A=(0,0,0), B=(1,0,0), ..."
-- 对于解题请求："这道题是关于二次函数的... 第一步：..."
-- 对于任何视觉任务：返回发现结果的自然语言描述"""
-
-        messages = [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": content}
-        ]
+            # 无 system prompt：结果不是给用户看的，浪费 tokens，完全由主模型决定
+            messages = [
+                {"role": "user", "content": content}
+            ]
 
         _SUBAGENT_PROVIDER_MAP = {
             "doubao": "doubao",
