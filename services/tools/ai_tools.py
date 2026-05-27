@@ -152,45 +152,11 @@ class AIToolsMixin(AgentToolsServiceBase):
             logger.error(f"[image_generate] 生成失败: {e}")
             return f"Error: 图片生成失败: {e}"
 
-    # ========== 子Agent 角色列表 ==========
+    # ========== 子Agent 角色列表（已禁用 2026-05-27） ==========
 
-    @tool(description="列出所有可用的预置子Agent角色（代码审查、数据分析、内容创作等）", category="agent")
-    def list_subagent_roles(self) -> str:
-        """
-        列出所有可用的预置子Agent角色
-
-        Returns:
-            预置角色列表及其描述
-        """
-        from services.subagent_presets import PRESET_ROLES
-        if not PRESET_ROLES:
-            return "（无可用预置角色）"
-
-        lines = ["【可用的子Agent预置角色】\n"]
-        for name, info in PRESET_ROLES.items():
-            lines.append(f"• {name}")
-            lines.append(f"  名称：{info['name']}")
-            lines.append(f"  描述：{info['description']}\n")
-
-        lines.append("【使用方式】")
-        lines.append("spawn_subagent(")
-        lines.append('    model="qwen3.6-35b-a3b",  # 🔥 首选轻量模型')
-        lines.append('    reasoning_effort="off",')
-        lines.append('    task="你的任务描述",')
-        lines.append('    preset_role="角色名称"  # 使用预置角色')
-        lines.append(")")
-        lines.append("\n或自定义 system prompt：")
-        lines.append("spawn_subagent(")
-        lines.append('    model="qwen3.6-35b-a3b",  # 优先用轻量模型')
-        lines.append('    task="...",')
-        lines.append('    custom_system_prompt="自定义的系统提示词"')
-        lines.append(")")
-        lines.append("\n可选参数：")
-        lines.append('  timeout_seconds=60   # 超时时间（秒），默认600秒')
-        lines.append('  max_retries=1        # 重试次数，默认0')
-        lines.append('  include_stats=true   # 在结果中显示执行统计（耗时、模型等），默认false')
-
-        return "\n".join(lines)
+    # @tool(description="...", category="agent")
+    # def list_subagent_roles(self) -> str:
+    #     pass
 
     # ========== 模式切换 ==========
 
@@ -409,11 +375,11 @@ class AIToolsMixin(AgentToolsServiceBase):
         image_base64: Optional[str] = None,
         image_path: Optional[str] = None,
         custom_system_prompt: Optional[str] = None,
-        preset_role: Optional[str] = None,
         timeout_seconds: Optional[int] = None,
         max_retries: int = 0,
         include_stats: bool = False,
-        summarize_output: bool = False
+        summarize_output: bool = False,
+        preset_role: Optional[str] = None,  # 已弃用 2026-05-27
     ) -> str:
         """
         启动子Agent处理任务（支持视觉分析和通用任务）
@@ -425,7 +391,7 @@ class AIToolsMixin(AgentToolsServiceBase):
             image_base64: 图片Base64编码（可选）
             image_path: VFS图片路径（可选）
             custom_system_prompt: 自定义system prompt（可选）
-            preset_role: 预置角色名称（可选）
+            preset_role: 已弃用，保留兼容
             timeout_seconds: 超时时间（秒），默认 600 秒
             max_retries: 最大重试次数，默认 0
             include_stats: 是否在返回结果中包含执行统计信息，默认 False
@@ -457,8 +423,8 @@ class AIToolsMixin(AgentToolsServiceBase):
         start_time = time.time()
         call_id = f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{self.agent_hash}"
 
-        logger.info(f"[spawn_subagent] START - call_id={call_id}, model={model}, preset_role={preset_role}, timeout={actual_timeout}s")
-        logger.info(f"[spawn_subagent] START - model={model}, reasoning_effort={reasoning_effort}, preset_role={preset_role}")
+        logger.info(f"[spawn_subagent] START - call_id={call_id}, model={model}, timeout={actual_timeout}s")
+        logger.info(f"[spawn_subagent] START - model={model}, reasoning_effort={reasoning_effort}")
 
         debug_log_path = "/tmp/spawn_subagent_debug.txt"
         try:
@@ -511,7 +477,7 @@ class AIToolsMixin(AgentToolsServiceBase):
             content = task
 
         if preset_role:
-            pass  # preset_role 已禁用（2026-05-27），由主模型自然语言决定子任务
+            pass  # preset_role 已禁用
 
         if custom_system_prompt:
             if len(custom_system_prompt) > 2000:
@@ -611,7 +577,7 @@ class AIToolsMixin(AgentToolsServiceBase):
 **执行时间**: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}
 **Call ID**: {call_id}
 **模型**: {model}
-**角色**: {preset_role or 'default'}
+**角色**: default
 **耗时**: {elapsed_time:.1f}s
 **输出长度**: {len(result_content)} 字符
 
@@ -636,7 +602,7 @@ class AIToolsMixin(AgentToolsServiceBase):
                         formatted_summary = self._format_summary_output(summary, len(result_content), log_path)
 
                         if include_stats:
-                            stats_prefix = f"📊 执行统计: 耗时 {elapsed_time:.1f}s | 模型 {model} | 角色 {preset_role or 'default'} | 输出 {len(result_content)} 字符\n"
+                            stats_prefix = f"📊 执行统计: 耗时 {elapsed_time:.1f}s | 模型 {model} | 输出 {len(result_content)} 字符\n"
                             if model_recommendation_reason:
                                 stats_prefix += f"💡 模型推荐: {model_recommendation_reason}\n"
                             stats_prefix += "\n"
@@ -644,7 +610,7 @@ class AIToolsMixin(AgentToolsServiceBase):
                         return formatted_summary
 
                     if include_stats:
-                        stats_prefix = f"📊 执行统计: 耗时 {elapsed_time:.1f}s | 模型 {model} | 角色 {preset_role or 'default'} | 输出 {len(result_content)} 字符\n"
+                        stats_prefix = f"📊 执行统计: 耗时 {elapsed_time:.1f}s | 模型 {model} | 输出 {len(result_content)} 字符\n"
                         if model_recommendation_reason:
                             stats_prefix += f"💡 模型推荐: {model_recommendation_reason}\n"
                         stats_prefix += "\n"
