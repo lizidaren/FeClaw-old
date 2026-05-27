@@ -87,7 +87,17 @@ class FileOpsMixin(AgentToolsServiceBase):
                 else:
                     base = ""
                 names.append(f"{base}/{name}" if base else f"/{name}")
-            return "\n".join(names)
+
+            # 在结果前提示当前工作路径和实际列出的绝对路径
+            cwd = self._vfs._cwd or ""
+            if dir and not dir.startswith("/"):
+                actual_path = f"/{cwd}/{dir}".rstrip("/") if cwd else f"/{dir}".rstrip("/")
+            elif dir:
+                actual_path = dir.rstrip("/")
+            else:
+                actual_path = f"/{cwd}" if cwd else "/"
+            cwd_hint = f"【当前工作路径: /{cwd}】正在列出 {actual_path}/:\n"
+            return cwd_hint + "\n".join(names)
         except Exception as e:
             return f"Error: 列出失败: {e}"
 
