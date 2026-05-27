@@ -41,4 +41,4 @@ class EmbeddingService:
             return await self._vector_service.embed_batch(texts)
         except Exception as e:
             logger.error(f"[Embedding] embed_batch failed: {e}")
-            return [[] for _ in texts]
+            return [[0.0] * 1024 for _ in texts]

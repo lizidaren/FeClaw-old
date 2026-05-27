@@ -116,7 +116,7 @@ class WeChatService:
     @property
     def login_state(self) -> Dict[str, Any]:
         """公开属性：返回当前登录状态字典"""
-        return self._login_state
+        return self._login_state.copy()
 
     def reset_login_state(self):
         """重置登录状态为初始值"""
@@ -129,6 +129,7 @@ class WeChatService:
             "ilink_user_id": None,
             "base_url": None,
         }
+        self._current_base_info = {}
 
     async def _get_session(self, timeout_total: float = 40) -> aiohttp.ClientSession:
         """获取或创建 HTTP 会话（每次创建新的，避免 event loop 不兼容问题）"""
@@ -714,7 +715,7 @@ class WeChatService:
         retry_count = 0
         max_retries = 3
 
-        while self._polling_running.get(next(iter(self._polling_running)), False):
+        while self._polling_running and next(iter(self._polling_running), None) and self._polling_running.get(next(iter(self._polling_running)), False):
             try:
                 data = await self.get_updates(base_info or self._current_base_info)
 
@@ -962,10 +963,7 @@ class WeChatService:
             if isinstance(content, dict):
                 text_content = content.get("text") or ""
             else:
-                if isinstance(content, dict):
-                    text_content = content.get("text") or ""
-                else:
-                    text_content = str(content) if content is not None else ""
+                text_content = str(content) if content is not None else ""
 
             # Ensure all non-nullable fields have valid values
             # wx_openid is required but may be None in DB - use ilink_user_id as fallback
@@ -1142,6 +1140,7 @@ class WeChatService:
         base_info: Dict[str, Any] = None
     ) -> bool:
         """发送消息，超过 2000 字符时分片发送"""
+        text = text or ""
         # 微信消息长度限制：超过 2000 字符时分片
         MAX_LEN = 2000
         if text and len(text) > MAX_LEN:

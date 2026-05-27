@@ -379,7 +379,12 @@ class SandboxManager:
             self.vfs, self._fuse_mount_dir, 60,
             cos_prefix="feclaw/", agent_hash=self.agent_hash
         )
-        time.sleep(0.3)  # 等待 mount 完成
+        for _ in range(20):
+            if os.path.isdir(self._fuse_mount_dir):
+                break
+            time.sleep(0.05)
+        else:
+            logger.warning(f"FUSE mount directory {self._fuse_mount_dir} not ready after 1s")
 
         # 注册到全局注册表
         from services.vfs_fuse_daemon import register_sandbox_fuse

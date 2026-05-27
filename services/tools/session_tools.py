@@ -3,6 +3,7 @@ Agent 工具服务 - 对话会话工具
 包含会话存档、加载、搜索、摘要、意图分析等
 """
 
+import os
 import re
 import json
 import asyncio
@@ -267,9 +268,7 @@ class SessionToolsMixin(AgentToolsServiceBase):
 
 JSON："""
 
-        qwen_api_key = os.getenv("QWEN_API_KEY", "")
-        if not qwen_api_key:
-            qwen_api_key = "sk-350794ee23df4d5ebbb3c5c7f166d6fe"  # fallback
+        qwen_api_key = settings.QWEN_API_KEY or os.getenv("QWEN_API_KEY", "")
 
         quick_summary = ""
         value = "high"
@@ -695,10 +694,10 @@ JSON："""
         except Exception as e:
             return f"Error: 恢复会话失败: {e}"
 
-    @tool(description="搜索历史会话，根据关键词查找相关的会话记录", category="agent")
+    @tool(description="搜索历史会话，根据语义/向量相似度查找相关的会话记录（使用向量搜索）", category="agent")
     def search_sessions(self, query: str) -> str:
         """
-        搜索历史会话
+        搜索历史会话（语义向量搜索）
 
         Args:
             query: 搜索关键词，可以是话题、摘要内容等
@@ -707,11 +706,68 @@ JSON："""
             匹配到的会话列表
         """
         from models.database import ConversationSession, SessionLocal
+        from services.vector_search_service import VectorSearchService
+        import asyncio
 
         if not query or len(query.strip()) < 2:
             return "Error: 搜索关键词至少需要2个字符"
 
         query = query.strip()
+
+        try:
+            vs = VectorSearchService(agent_hash=self.agent_hash)
+            try:
+                results = asyncio.run(vs.search(query, top_k=10))
+            except RuntimeError:
+                loop = asyncio.get_event_loop()
+                results = loop.run_until_complete(vs.search(query, top_k=10))
+        except Exception as e:
+            logger.warning(f"[search_sessions] Vector search failed, falling back to SQL LIKE: {e}")
+            results = []
+
+        if results:
+            # Filter to only conv results that have a session_id in metadata
+            session_ids = []
+            metadata_map = {}
+            for r in results:
+                meta = r.get("metadata", {})
+                if meta and meta.get("session_id"):
+                    sid = meta["session_id"]
+                    if sid not in session_ids:
+                        session_ids.append(sid)
+                        metadata_map[sid] = {"score": r.get("score", 0), "summary": meta.get("summary", "")}
+
+            if session_ids:
+                db = SessionLocal()
+                try:
+                    sessions = db.query(ConversationSession).filter(
+                        ConversationSession.session_id.in_(session_ids),
+                        ConversationSession.user_id == int(self.user_id),
+                    ).all()
+
+                    # Sort by vector search score (maintain the order from search results)
+                    session_map = {s.session_id: s for s in sessions}
+                    ordered = [(sid, metadata_map[sid]) for sid in session_ids if sid in session_map]
+
+                    if ordered:
+                        result = f"找到 {len(ordered)} 个相关会话（语义搜索）：\n\n"
+                        for sid, meta in ordered:
+                            s = session_map[sid]
+                            date = s.updated_at.strftime('%Y-%m-%d %H:%M') if s.updated_at else '未知'
+                            topic = s.topic or '未分类'
+                            summary = s.summary[:60] + "..." if s.summary and len(s.summary) > 60 else (s.summary or '无摘要')
+                            result += f"━━━━━━━━━━━━━━━━━━━━\n"
+                            result += f"ID: {s.session_id}\n"
+                            result += f"话题: {topic} | 日期: {date}\n"
+                            result += f"摘要: {summary}\n"
+                            result += f"消息数: {s.message_count or 0}\n"
+
+                        result += "\n输入 load_conversation(session_id='xxx') 可以加载指定会话"
+                        return result
+                finally:
+                    db.close()
+
+        # Fallback: SQL LIKE search
         db = SessionLocal()
         try:
             sessions = db.query(ConversationSession).filter(
@@ -727,7 +783,7 @@ JSON："""
             if not sessions:
                 return f"没有找到包含 '{query}' 的会话"
 
-            result = f"找到 {len(sessions)} 个相关会话：\n\n"
+            result = f"找到 {len(sessions)} 个相关会话（关键词匹配）：\n\n"
             for s in sessions:
                 date = s.updated_at.strftime('%Y-%m-%d %H:%M') if s.updated_at else '未知'
                 topic = s.topic or '未分类'

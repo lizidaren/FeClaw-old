@@ -477,7 +477,7 @@ class ChatService:
             self.context.history = compactor.l2_shear(self.context.history)
             self.context.history = compactor.l3_micro_compact(self.context.history)
             total_est = sum(
-                len(msg.get("content", "")) / 2
+                estimate_tokens(msg.get("content", ""))
                 for msg in self.context.history
             )
             if total_est > 80000:

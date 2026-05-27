@@ -78,7 +78,7 @@ def compact_messages(messages: List[Dict], max_pairs: int = MAX_HISTORY_MESSAGES
             else:
                 early_messages.append(m)
         else:  # assistant
-            if remaining_users > 0 or len(recent_messages) > 0 and recent_messages[-1]["role"] == "assistant":
+            if remaining_users > 0 or (len(recent_messages) > 0 and recent_messages[-1]["role"] == "assistant"):
                 # 如果 recent_messages 最后是 assistant，直接追加；否则是新配对的 assistant
                 if recent_messages and recent_messages[-1]["role"] == "assistant":
                     recent_messages.append(m)
@@ -156,7 +156,7 @@ def _summarize_messages(messages: List[Dict]) -> str:
             except Exception as e:
                 error_holder[0] = e
 
-        t = threading.Thread(target=call_llm)
+        t = threading.Thread(target=call_llm, daemon=True)
         t.start()
         t.join(timeout=10)
 
@@ -683,6 +683,7 @@ async def setup_message_handler():
     # 纯图片（无文字）缓存：user_id → {"path": ..., "desc": ...}
     # 图片先到时缓存3D描述，等用户文字来了再注入
     _PENDING_IMAGE_CACHE: Dict[str, dict] = {}
+    _PENDING_IMAGE_LOCK = threading.Lock()
 
     async def handle_wechat_message(msg: dict):
         """处理微信消息"""
@@ -1044,7 +1045,8 @@ async def setup_message_handler():
                         except Exception:
                             pass
 
-                        _PENDING_IMAGE_CACHE[from_user_id] = {
+                        with _PENDING_IMAGE_LOCK:
+                            _PENDING_IMAGE_CACHE[from_user_id] = {
                             "path": image_url,
                             "desc": None  # 预识别完成后回填
                         }
@@ -1073,7 +1075,8 @@ async def setup_message_handler():
                             try:
                                 _pre_desc = await asyncio.wait_for(_pre_task, timeout=15.0)
                                 if _pre_desc:
-                                    _PENDING_IMAGE_CACHE[from_user_id]["desc"] = _pre_desc
+                                    with _PENDING_IMAGE_LOCK:
+                                        _PENDING_IMAGE_CACHE[from_user_id]["desc"] = _pre_desc
                                     _dim = "4D" if not _sr_enabled else "3D"
                                     logger.info(f"[PERF] {_dim} cached for later ({len(_pre_desc)} chars)")
                             except Exception:
@@ -1249,11 +1252,9 @@ async def setup_message_handler():
             )
             logger.info(f"[WeChat] Sent single message #{msg_count}")
 
+        db = None
         try:
             logger.info(f"[WeChat] stream_ai_service: starting for user {user_id}")
-
-            # end_conversation 检测标记
-            _end_conversation_done = False
 
             # 积分检查和扣减
             try:
@@ -1482,8 +1483,12 @@ async def setup_message_handler():
                 user_content = user_input
 
             # 检查是否有缓存的图片信息（纯图片先到，用户后打字）
-            if _PENDING_IMAGE_CACHE.get(to_user_id):
-                cached = _PENDING_IMAGE_CACHE.pop(to_user_id)
+            with _PENDING_IMAGE_LOCK:
+                if _PENDING_IMAGE_CACHE.get(to_user_id):
+                    cached = _PENDING_IMAGE_CACHE.pop(to_user_id)
+                else:
+                    cached = None
+            if cached:
                 img_info = f'用户之前发了一张图片，已保存到"{cached["path"]}"。'
                 if cached["desc"]:
                     img_info += f'\n图片概述: {cached["desc"]}'
@@ -1673,20 +1678,6 @@ async def setup_message_handler():
                 logger.debug(f"[WeChat] stream_ai_service: streaming loop completed for user {user_id}")
                 logger.info(f"[WeChat] stream_ai_service: completed for user {user_id}, total messages: {msg_count}")
                 logger.info(f"[PERF] stream_ai_service: llm_generation ({_time.time()-_llm_start:.1f}s)")
-
-                # end_conversation 成功拦截 → 发干净问候
-                if _end_conversation_done:
-                    try:
-                        greeting = await _generate_greeting_message(str(user_id), agent_hash)
-                        if greeting:
-                            await wechat_service.send_message(
-                                to_user_id=to_user_id,
-                                text=greeting,
-                                context_token=context_token
-                            )
-                            logger.info(f"[WeChat] Sent new-session greeting ({len(greeting)} chars)")
-                    except Exception as e:
-                        logger.warning(f"[WeChat] Failed to send new-session greeting: {e}")
             except Exception as e:
                 logger.debug(f"[WeChat] stream_ai_service: error during streaming loop for user {user_id}: {e}")
                 logger.debug(f"[WeChat] stream_ai_service: traceback:\n{traceback.format_exc()}")
@@ -1706,11 +1697,10 @@ async def setup_message_handler():
                 context_token=context_token
             )
         finally:
-            if "db" in locals() or "db" in dir():
-                try:
-                    db.close()
-                except Exception:
-                    logger.debug("db.close() failed in stream_ai_service cleanup")
+            try:
+                db.close()
+            except Exception:
+                pass
 
     async def _generate_greeting_message(user_id: str, agent_hash: str = None) -> str:
         """

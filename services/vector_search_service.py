@@ -64,6 +64,12 @@ class VectorSearchService:
         if cls._dns_patched:
             return
 
+        # Only needed on WSL — skip on native Linux/macOS
+        import platform
+        if "microsoft" not in platform.uname().release.lower():
+            cls._dns_patched = True
+            return
+
         original_getaddrinfo = socket.getaddrinfo
 
         @functools.wraps(original_getaddrinfo)
