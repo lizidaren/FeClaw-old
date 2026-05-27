@@ -1706,61 +1706,125 @@ async def setup_message_handler():
 
     async def _generate_greeting_message(user_id: str, agent_hash: str = None) -> str:
         """
-        为已初始化的用户生成打招呼消息（干净上下文，无历史）
-        
-        Args:
-            user_id: 内部用户ID
-            agent_hash: Agent hash（用于读取正确的 VFS 路径）
+        用 Agent 主模型生成打招呼消息（含历史会话上下文）
+
+        不走 SR，禁用重型工具（web_search, spawn_subagent 等）
+        注入最近会话摘要，让 Agent 可以自然承接之前的话题。
         """
+        if not agent_hash:
+            try:
+                from models.database import WeChatBinding
+                from models.database import SessionLocal
+                _db = SessionLocal()
+                try:
+                    _b = _db.query(WeChatBinding).filter(
+                        WeChatBinding.user_id == int(user_id),
+                        WeChatBinding.status == "active"
+                    ).order_by(WeChatBinding.id.desc()).first()
+                    if _b and _b.agent_hash:
+                        agent_hash = _b.agent_hash
+                finally:
+                    _db.close()
+            except Exception:
+                pass
+
+        if not agent_hash:
+            return ""
+
         try:
-            from services.storage_service import StorageService
-            store = StorageService()
-            base_prefix = f"agents/{agent_hash}/" if agent_hash else f"user_workspaces/{user_id}/"
+            from services.agent_service import AgentService
+            from services.agent_executor import AgentExecutor
 
-            # get_file_content 需要完整 COS key（含 prefix）
-            _cos_prefix = "feclaw/"
+            # 1. 读取最近会话摘要（从 conv 向量索引 或 DB）
+            recent_context = ""
+            try:
+                from services.vector_search_service import VectorSearchService
+                from models.database import SessionLocal, ConversationSession
+                _vs = VectorSearchService(agent_hash=agent_hash)
+                _vec_results = await _vs.search("", index=f"idx-{agent_hash}-conv", top_k=5)
+                if _vec_results:
+                    summaries = []
+                    for r in _vec_results:
+                        meta = r.get("metadata", {})
+                        sid = meta.get("session_id")
+                        text = meta.get("text", meta.get("summary", ""))[:200]
+                        if sid and text:
+                            summaries.append(f"- 会话 {sid[:8]}: {text}")
+                    if summaries:
+                        recent_context = "\n".join(summaries[:3])
+            except Exception:
+                # 向量搜索失败时尝试 DB 直接查询
+                try:
+                    _db2 = SessionLocal()
+                    try:
+                        _recent = _db2.query(ConversationSession).filter(
+                            ConversationSession.agent_hash == agent_hash
+                        ).order_by(ConversationSession.updated_at.desc()).limit(3).all()
+                        if _recent:
+                            summaries = []
+                            for s in _recent:
+                                if s.summary and s.summary not in ("生成中...", ""):
+                                    summaries.append(f"- {s.topic or '话题'}: {s.summary[:200]}")
+                            if summaries:
+                                recent_context = "\n".join(summaries)
+                    finally:
+                        _db2.close()
+                except Exception:
+                    pass
 
-            def _read_file(key):
-                data = store.get_file_content(f"{_cos_prefix}{base_prefix}{key}")
-                return data.decode('utf-8') if data else ""
-
-            # 读取记忆文件 + 人格设定
-            memory = _read_file("agent/memory.md") or ""
-            if len(memory) > 500:
-                memory = memory[:500] + "...(截断)"
-            soul = _read_file("agent/soul.md") or ""
-            identity = _read_file("agent/identity.md") or ""
-            user_info = _read_file("agent/user.md") or ""
-
-            parts = []
-            if soul: parts.append(f"【性格设定】\n{soul.strip()[:300]}")
-            if identity: parts.append(f"【身份配置】\n{identity.strip()[:300]}")
-            if memory: parts.append(f"【近期记忆】\n{memory}")
-            if user_info: parts.append(f"【用户信息】\n{user_info.strip()[:300]}")
-
-            system_prompt = "\n\n".join(parts) if parts else "你是一个友好的AI助手。"
-
-            greeting_prompt = (
-                f"{system_prompt}\n\n"
-                f"用户开启了新会话。请以你的人设风格向用户打招呼，仅说一句话，不要提供其他选项或重复。"
+            # 2. 构建打招呼专用系统提示词
+            greeting_system = (
+                "你是一个友好的AI助手，正在和用户开启一段新对话。\n\n"
+                "请用你的人设风格和性格，自然地跟用户打个招呼。\n\n"
+                "【规则】\n"
+                "- 只说一句话，简短自然，不要列选项\n"
+                "- 如果你最近和用户交流过（见下方历史），可以提及之前的话题来承接\n"
+                "  例如「上次那道物理题想明白了吗？」或「要继续之前没整理完的错题吗？」\n"
+                "- **不要调用任何重型工具**（web_search、spawn_subagent、image_generate等）\n"
+                "- 如果用户没有特殊要求，直接打个招呼就可以了\n"
             )
 
-            messages = [{"role": "system", "content": greeting_prompt}]
+            if recent_context:
+                greeting_system += f"\n【用户最近几次会话摘要】\n{recent_context}\n\n你可以参考这些来打招呼，也可忽略。"
 
-            from services.llm_service import llm_service
+            # 3. 创建 Agent 执行器，禁用重型工具 + 跳过 SR
+            from services.agent_tools_service import AgentToolsService
+            _tools = AgentToolsService(agent_hash)
+            _executor = AgentExecutor(
+                agent_hash,
+                _tools,
+                blocked_tools=["web_search", "spawn_subagent", "image_generate",
+                               "generate_image", "text_summarize", "text_translate",
+                               "file_write", "file_delete", "edit", "bash",
+                               "create_share_link", "generate_totp", "switch_mode",
+                               "end_conversation", "list_conversations", "load_conversation",
+                               "search_sessions", "auto_suggest_session", "generate_summary"]
+            )
+            _executor._skip_smart_router = True
+
+            # 4. 调用 chat_with_tools（仅对话，不流式 — 收集完整结果）
+            _messages = [
+                {"role": "system", "content": greeting_system},
+                {"role": "user", "content": "你好！开启新会话。"}
+            ]
+
             full_response = ""
-            logger.warning(f"[WeChat] Greeting LLM request system prompt (200 chars): {greeting_prompt[:200]}")
-            async for chunk in llm_service.chat(
-                messages=[{"role": "system", "content": greeting_prompt}],
-                provider="deepseek",
-                model="deepseek-v4-flash",
-                stream=False,
-                request_type="wechat_greeting",
-                disable_thinking=True,
-            ):
-                full_response += chunk
+            async for step in _executor.chat_with_tools(_messages):
+                if step.step_type == "final":
+                    full_response = step.content
+                    break
+                elif step.step_type == "token":
+                    full_response += step.content
+                elif step.step_type in ("tool_call", "pre_tool", "tool_result"):
+                    # 打招呼时不应有工具调用 — 如有则忽略
+                    logger.warning(f"[WeChat] Greeting triggered unexpected tool call: {step.content[:100]}")
+                    continue
 
-            return full_response.strip()
+            if full_response and len(full_response.strip()) > 5:
+                return full_response.strip()
+
+            logger.warning("[WeChat] Greeting returned empty or too short, using fallback")
+            return ""
 
         except Exception as e:
             logger.error(f"[WeChat] Greeting generation error: {e}")
