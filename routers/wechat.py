@@ -1010,13 +1010,55 @@ async def setup_message_handler():
                         pass
 
                     if _has_recent_context:
-                        # 有上下文→代入图片继续对话（不走缓存）
+                        # 有上下文→尝试获取/生成图片描述
+                        if not image_desc and image_url:
+                            # 没有预识别结果 → 从已保存路径读图跑 4D/3D
+                            try:
+                                from config import settings
+                                from services.storage_service import StorageService
+                                _storage = StorageService()
+                                _rel = image_url.lstrip("/")
+                                _cos_key = f"{settings.TENCENT_COS_PREFIX}agents/{binding.agent_hash}/workspace/{_rel}"
+                                _img_data = _storage.get_file_content(_cos_key)
+                                if _img_data:
+                                    _sr_on = False
+                                    try:
+                                        from models.database import AgentProfile, SessionLocal
+                                        _sdb = SessionLocal()
+                                        try:
+                                            _ap = _sdb.query(AgentProfile).filter(
+                                                AgentProfile.hash == binding.agent_hash
+                                            ).first()
+                                            if _ap:
+                                                _sr_on = _ap.sr_enabled
+                                        finally:
+                                            _sdb.close()
+                                    except Exception:
+                                        pass
+                                    if not _sr_on:
+                                        from services.image_describer import describe_image_4d
+                                        _pre_desc = await asyncio.wait_for(
+                                            describe_image_4d(_img_data, timeout=15.0), timeout=15.0
+                                        )
+                                        if _pre_desc:
+                                            image_desc = _pre_desc
+                                            logger.info(f"[PERF] 4D on-the-fly for ctx image ({len(_pre_desc)} chars)")
+                                    else:
+                                        from services.image_describer import describe_image
+                                        _pre_desc = await asyncio.wait_for(
+                                            describe_image(_img_data, timeout=15.0), timeout=15.0
+                                        )
+                                        if _pre_desc:
+                                            image_desc = _pre_desc
+                            except Exception:
+                                pass
+
                         user_input = (
                             f'用户给你发送了一张图片，已保存到"{image_url}"。\n'
                             + (f'图片概述: {image_desc}\n\n' if image_desc else '')
                             + "（以上为预识别描述，供参考）"
                         )
-                        logger.warning(f"[WeChat] Image with context, passing to LLM: {_has_recent_context}")
+                        logger.warning(f"[WeChat] Image with context, passing to LLM: desc={len(image_desc or '')} chars")
                     else:
                         # 无上下文→缓存，预识别 + 回复并行
                         # SR ON: 3D + SR 并行；SR OFF: 等待4D → 主模型
