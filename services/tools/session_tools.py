@@ -130,8 +130,36 @@ class SessionToolsMixin(AgentToolsServiceBase):
             except json.JSONDecodeError:
                 return "Error: messages_json 不是有效的JSON格式"
 
+            # 跳过纯"开启新会话"的无意义会话（只有用户指令 + Agent 打招呼）
+            _skip_trivial = False
+            if len(messages) <= 3:
+                _trivial_commands = {"开启新会话", "新对话", "新会话", "重新开始", "结束对话", "结束会话", "你好！开启新会话。"}
+                _non_trivial = [m for m in messages if m.get("content", "").strip() not in _trivial_commands]
+                if not _non_trivial:
+                    _skip_trivial = True
+                    logger.info(f"[AgentTools] Skipping trivial session (only new-console command + greeting)")
+
             import uuid
             session_id = str(uuid.uuid4())[:16]
+
+            if _skip_trivial:
+                # 仍清理微信消息记录，不创建 ConversationSession
+                db = SessionLocal()
+                try:
+                    binding = WeChatService().get_binding_by_user(int(self.user_id))
+                    if binding:
+                        db_binding = db.query(WeChatBinding).filter(WeChatBinding.id == binding.id).first()
+                        if db_binding:
+                            db_binding.session_reset_at = datetime.utcnow()
+                        deleted_count = db.query(WeChatMessage).filter(
+                            WeChatMessage.binding_id == binding.id,
+                            WeChatMessage.agent_hash == self.agent_hash
+                        ).delete()
+                        logger.info(f"[AgentTools] Cleared {deleted_count} WeChatMessage records (trivial session)")
+                    db.commit()
+                finally:
+                    db.close()
+                return "会话已重置（无内容，未保存）"
 
             if not summary:
                 summary = "生成中..."
