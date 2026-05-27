@@ -44,14 +44,14 @@ class Settings(BaseSettings):
     DOUBAO_API_KEY: str = ""
     QWEN_API_KEY: str = ""
     DEFAULT_LLM_PROVIDER: str = "zhipuai"
-    DEFAULT_LLM_MODEL: str = "glm-4"
+    DEFAULT_LLM_MODEL: str = "glm-4.7"
     DEFAULT_FORMATTING_PROVIDER: str = "deepseek"
 
     # Agent 模型配置
     AGENT_LLM_PROVIDER: str = "deepseek"
     AGENT_LLM_MODEL: str = "deepseek-chat"
     AGENT_LLM_REASONING_EFFORT: str = "off"  # "off" | "high" | "max"（仅 deepseek 有效）
-    DEFAULT_RECOGNITION_MODEL: str = "glm-4v-flash"
+    DEFAULT_RECOGNITION_MODEL: str = "glm-4.6v"
 
     # OAuth Client 配置（FeClaw 作为 OAuth Client 接入 FirstEntrancePlatform）
     OAUTH_PROVIDER_URL: str = "https://platform.firstentrance.lizidaren.cn"
