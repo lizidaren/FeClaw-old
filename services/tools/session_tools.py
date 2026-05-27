@@ -130,14 +130,15 @@ class SessionToolsMixin(AgentToolsServiceBase):
             except json.JSONDecodeError:
                 return "Error: messages_json 不是有效的JSON格式"
 
-            # 跳过纯"开启新会话"的无意义会话（只有用户指令 + Agent 打招呼）
+            # 跳过纯"开启新会话"的无意义会话（用户只发了新会话指令，Assistant 回复随意）
             _skip_trivial = False
-            if len(messages) <= 3:
+            _user_msgs = [m for m in messages if m.get("role") == "user"]
+            if len(_user_msgs) == 1:
                 _trivial_commands = {"开启新会话", "新对话", "新会话", "重新开始", "结束对话", "结束会话", "你好！开启新会话。"}
-                _non_trivial = [m for m in messages if m.get("content", "").strip() not in _trivial_commands]
-                if not _non_trivial:
+                _user_text = _user_msgs[0].get("content", "").strip()
+                if _user_text in _trivial_commands:
                     _skip_trivial = True
-                    logger.info(f"[AgentTools] Skipping trivial session (only new-console command + greeting)")
+                    logger.info(f"[AgentTools] Skipping trivial session (user only sent new-conversation command)")
 
             import uuid
             session_id = str(uuid.uuid4())[:16]
