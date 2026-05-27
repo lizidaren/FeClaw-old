@@ -1200,7 +1200,11 @@ class VirtualFileSystem:
 
             # 异步触发向量化（非阻塞，不干扰写入流程）
             if self._should_vectorize(path, append):
-                asyncio.create_task(self._async_index_file(path))
+                try:
+                    asyncio.get_running_loop()
+                    asyncio.create_task(self._async_index_file(path))
+                except RuntimeError:
+                    pass  # 无事件循环（同步上下文），跳过本次向量化
 
             return f"OK: 已写入 {len(content)} 字符到 {path}"
 
@@ -1696,9 +1700,9 @@ class VirtualFileSystem:
             # 异步触发向量化（非阻塞，不干扰写入流程）
             if self._should_vectorize(dst):
                 try:
-                    import asyncio
+                    asyncio.get_running_loop()
                     asyncio.create_task(self._async_index_file(dst))
-                except Exception:
+                except RuntimeError:
                     pass
 
             # 检测图片文件，提供更详细的输出
