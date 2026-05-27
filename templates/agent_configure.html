@@ -1836,14 +1836,10 @@
             localStorage.removeItem(getChatStorageKey());
             localStorage.removeItem(getChatStorageKey() + '_edits');
             localStorage.removeItem(getChatStorageKey() + '_log');
-            localStorage.removeItem(STORAGE_EDITOR_KEY);
             messages.length = 0;
             pendingEdits.length = 0;
             renderLog.length = 0;
             document.getElementById('chatMessages').innerHTML = '';
-            ['soulInput', 'identityInput', 'userInput'].forEach(id => {
-                document.getElementById(id).value = '';
-            });
             updateCounts();
             welcomeShown = false;
             showWelcomeMessage();
