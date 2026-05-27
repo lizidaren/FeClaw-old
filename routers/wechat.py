@@ -1772,9 +1772,35 @@ async def setup_message_handler():
                 except Exception:
                     pass
 
-            # 2. 构建打招呼专用系统提示词
+            # 2. 读取人设文件
+            persona_parts = []
+            try:
+                from services.storage_service import StorageService
+                _store = StorageService()
+                _base = f"feclaw/agents/{agent_hash}/"
+                def _read_persona(key):
+                    d = _store.get_file_content(_base + key)
+                    return d.decode("utf-8", errors="replace").strip() if d else ""
+
+                _soul = _read_persona("agent/soul.md")
+                _identity = _read_persona("agent/identity.md")
+                _user_info = _read_persona("agent/user.md")
+
+                if _soul: persona_parts.append(f"【性格设定】\n{_soul[:500]}")
+                if _identity: persona_parts.append(f"【身份配置】\n{_identity[:500]}")
+                if _user_info: persona_parts.append(f"【用户信息】\n{_user_info[:500]}")
+            except Exception:
+                pass
+
+            persona_section = "\n\n".join(persona_parts) if persona_parts else ""
+
+            # 3. 构建打招呼专用系统提示词
             greeting_system = (
                 "你是一个友好的AI助手，正在和用户开启一段新对话。\n\n"
+            )
+            if persona_section:
+                greeting_system += persona_section + "\n\n"
+            greeting_system += (
                 "请用你的人设风格和性格，自然地跟用户打个招呼。\n\n"
                 "【规则】\n"
                 "- 只说一句话，简短自然，不要列选项\n"
