@@ -1212,6 +1212,11 @@ class VirtualFileSystem:
         """判断文件是否应自动向量化"""
         if append:
             return False  # 追加操作暂不触发
+        # 排除 Agent 基础配置文件（人设/引导，不是知识库）
+        _blacklist = {"soul.md", "identity.md", "user.md", "memory.md", "BOOTSTRAP.md"}
+        basename = os.path.basename(path)
+        if basename in _blacklist:
+            return False
         ext = os.path.splitext(path)[1].lower()
         return ext in (".md", ".txt")
 
