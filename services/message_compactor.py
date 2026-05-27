@@ -19,7 +19,7 @@ import logging
 import re
 import unicodedata
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, List, Optional
 
 from services.llm_service import llm_service
 
@@ -362,12 +362,47 @@ class MessageCompactor:
         if not isinstance(content, str):
             return str(content) if content else ""
 
+        # 提取图片路径标注（关键元数据，不可丢失）
+        image_path_matches = self._extract_image_paths(content)
+
         # 截断到 200 字符，保留核心意图
         if len(content) <= 200:
-            return content
+            result = content
+        else:
+            # 提取前 150 字符 + "...[意图摘要]"
+            result = content[:150] + "...[意图摘要]"
 
-        # 提取前 150 字符 + "...[摘要]"
-        return content[:150] + "...[意图摘要]"
+        # 如果原始消息包含图片路径但截断后丢失了，追加回来
+        if image_path_matches:
+            for p in image_path_matches:
+                if p not in result:
+                    # 在截断消息末尾追加图片路径信息
+                    truncated = result.rstrip()
+                    if truncated.endswith("...[意图摘要]"):
+                        result = truncated[:-7] + f"（图片路径: {p})...[意图摘要]"
+                    else:
+                        result = truncated + f"（图片路径: {p})"
+
+        return result
+
+    @staticmethod
+    def _extract_image_paths(content: str) -> List[str]:
+        """从内容中提取图片 VFS 路径"""
+        import re
+        paths = []
+        seen = set()
+        patterns = [
+            r'图片路径[：:]\s*(/workspace/images/\S+?\.(?:png|jpg|jpeg|gif|webp|bmp))',
+            r'已保存到"?(/workspace/images/\S+?\.(?:png|jpg|jpeg|gif|webp|bmp))"?',
+            r'已保存到VFS路径"?(/workspace/images/\S+?\.(?:png|jpg|jpeg|gif|webp|bmp))"?',
+        ]
+        for pat in patterns:
+            for m in re.finditer(pat, content):
+                p = m.group(1)
+                if p not in seen:
+                    seen.add(p)
+                    paths.append(p)
+        return paths
 
     def _extract_assistant_summary(self, content: str) -> str:
         """提取 assistant 消息的关键结论"""
@@ -508,6 +543,7 @@ class MessageCompactor:
         - 用户意图
         - 工具调用名称
         - 工具调用结果（关键部分）
+        - 图片路径（关键元数据）
         """
         if not group:
             return {"role": "system", "content": "【空消息组】"}
@@ -517,6 +553,7 @@ class MessageCompactor:
         tool_calls = []
         tool_results = []
         assistant_summary = ""
+        all_image_paths = []  # 收集该组中所有图片路径
 
         for msg in group:
             role = msg.get("role", "")
@@ -525,6 +562,11 @@ class MessageCompactor:
 
             if role == "user":
                 user_intent = self._extract_user_intent(content)
+                # 收集图片路径
+                img_paths = self._extract_image_paths(content)
+                for p in img_paths:
+                    if p not in all_image_paths:
+                        all_image_paths.append(p)
 
             elif role == "tool":
                 if tool_name:
@@ -539,6 +581,9 @@ class MessageCompactor:
 
         if user_intent:
             summary_parts.append(f"用户: {user_intent}")
+
+        if all_image_paths:
+            summary_parts.append(f"图片: {', '.join(all_image_paths)}")
 
         if tool_calls:
             summary_parts.append(f"工具: {', '.join(tool_calls)}")

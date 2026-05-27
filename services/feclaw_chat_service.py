@@ -163,6 +163,7 @@ class FeClawChatService:
                 prefix_parts = [
                     "\n【用户上传图片】",
                     f"图片路径: {vfs_path}",
+                    "⚠️ 后续任何工具调用中如需引用此图片，必须使用上述「图片路径」的值，不得使用其他路径或自己构造路径（如 current_image.png 等）。",
                 ]
                 if image_desc:
                     prefix_parts.append(f"图片概述: {image_desc}")

@@ -939,8 +939,8 @@ async def setup_message_handler():
                                             user_input = (
                                                 f'用户给你发送了一张图片，已保存到"{vfs_path}"。\n'
                                                 + (f'图片概述: {image_desc}\n\n' if image_desc else '')
-                                                + '（以上为预识别描述，供参考）'
-                                                + '若仅为根据图片信息进行检索，则无需额外处理。）'
+                                                + '（以上为预识别描述，供参考）\n'
+                                                + '⚠️ 后续任何工具调用中如需引用此图片，必须使用上述路径的值，不得使用其他路径或自己构造路径（如 current_image.png 等）。'
                                             )
                                             logger.debug(f"[WeChat] Image saved to VFS: {vfs_path}")
                                             # 更新数据库中的消息内容（使用同样格式）
@@ -1056,7 +1056,8 @@ async def setup_message_handler():
                         user_input = (
                             f'用户给你发送了一张图片，已保存到"{image_url}"。\n'
                             + (f'图片概述: {image_desc}\n\n' if image_desc else '')
-                            + "（以上为预识别描述，供参考）"
+                            + "（以上为预识别描述，供参考）\n"
+                            + "⚠️ 后续任何工具调用中如需引用此图片，必须使用上述路径的值，不得使用其他路径或自己构造路径（如 current_image.png 等）。"
                         )
                         logger.warning(f"[WeChat] Image with context, passing to LLM: desc={len(image_desc or '')} chars")
                     else:
@@ -1148,7 +1149,7 @@ async def setup_message_handler():
                             logger.info(f"[PERF] 4D cached for later ({len(_pre_desc)} chars)")
 
                         # 构造用户消息，带4D描述，直接走主模型
-                        _user_input = f'用户给你发送了一张图片，已保存到VFS路径"{image_url}"。'
+                        _user_input = f'用户给你发送了一张图片，已保存到VFS路径"{image_url}"。\n⚠️ 后续任何工具调用中如需引用此图片，必须使用上述路径的值，不得使用其他路径或自己构造路径（如 current_image.png 等）。'
                         if _pre_desc:
                             _user_input += f'\n\n图片概述：\n{_pre_desc}\n\n（此为预识别结果，供参考。如有疑问，请重新查看图片。）'
 
@@ -1520,7 +1521,7 @@ async def setup_message_handler():
                         user_content = user_input
                     else:
                         # 需要构建 prefix
-                        prefix = f'用户给你发送了一张图片，已保存到"{vfs_path}"。用户可能有后续文字说明，无需额外等待。'
+                        prefix = f'用户给你发送了一张图片，已保存到"{vfs_path}"。\n⚠️ 后续任何工具调用中如需引用此图片，必须使用上述路径的值，不得使用其他路径或自己构造路径（如 current_image.png 等）。\n用户可能有后续文字说明，无需额外等待。'
                         if user_input:
                             user_content = prefix + "\n\n用户消息：" + user_input
                         else:
@@ -1531,7 +1532,7 @@ async def setup_message_handler():
                 
                     if vfs_path:
                         # 告诉Agent图片已保存的路径
-                        prefix = f'用户给你发送了一张图片，已保存到"{vfs_path}"。\n用户可能有后续文字说明，无需额外等待。'
+                        prefix = f'用户给你发送了一张图片，已保存到"{vfs_path}"。\n⚠️ 后续任何工具调用中如需引用此图片，必须使用上述路径的值，不得使用其他路径或自己构造路径（如 current_image.png 等）。\n用户可能有后续文字说明，无需额外等待。'
                         if user_input:
                             user_content = prefix + "\n\n用户消息：" + user_input
                         else:

@@ -16,14 +16,21 @@ class FileOpsMixin(AgentToolsServiceBase):
 
     # ========== 文件工具 ==========
 
-    @tool(description="读取文件。path 用绝对路径（以 / 开头），如 /workspace/soul.md", category="file")
+    @tool(description="读取文件。path 用绝对路径（以 / 开头），如 /workspace/soul.md。⚠️ 必须使用用户消息中「图片路径:」标注的路径，禁止自己构造路径。", category="file")
     def file_read(self, path: str) -> str:
         """从 COS 读取文件"""
         if not self._check_read(path):
             current_perm = self._perm_service.get_permission(path)
             return f"Error: 无读权限 (当前权限: {current_perm}): {path}"
 
-        return self._vfs.cat(path)
+        result = self._vfs.cat(path)
+        if result.startswith("Error:"):
+            # 提示模型检查用户消息中的图片路径标注
+            result += (
+                f"\n\n💡 提示：如果这是图片文件，请检查用户消息中「图片路径:」后面标注的路径。"
+                f"不要自己构造或猜测路径（如 current_image.png），使用用户消息中标注的路径重新读取。"
+            )
+        return result
 
     @tool(description="写入内容到文件。path 用绝对路径（以 / 开头），如 /workspace/notes.txt", category="file")
     def file_write(self, path: str, content: str) -> str:

@@ -105,6 +105,74 @@ class AgentExecutor:
             logger.warning(f"[AgentExecutor] VFS read error for {path}: {e}")
         return None
 
+    def _extract_known_image_paths(self, messages: List[Dict]) -> List[str]:
+        """从消息历史中提取所有已知的图片 VFS 路径
+
+        识别模式：
+        - 「图片路径: /workspace/images/xxx.png」
+        - 图片路径: /workspace/images/xxx.png
+        - 已保存到"/workspace/images/xxx.png"
+        - 已保存到VFS路径"/workspace/images/xxx.png"
+        """
+        import re
+        paths = []
+        seen = set()
+        patterns = [
+            r'图片路径[：:]\s*(/workspace/images/\S+?\.(?:png|jpg|jpeg|gif|webp|bmp))',
+            r'已保存到"?(/workspace/images/\S+?\.(?:png|jpg|jpeg|gif|webp|bmp))"?',
+            r'已保存到VFS路径"?(/workspace/images/\S+?\.(?:png|jpg|jpeg|gif|webp|bmp))"?',
+        ]
+        for msg in reversed(messages):
+            content = msg.get("content", "")
+            if not isinstance(content, str):
+                continue
+            for pat in patterns:
+                for m in re.finditer(pat, content):
+                    p = m.group(1)
+                    if p not in seen:
+                        seen.add(p)
+                        paths.append(p)
+        return paths
+
+    def _validate_path_with_hint(
+        self, tool_name: str, args: Dict, messages: List[Dict]
+    ) -> Optional[str]:
+        """校验工具调用中的路径参数，返回提示信息
+
+        如果路径不在已知的图片路径列表中，但存在已知路径，
+        返回提示告知模型应使用哪个路径。
+        """
+        # 只对涉及文件路径的工具进行校验
+        path_keys = []
+        if tool_name in ("file_read", "file_list", "file_write", "file_append", "file_delete", "edit"):
+            path_keys = ["path", "dir"]
+        elif tool_name in ("spawn_subagent",):
+            path_keys = ["image_path"]
+
+        if not path_keys:
+            return None
+
+        known_paths = self._extract_known_image_paths(messages)
+        if not known_paths:
+            return None
+
+        # 检查工具调用中的路径参数是否在已知列表中
+        for key in path_keys:
+            arg_path = args.get(key)
+            if not arg_path or not isinstance(arg_path, str):
+                continue
+            if not arg_path.startswith("/workspace"):
+                continue
+            if arg_path not in known_paths:
+                known_list = "\n".join(f"  - {p}" for p in known_paths)
+                return (
+                    f"\n\n⚠️ 路径校验提示：你使用的路径 \"{arg_path}\" 不在当前会话的已知图片路径中。\n"
+                    f"当前会话的图片路径：\n{known_list}\n"
+                    f"请使用上述已知路径重新调用工具。不要自己构造或猜测路径。"
+                )
+
+        return None
+
     async def chat_with_tools(
         self,
         messages: List[Dict],
@@ -382,6 +450,12 @@ class AgentExecutor:
                 enhanced_result = tool_result
                 if func_name == "web_search":
                     enhanced_result = "⚠️ 这是搜索引擎返回的实时搜索结果，不是模型训练数据。你必须严格基于以下搜索结果回答用户的问题，不得编造、不得忽略、不得替换为你的训练记忆：\n\n" + tool_result
+                elif tool_result.startswith("Error:") or "不存在" in tool_result or "not found" in tool_result.lower():
+                    # 路径校验：工具失败时，检查是否是路径幻觉，注入已知路径提示
+                    path_hint = self._validate_path_with_hint(func_name, args, working_messages)
+                    if path_hint:
+                        enhanced_result = tool_result + path_hint
+                        logger.info(f"[AgentExecutor] Path hint injected for {func_name}: {args.get('path', args.get('image_path', ''))}")
                 working_messages.append({
                     "role": "tool",
                     "tool_call_id": tc["id"],
@@ -389,7 +463,7 @@ class AgentExecutor:
                     "content": enhanced_result
                 })
 
-                # 熔断器：连续错误检测
+                # 熔断器：连续错误检测（路径提示不算熔断计数，给模型自纠机会）
                 if tool_result.startswith("Error:"):
                     consecutive_errors += 1
                     if consecutive_errors >= 3:

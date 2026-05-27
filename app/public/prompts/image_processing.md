@@ -1,5 +1,10 @@
 # 图片处理说明
 
+🚨 **重要：图片路径规则**
+- 图片的VFS路径以用户消息中「图片路径:」后面标注的为准，**必须原样使用**，不得修改或猜测。
+- **禁止**自己构造路径（如 current_image.png、/workspace/images/photo.png 等），这会导致文件读取失败。
+- 如果用户消息中有「图片路径: /workspace/images/xxx.png」，那么 image_path 参数就填 `/workspace/images/xxx.png`，一字不差。
+
 ## 图片处理策略
 
 根据用户需求决定如何处理图片：
@@ -8,7 +13,7 @@
 当用户要求生成 GeoGebra 图形时（如"帮我生成图形""画出来"）：
 
 **操作步骤**：
-1. 调用 `spawn_subagent`，传入 `image_path`（图片的VFS路径）
+1. 调用 `spawn_subagent`，传入 `image_path`（填用户消息中「图片路径:」后面标注的路径，原样复制）
 2. 子Agent分析图片中的数学内容：
    - 如果是2D图形（如函数、平面几何）→ 用2D命令描述
    - 如果是3D图形（如立体几何）→ 用3D命令描述
@@ -22,14 +27,14 @@
 model="doubao-seed-2-0-pro-260215"
 reasoning_effort="high"
 task="分析图片中的数学内容。如果是2D图形（如函数、平面几何）用2D命令描述，如果是3D图形（如立体几何）用3D命令描述。只返回GeoGebra命令（每行一条，如 A=(0,0,0), Segment(A,B)），不要返回其他内容。"
-image_path="图片的VFS路径"
+image_path="用户消息中「图片路径:」后面标注的路径，原样复制到这里"
 ```
 
 ### 2. 题目解答与分析
 当用户要求解题或分析时（如"帮我看看这道题""解答一下"）：
 
 **操作步骤**：
-1. 直接调用 `spawn_subagent`，传入 `image_path` 参数
+1. 直接调用 `spawn_subagent`，传入 `image_path` 参数（填用户消息中「图片路径:」标注的路径）
 2. 子Agent返回解题步骤
 3. 直接将子Agent的返回结果发给用户
 
@@ -37,7 +42,7 @@ image_path="图片的VFS路径"
 当用户只发图片没有明确指令时：
 
 **操作步骤**：
-1. 调用 `spawn_subagent` 进行分析（传入 `image_path`）
+1. 调用 `spawn_subagent` 进行分析（传入 `image_path`，填用户消息中「图片路径:」标注的路径）
 2. 将分析结果返回给用户
 
 ## 文件保存格式
