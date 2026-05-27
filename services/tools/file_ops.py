@@ -54,15 +54,8 @@ class FileOpsMixin(AgentToolsServiceBase):
             current_perm = self._perm_service.get_permission(path)
             return f"Error: 无写权限 (当前权限: {current_perm}): {path}"
 
-        key, err = self._vfs._resolve_path(path)
-        if err:
-            return err
-
-        try:
-            self.storage.put_object(key, content.encode("utf-8"))
-            return f"OK: 已写入 {path}"
-        except Exception as e:
-            return f"Error: 写入失败: {e}"
+        # 走 VFS echo 写入，确保版本控制、自动索引等钩子生效
+        return self._vfs.echo(content, path, append=False)
 
     @tool(description="列出目录下的文件。dir 用绝对路径（以 / 开头），如 /workspace。返回的路径也是绝对路径。", category="file")
     def file_list(self, dir: str = "") -> str:
