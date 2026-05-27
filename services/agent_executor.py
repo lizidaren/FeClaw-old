@@ -398,11 +398,8 @@ class AgentExecutor:
                 else:
                     consecutive_errors = 0
 
-                # 熔断器：同一工具循环检测
+                # 不再限制同一工具调用次数——Agent 需要时可自由重复调用
                 same_tool_count[func_name] = same_tool_count.get(func_name, 0) + 1
-                if same_tool_count[func_name] >= 5:
-                    yield Step(step_type="final", content=f"工具 {func_name} 重复调用 5 次，可能陷入循环，已停止")
-                    return
 
         # 超过最大轮次，返回提示
         yield Step(step_type="final", content="抱歉，工具调用次数过多，请简化请求。")
