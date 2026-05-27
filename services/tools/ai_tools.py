@@ -436,7 +436,7 @@ class AIToolsMixin(AgentToolsServiceBase):
         """
         model_recommendation_reason = None
         if model == "auto" or model is None or model == "":
-            model = "doubao-seed-2-0-lite-260215"
+            model = "qwen3.6-35b-a3b"
             reasoning_effort = None
 
         if reasoning_effort in ("off", "none", "disabled", ""):
