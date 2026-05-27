@@ -23,29 +23,7 @@ class FileOpsMixin(AgentToolsServiceBase):
             current_perm = self._perm_service.get_permission(path)
             return f"Error: 无读权限 (当前权限: {current_perm}): {path}"
 
-        key, err = self._vfs._resolve_path(path)
-        if err:
-            return err
-
-        try:
-            content = self.storage.get_file_content(key)
-            # 文件在 workspace 中不存在 → 尝试 public 目录回退
-            if content is None:
-                for _pub_prefix in ["/public/feclaw/tools", "/public/feclaw/skills", "/public/feclaw"]:
-                    _pub_path = f"{_pub_prefix}/{path.lstrip('/')}"
-                    _pub_key, _pub_err = self._vfs._resolve_path(_pub_path)
-                    if not _pub_err:
-                        content = self.storage.get_file_content(_pub_key)
-                        if content is not None:
-                            break
-            if content is None:
-                return f"Error: 文件不存在: {path}"
-            try:
-                return content.decode("utf-8")
-            except UnicodeDecodeError:
-                return f"Error: 无法读取二进制文件（非文本格式）: {path}"
-        except Exception as e:
-            return f"Error: 读取失败: {e}"
+        return self._vfs.cat(path)
 
     @tool(description="写入内容到文件。path 用绝对路径（以 / 开头），如 /workspace/notes.txt", category="file")
     def file_write(self, path: str, content: str) -> str:
@@ -134,12 +112,7 @@ class FileOpsMixin(AgentToolsServiceBase):
             else:
                 new_content = content.replace(old_string, new_string)
 
-            cos_key, err = self._vfs._resolve_path(path)
-            if err:
-                return err
-
-            self._vfs.storage.put_object(cos_key, new_content.encode("utf-8"))
-
-            return f"OK: 已替换 1 处，{len(new_content)} 字符"
+            # 走 VFS echo 写入，触发版本控制 + 自动索引
+            return self._vfs.echo(new_content, path, append=False)
         except Exception as e:
             return f"Error: 修改失败: {e}"

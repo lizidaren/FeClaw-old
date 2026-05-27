@@ -173,8 +173,7 @@ class AIToolsMixin(AgentToolsServiceBase):
         mode_content = f"mode: {mode}\nreason: {reason}\nupdated_at: {datetime.now().isoformat()}\n"
 
         try:
-            self.storage.put_object(key, mode_content.encode("utf-8"))
-            return f"OK: 已切换为 {mode} 模式"
+            return self._vfs.echo(mode_content, "agent/mode.md", append=False)
         except Exception as e:
             return f"Error: 切换模式失败: {e}"
 
