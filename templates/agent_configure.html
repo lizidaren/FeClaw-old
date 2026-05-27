@@ -902,9 +902,12 @@
                 if (resp.ok) {
                     const data = await resp.json();
                     if (data.status === 'success') {
-                        document.getElementById('soulInput').value = data.soul || '';
-                        document.getElementById('identityInput').value = data.identity || '';
-                        document.getElementById('userInput').value = data.user || '';
+                        // 只有服务器有内容时才覆盖（避免异步返回时空数据覆盖 localStorage 刚恢复的内容）
+                        if (data.soul) document.getElementById('soulInput').value = data.soul;
+                        if (data.identity) document.getElementById('identityInput').value = data.identity;
+                        if (data.user) document.getElementById('userInput').value = data.user;
+                        // 同步到 localStorage + 调整高度
+                        saveEditorContent();
                         updateCounts();
                         ['soulInput','identityInput','userInput'].forEach(id => autoGrow(document.getElementById(id)));
 
