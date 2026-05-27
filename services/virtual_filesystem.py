@@ -1204,7 +1204,14 @@ class VirtualFileSystem:
                     asyncio.get_running_loop()
                     asyncio.create_task(self._async_index_file(path))
                 except RuntimeError:
-                    pass  # 无事件循环（同步上下文），跳过本次向量化
+                    # 无事件循环（同步上下文），开新线程跑
+                    import threading
+                    _agent = self.agent_id or ""
+                    _path = path
+                    def _run_index():
+                        from services.vfs_indexer import VfsIndexer
+                        asyncio.run(VfsIndexer(agent_hash=_agent, file_path=_path).run())
+                    threading.Thread(target=_run_index, daemon=True).start()
 
             return f"OK: 已写入 {len(content)} 字符到 {path}"
 
@@ -1703,7 +1710,14 @@ class VirtualFileSystem:
                     asyncio.get_running_loop()
                     asyncio.create_task(self._async_index_file(dst))
                 except RuntimeError:
-                    pass
+                    # 无事件循环（同步上下文），开新线程跑
+                    import threading
+                    _agent = self.agent_id or ""
+                    _path = dst
+                    def _run_index_cp():
+                        from services.vfs_indexer import VfsIndexer
+                        asyncio.run(VfsIndexer(agent_hash=_agent, file_path=_path).run())
+                    threading.Thread(target=_run_index_cp, daemon=True).start()
 
             # 检测图片文件，提供更详细的输出
             img_extensions = ('.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.svg')
