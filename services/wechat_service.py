@@ -409,18 +409,25 @@ class WeChatService:
     # ========== SDK 凭证保存（fake login）==========
 
     def save_sdk_credentials(self, user_id: int, bot_token: str, ilink_bot_id: str,
-                             ilink_user_id: str, base_url: str) -> None:
+                             ilink_user_id: str, base_url: str,
+                             agent_hash: str = None) -> None:
         """
         保存 SDK 凭证到数据库（fake login 模式）
 
         在用户扫码绑定后调用，将凭证存入 WeChatBinding.ilink_token 字段。
         后续 start_polling() 会从 DB 加载这些凭证，SDK 的 start() 会跳过 login()。
+
+        Args:
+            agent_hash: 按 agent_hash 查找正确绑定（同一用户多 agent 时必需）
         """
         db = SessionLocal()
         try:
-            binding = db.query(WeChatBinding).filter(
+            query = db.query(WeChatBinding).filter(
                 WeChatBinding.user_id == user_id
-            ).first()
+            )
+            if agent_hash:
+                query = query.filter(WeChatBinding.agent_hash == agent_hash)
+            binding = query.order_by(WeChatBinding.id.desc()).first()
             if not binding:
                 logger.error("[WeChat] save_sdk_credentials: no binding for user_id={}".format(user_id))
                 return

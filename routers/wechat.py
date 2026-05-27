@@ -353,7 +353,8 @@ async def bind_wechat(request: BindRequest, user: User = Depends(get_current_use
             bot_token=request.bot_token or "",
             ilink_bot_id=request.ilink_bot_id or "",
             ilink_user_id=request.ilink_user_id or "",
-            base_url=request.base_url or ""
+            base_url=request.base_url or "",
+            agent_hash=request.agent_hash
         )
 
         # 启动消息接收（从 DB 加载凭证，无需传 login_data）
