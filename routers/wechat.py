@@ -1506,7 +1506,7 @@ async def setup_message_handler():
                 from services.agent_tools_service import AgentToolsService
                 _tools = AgentToolsService(agent_hash)
                 _result = _tools.end_conversation()
-                if _result and "会话已存档" in _result:
+                if _result and ("会话已存档" in _result or "无内容，未保存" in _result):
                     # 发干净问候
                     _greeting = await _generate_greeting_message(str(user_id), agent_hash)
                     if _greeting:
