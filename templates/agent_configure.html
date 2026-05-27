@@ -840,6 +840,7 @@
             });
 
             // Restore editor content from localStorage
+            console.log('[DEBUG] restoreEditorContent called');
             restoreEditorContent();
 
             // Desktop: ensure both panels visible
@@ -901,9 +902,11 @@
                 });
                 if (resp.ok) {
                     const data = await resp.json();
+                    console.log('[DEBUG] loadConfig response:', data.status, 'soul=', (data.soul || '').length);
                     if (data.status === 'success') {
                         // 只有服务器有内容时才覆盖（避免异步返回时空数据覆盖 localStorage 刚恢复的内容）
                         if (data.soul) document.getElementById('soulInput').value = data.soul;
+                        else console.log('[DEBUG] loadConfig: NOT overwriting soul (empty on server)');
                         if (data.identity) document.getElementById('identityInput').value = data.identity;
                         if (data.user) document.getElementById('userInput').value = data.user;
                         // 同步到 localStorage + 调整高度
@@ -1563,6 +1566,7 @@
                     identity: document.getElementById('identityInput').value,
                     user: document.getElementById('userInput').value
                 };
+                console.log('[DEBUG] saveEditorContent: soul=' + data.soul.length + ' identity=' + data.identity.length + ' user=' + data.user.length);
                 localStorage.setItem(STORAGE_EDITOR_KEY, JSON.stringify(data));
             } catch(e) { /* quota exceeded */ }
         }
@@ -1570,8 +1574,10 @@
         function restoreEditorContent() {
             try {
                 const saved = localStorage.getItem(STORAGE_EDITOR_KEY);
+                console.log('[DEBUG] restoreEditorContent: key=' + STORAGE_EDITOR_KEY + ' found=' + !!saved);
                 if (!saved) return;
                 const data = JSON.parse(saved);
+                console.log('[DEBUG] restoreEditorContent: soul=' + (data.soul || '').length + ' identity=' + (data.identity || '').length + ' user=' + (data.user || '').length);
                 if (data.soul) document.getElementById('soulInput').value = data.soul;
                 if (data.identity) document.getElementById('identityInput').value = data.identity;
                 if (data.user) document.getElementById('userInput').value = data.user;
