@@ -992,7 +992,7 @@ async def setup_message_handler():
                         logger.info(f"[PERF] Using pre-LLM desc from wechat_service ({len(image_desc)} chars)")
                         _log_perf("pre_llm_desc_done")
 
-                    # 检查是否有近期上下文（最近 30 分钟内有对话）
+                    # 检查是否有近期上下文（最近有任意已读消息）
                     _has_recent_context = False
                     try:
                         from models.database import WeChatMessage, SessionLocal
@@ -1000,8 +1000,9 @@ async def setup_message_handler():
                         try:
                             recent_msgs = db.query(WeChatMessage).filter(
                                 WeChatMessage.binding_id == binding.id,
-                            ).order_by(WeChatMessage.created_at.desc()).limit(2).all()
-                            if len(recent_msgs) >= 2 and recent_msgs[0].direction == "sent":
+                            ).order_by(WeChatMessage.created_at.desc()).limit(1).all()
+                            # 只要有 1 条以上消息就算有上下文（不限制方向）
+                            if len(recent_msgs) >= 1:
                                 _has_recent_context = True
                         finally:
                             db.close()
@@ -1070,7 +1071,7 @@ async def setup_message_handler():
                                 pass
                         else:
                             # SR OFF: 生成通用图片回复，不含人设
-                            _reply_text = "收到图片📸 需要我帮你看看吗？"
+                            _reply_text = "收到一张图片📸，我去看看……"
 
                         # 预识别结果回填缓存
                         if _pre_task:
@@ -1656,11 +1657,13 @@ async def setup_message_handler():
                     
                     elif step.step_type in ["tool_call", "tool_result"]:
                         # 工具调用/结果：追加到当前组（不单独发送）
+                        # 回显截断 200 字，避免微信消息过长（full content 已给 LLM）
                         if step.content:
+                            _truncated = step.content[:200] + "..." if len(step.content) > 200 else step.content
                             if system_warning_sent:
-                                buffer.append(step.content)
+                                buffer.append(_truncated)
                             else:
-                                buffer.append(step.content)
+                                buffer.append(_truncated)
 
                 # 循环结束，发送剩余内容
                 if accumulated_tokens:

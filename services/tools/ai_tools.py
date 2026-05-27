@@ -544,13 +544,17 @@ class AIToolsMixin(AgentToolsServiceBase):
 
         _SUBAGENT_PROVIDER_MAP = {
             "doubao": "doubao",
-            "qwen3": "qwen",
             "qwen": "qwen",
             "glm": "zhipuai",
             "kimi": "kimi",
+            "deepseek": "deepseek",
         }
         model_prefix = model.split("-")[0] if model else ""
-        subagent_provider = _SUBAGENT_PROVIDER_MAP.get(model_prefix, "doubao")
+        subagent_provider = "doubao"
+        for prefix, provider in _SUBAGENT_PROVIDER_MAP.items():
+            if model_prefix.startswith(prefix):
+                subagent_provider = provider
+                break
 
         def _run_subagent_in_thread():
             """使用 AgentExecutor 执行 subagent 任务（支持工具调用）"""
