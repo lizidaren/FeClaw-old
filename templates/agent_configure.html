@@ -839,6 +839,9 @@
                 });
             });
 
+            // Restore editor content from localStorage
+            restoreEditorContent();
+
             // Desktop: ensure both panels visible
             if (window.innerWidth > 768) {
                 document.getElementById('chatPanel').style.display = '';
