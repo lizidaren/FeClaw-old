@@ -95,7 +95,7 @@ class KnowledgeToolsMixin(AgentToolsServiceBase):
                 Bucket=settings.TENCENT_COS_BUCKET,
                 Key=cos_path,
             )
-            body = resp["Body"].read()
+            body = resp["Body"].get_raw_stream().read()
             data = json.loads(body)
 
             text = data.get("text", data.get("content", ""))
