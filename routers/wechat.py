@@ -1684,6 +1684,21 @@ async def setup_message_handler():
                             )
                         accumulated_tokens = ""
 
+                    elif step.step_type == "error":
+                        # LLM 调用出错时，向用户发送友好错误提示
+                        error_msg = step.content or "AI 服务暂时不可用，请稍后再试。"
+                        if accumulated_tokens:
+                            error_msg = accumulated_tokens + "\n\n" + error_msg
+                            accumulated_tokens = ""
+                        await wechat_service.send_message(
+                            to_user_id=to_user_id,
+                            text=error_msg,
+                            context_token=context_token
+                        )
+                        # 清空 buffer 避免残留
+                        buffer = []
+                        accumulated_tokens = ""
+
                     elif step.step_type == "pre_tool":
                         # 发送累积的 token（如果有）
                         if accumulated_tokens:
@@ -1927,6 +1942,10 @@ async def setup_message_handler():
                     break
                 elif step.step_type == "token":
                     full_response += step.content
+                elif step.step_type == "error":
+                    logger.warning(f"[WeChat] Greeting generation error: {step.content[:100]}")
+                    full_response = ""
+                    break
                 elif step.step_type in ("tool_call", "pre_tool", "tool_result"):
                     # 打招呼时不应有工具调用 — 如有则忽略
                     logger.warning(f"[WeChat] Greeting triggered unexpected tool call: {step.content[:100]}")
