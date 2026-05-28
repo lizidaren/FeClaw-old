@@ -28,6 +28,22 @@ SEARCH_INDEXES = {
 }
 
 
+# 模块级缓存 COS 客户端（线程安全，避免每次在线程池重建连接池）
+_COS_CLIENT = None
+def _get_cos_client():
+    global _COS_CLIENT
+    if _COS_CLIENT is None:
+        from qcloud_cos import CosConfig, CosS3Client
+        config = CosConfig(
+            Region=settings.TENCENT_COS_REGION,
+            SecretId=settings.TENCENT_COS_SECRET_ID,
+            SecretKey=settings.TENCENT_COS_SECRET_KEY,
+            Scheme="https",
+        )
+        _COS_CLIENT = CosS3Client(config)
+    return _COS_CLIENT
+
+
 def _smart_crop(text: str, max_head: int = 400, max_tail: int = 300) -> str:
     """智能头尾裁剪：短文本全文保留，长文本截取头+尾"""
     if not text or len(text) <= 600:
@@ -74,16 +90,7 @@ class KnowledgeToolsMixin(AgentToolsServiceBase):
         cos_path = f"{SOURCE_PREFIX[source]}/{key}.json"
 
         try:
-            from qcloud_cos import CosConfig, CosS3Client
-
-            config = CosConfig(
-                Region=settings.TENCENT_COS_REGION,
-                SecretId=settings.TENCENT_COS_SECRET_ID,
-                SecretKey=settings.TENCENT_COS_SECRET_KEY,
-                Scheme="https",
-            )
-            client = CosS3Client(config)
-
+            client = _get_cos_client()
             resp = client.get_object(
                 Bucket=settings.TENCENT_COS_BUCKET,
                 Key=cos_path,
