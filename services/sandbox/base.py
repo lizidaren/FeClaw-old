@@ -367,7 +367,7 @@ try:
         _libcap.cap_clear_flag(_cap, 2)  # CAP_EFFECTIVE=2
         _libcap.cap_set_proc(_cap)
 except Exception as e:
-    logger.warning(f"[Sandbox] Seccomp capability drop failed: {e}")
+    logger.warning(f"[Sandbox] Seccomp capability drop failed: {{e}}")
 
 # 3) prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, prog)
 _filter_arr = (_ctypes.c_ubyte * len(_bpf_bytes)).from_buffer_copy(_bpf_bytes)
