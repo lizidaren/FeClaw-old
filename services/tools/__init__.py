@@ -14,6 +14,7 @@ from services.tools.session_tools import SessionToolsMixin
 from services.tools.bash_tools import BashToolsMixin
 from services.tools.cron_tools import CronToolsMixin
 from services.tools.share_tools import ShareToolsMixin
+from services.tools.knowledge_tools import KnowledgeToolsMixin
 
 
 class AgentToolsService(
@@ -24,6 +25,7 @@ class AgentToolsService(
     BashToolsMixin,
     CronToolsMixin,
     ShareToolsMixin,
+    KnowledgeToolsMixin,
 ):
     """
     Agent 工具服务

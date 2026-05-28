@@ -316,7 +316,7 @@ class AgentExecutor:
                 "content": "[系统预取数据-仅供参考]\n⚠️ 以下为预取数据，仅供参考。如果与用户消息中的实际路径/内容不一致，以用户消息为准。\n" + "\n---\n".join(prefetch_results[:3]) + "\n[/系统预取数据]"
             })
 
-        # 2d2. 注射向量搜索结果（等并行向量搜索完成，超时 2s）
+        # 2d2. 注射向量搜索结果（等并行向量搜索完成，超时 3s）
         if _vec_task:
             _vec_results = []
             try:
@@ -324,15 +324,12 @@ class AgentExecutor:
             except (asyncio.TimeoutError, Exception):
                 pass
             if _vec_results:
-                _kb_text = "\n".join(
-                    f"- [{r.get('score', 0):.2f}] {r.get('metadata', {}).get('text', '')[:200]}"
-                    for r in _vec_results[:5] if r.get('score', 0) > 0.3
-                )
+                _kb_text = self._build_knowledge_injection(_vec_results)
                 if _kb_text:
                     for _i in range(len(working_messages) - 1, -1, -1):
                         if working_messages[_i]["role"] == "user":
                             _user_msg = working_messages[_i].copy()
-                            _user_msg["content"] = _user_msg["content"] + f"\n\n【相关记忆（历史对话摘要，仅供参考可能有误）】\n{_kb_text}"
+                            _user_msg["content"] = _user_msg["content"] + f"\n\n【相关知识库】\n{_kb_text}"
                             working_messages[_i] = _user_msg
                             break
 
@@ -575,3 +572,73 @@ class AgentExecutor:
                 if s["function"]["name"] not in self.blocked_tools
             ]
         return schemas
+
+    @staticmethod
+    def _smart_crop(text: str, max_head: int = 400, max_tail: int = 300) -> str:
+        """智能头尾裁剪：短文本全文保留，长文本取头+尾"""
+        if len(text) <= 600:
+            return text
+        # 尽量在换行处断开
+        head_end = text.rfind("\n", 0, max_head)
+        if head_end < max_head // 2:
+            head_end = max_head
+        tail_start = text.find("\n", len(text) - max_tail)
+        if tail_start == -1 or tail_start > len(text) - max_tail // 2:
+            tail_start = len(text) - max_tail
+        return (
+            f"{text[:head_end]}\n"
+            f"……（中间省略，可使用 knowledge_get 工具查看全文）……\n"
+            f"{text[tail_start:]}"
+        )
+
+    @staticmethod
+    def _build_knowledge_injection(vec_results: list) -> str:
+        """构建向量搜索结果的注入文本
+        
+        按来源分组（公共知识库 / 私有知识库 / 对话记忆），
+        对每条结果应用智能裁剪，并附上 key 供工具调用。
+        """
+        # 按来源分组
+        sections = {
+            "public_knowledge": [],
+            "knowledge_base": [],
+            "conversation_memory": [],
+        }
+        for r in vec_results[:5]:
+            score = r.get("score", 0)
+            if score <= 0.3:
+                continue
+            source = r.get("source", "knowledge_base")
+            key = r.get("key", "")
+            text = r.get("metadata", {}).get("text", "")
+            if not text:
+                continue
+            sections.get(source, sections["knowledge_base"]).append((key, score, text))
+
+        # 来源→库映射（对应 knowledge_get 的 source 参数值）
+        source_to_lib = {
+            "public_knowledge": "public",
+            "knowledge_base": "agent",
+            "conversation_memory": "agent",
+        }
+
+        # 构建注入文本
+        section_labels = [
+            ("public_knowledge", "📖 公共知识库"),
+            ("knowledge_base", "📚 私有知识库"),
+            ("conversation_memory", "📝 对话记忆"),
+        ]
+        inject_parts = []
+        for key_name, label in section_labels:
+            items = sections[key_name]
+            if not items:
+                continue
+            lib = source_to_lib.get(key_name, "public")
+            lines = [f"{label}"]
+            for key, score, text in items:
+                cropped = AgentExecutor._smart_crop(text)
+                lines.append(f"  key: {key} | 相似度: {score:.2f} | source: {lib}")
+                lines.append(f"  {cropped}")
+            inject_parts.append("\n".join(lines))
+
+        return "\n\n".join(inject_parts)

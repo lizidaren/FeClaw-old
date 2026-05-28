@@ -115,6 +115,9 @@ class Settings(BaseSettings):
     DAILY_FREE_POINTS: int = 100
     MAX_POINTS_PER_USE: int = 10
 
+    # MinerU 文档解析服务 Token
+    MINERU_TOKEN: str = ""
+
     # 文件上传配置
     MAX_UPLOAD_SIZE: int = 50 * 1024 * 1024  # 50MB
     ALLOWED_EXTENSIONS: List[str] = [
