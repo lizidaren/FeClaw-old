@@ -259,7 +259,7 @@ async def get_qrcode(user: User = Depends(get_current_user)):
         logger.error(f"[WeChat] Failed to get qrcode: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={"status": "error", "message": str(e)}
+            detail={"status": "error", "message": "获取二维码失败，请稍后重试"}
         )
 
 
@@ -402,7 +402,7 @@ async def bind_wechat(request: BindRequest, user: User = Depends(get_current_use
         logger.error(f"[WeChat] Failed to bind: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={"status": "error", "message": str(e)}
+            detail={"status": "error", "message": "绑定失败，请稍后重试"}
         )
 
 

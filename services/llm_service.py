@@ -537,6 +537,8 @@ class LLMService:
 
     def __init__(self):
         self.providers: Dict[str, LLMProvider] = {}
+        # 共享 httpx 客户端（连接池复用，避免每次请求新建 TCP 连接）
+        self._http_client: Optional[httpx.AsyncClient] = None
 
         # 初始化提供商
         if settings.ZHIPU_API_KEY:
@@ -549,6 +551,64 @@ class LLMService:
             self.providers["kimi"] = KimiProvider(settings.KIMI_API_KEY)
         if settings.QWEN_API_KEY:
             self.providers["qwen"] = QwenProvider(settings.QWEN_API_KEY)
+
+    async def _ensure_http_client(self) -> httpx.AsyncClient:
+        """确保共享 httpx 客户端已初始化（懒加载，连接池复用）"""
+        if self._http_client is None or self._http_client.is_closed:
+            limits = httpx.Limits(
+                max_connections=20,
+                max_keepalive_connections=10,
+                keepalive_expiry=30.0
+            )
+            timeout = httpx.Timeout(
+                connect=10.0,
+                read=300.0,
+                write=30.0,
+                pool=10.0
+            )
+            self._http_client = httpx.AsyncClient(
+                timeout=timeout,
+                limits=limits,
+                http2=True
+            )
+        return self._http_client
+
+    async def close_http_client(self):
+        """关闭共享 HTTP 客户端（服务关闭时调用）"""
+        if self._http_client and not self._http_client.is_closed:
+            await self._http_client.aclose()
+
+    async def _retry_call(self, coro_factory, max_retries: int = 3, base_delay: float = 1.0):
+        """指数退避重试 LLM API 调用
+
+        Args:
+            coro_factory: 返回 awaitable 的工厂函数，每次调用创建新的请求
+            max_retries: 最大重试次数
+            base_delay: 基础延迟秒数，指数增长
+        """
+        last_error = None
+        for attempt in range(max_retries):
+            try:
+                return await coro_factory()
+            except httpx.TimeoutException as e:
+                last_error = e
+                logger.warning(f"[LLM] Timeout (attempt {attempt + 1}/{max_retries}): {e}")
+            except httpx.HTTPStatusError as e:
+                status = e.response.status_code
+                if status in (429, 502, 503, 504):
+                    last_error = e
+                    logger.warning(f"[LLM] HTTP {status} (attempt {attempt + 1}/{max_retries})")
+                else:
+                    raise  # 非暂时性错误，不重试
+            except Exception as e:
+                # 网络错误（连接重置等）重试
+                last_error = e
+                logger.warning(f"[LLM] Network error (attempt {attempt + 1}/{max_retries}): {e}")
+
+            if attempt < max_retries - 1:
+                delay = base_delay * (2 ** attempt)
+                await asyncio.sleep(delay)
+        raise last_error
 
     def get_provider(self, provider_name: str) -> LLMProvider:
         """获取提供商"""
@@ -638,7 +698,7 @@ class LLMService:
         request_type: str = "agent_tool"
     ) -> Dict[str, Any]:
         """调用LLM支持工具调用（function calling），返回包含tool_calls的响应（非流式）"""
-        
+
         provider_name = provider or "deepseek"
         api_key, base_url = _resolve_provider(provider_name)
 
@@ -658,24 +718,28 @@ class LLMService:
 
         # 记录统计
         asyncio.create_task(self._record_stat(provider_name, model or "deepseek-chat", request_type))
-        
-        async with httpx.AsyncClient(timeout=300.0) as client:
+
+        client = await self._ensure_http_client()
+
+        async def _call():
             response = await client.post(
                 f"{base_url}/chat/completions",
                 headers=headers,
                 json=payload
             )
             response.raise_for_status()
-            result = response.json()
-            
-            message = result.get("choices", [{}])[0].get("message", {})
-            content = message.get("content", "") or ""
-            tool_calls = message.get("tool_calls", None)
-            
-            return {
-                "content": content,
-                "tool_calls": tool_calls
-            }
+            return response.json()
+
+        result = await self._retry_call(_call)
+
+        message = result.get("choices", [{}])[0].get("message", {})
+        content = message.get("content", "") or ""
+        tool_calls = message.get("tool_calls", None)
+
+        return {
+            "content": content,
+            "tool_calls": tool_calls
+        }
     
     async def chat_with_tools_stream(
         self,
@@ -687,13 +751,13 @@ class LLMService:
         reasoning_effort: Optional[str] = None,
     ) -> AsyncGenerator[Dict[str, Any], None]:
         """
-        流式调用LLM支持工具调用
-        
+        流式调用LLM支持工具调用（使用共享 httpx 客户端，连接池复用）
+
         Yields:
             {"type": "token", "content": "..."} - 文本片段
             {"type": "done", "content": "...", "tool_calls": [...]} - 流结束，包含完整信息
         """
-        
+
         provider_name = provider or "deepseek"
         api_key, base_url = _resolve_provider(provider_name)
 
@@ -707,10 +771,10 @@ class LLMService:
             "messages": messages,
             "stream": True,  # 流式模式
         }
-        
+
         if tools:
             payload["tools"] = tools
-        
+
         # DeepSeek 深度思考控制：默认启用（thinking），需显式关闭
         if provider_name == "deepseek":
             if reasoning_effort in ("high", "max"):
@@ -718,80 +782,91 @@ class LLMService:
             elif reasoning_effort == "off":
                 payload["thinking"] = {"type": "disabled"}
             # reasoning_effort=None 时不传参，保持 DeepSeek 默认行为
-        
+
         # 记录统计
         asyncio.create_task(self._record_stat(provider_name, model or "deepseek-chat", request_type))
-        
+
         full_content = ""
         full_reasoning = ""
         tool_calls_data = None
-        
-        async with httpx.AsyncClient(timeout=300.0) as client:
-            async with client.stream(
-                "POST",
-                f"{base_url}/chat/completions",
-                headers=headers,
-                json=payload
-            ) as response:
-                response.raise_for_status()
-                
-                async for data in _parse_sse_events(response):
-                    if data == "[DONE]":
-                        break
-                    
-                    try:
-                        parsed = json.loads(data)
-                        choices = parsed.get("choices", [])
-                        if not choices:
-                            continue  # 某些模型的中间 chunk choices 为空，跳过
-                        choice = choices[0]
-                        
-                        # 处理增量内容
-                        delta = choice.get("delta", {})
-                        content_chunk = delta.get("content", "")
-                        
-                        if content_chunk:
-                            # 过滤 XML 工具调用标签和 "🔧 执行工具:" 文本
-                            import re as _ft
-                            if _ft.search(r'</?invoke[^>]*>|</?parameter[^>]*>|🔧\s*执行工具:', content_chunk):
-                                full_content += content_chunk  # 累积到 full_content 但不发送给用户
-                            else:
-                                full_content += content_chunk
-                                yield {"type": "token", "content": content_chunk}
-                        
-                        # 深度思考过程（deepseek 必须在下一轮传回 reasoning_content）
-                        reasoning_chunk = delta.get("reasoning_content", "")
-                        if reasoning_chunk:
-                            full_reasoning += reasoning_chunk
-                            # 不 yield 给用户——思考链不应出现在对话中
-                        
-                        # 处理 tool_calls（在流的最后部分）
-                        delta_tool_calls = delta.get("tool_calls", None)
-                        if delta_tool_calls:
-                            # 累积 tool_calls 信息
-                            if tool_calls_data is None:
-                                tool_calls_data = []
-                            
-                            for tc in delta_tool_calls:
-                                idx = tc.get("index", 0)
-                                # 找到或创建对应的 tool_call
-                                while len(tool_calls_data) <= idx:
-                                    tool_calls_data.append({
-                                        "id": "",
-                                        "type": "function",
-                                        "function": {"name": "", "arguments": ""}
-                                    })
-                                
-                                # 更新信息
-                                if tc.get("id"):
-                                    tool_calls_data[idx]["id"] = tc["id"]
-                                if tc.get("function", {}).get("name"):
-                                    tool_calls_data[idx]["function"]["name"] = tc["function"]["name"]
-                                if tc.get("function", {}).get("arguments"):
-                                    tool_calls_data[idx]["function"]["arguments"] += tc["function"]["arguments"]
-                        
-                    except json.JSONDecodeError:
-                        continue
+
+        client = await self._ensure_http_client()
+
+        async def _connect():
+            """建立流式连接（可重试）"""
+            return await client.send(
+                client.build_request(
+                    "POST",
+                    f"{base_url}/chat/completions",
+                    headers=headers,
+                    json=payload
+                ),
+                stream=True
+            )
+
+        response = await self._retry_call(_connect)
+        try:
+            response.raise_for_status()
+
+            async for data in _parse_sse_events(response):
+                if data == "[DONE]":
+                    break
+
+                try:
+                    parsed = json.loads(data)
+                    choices = parsed.get("choices", [])
+                    if not choices:
+                        continue  # 某些模型的中间 chunk choices 为空，跳过
+                    choice = choices[0]
+
+                    # 处理增量内容
+                    delta = choice.get("delta", {})
+                    content_chunk = delta.get("content", "")
+
+                    if content_chunk:
+                        # 过滤 XML 工具调用标签和 "🔧 执行工具:" 文本
+                        import re as _ft
+                        if _ft.search(r'</?invoke[^>]*>|</?parameter[^>]*>|🔧\s*执行工具:', content_chunk):
+                            full_content += content_chunk  # 累积到 full_content 但不发送给用户
+                        else:
+                            full_content += content_chunk
+                            yield {"type": "token", "content": content_chunk}
+
+                    # 深度思考过程（deepseek 必须在下一轮传回 reasoning_content）
+                    reasoning_chunk = delta.get("reasoning_content", "")
+                    if reasoning_chunk:
+                        full_reasoning += reasoning_chunk
+                        # 不 yield 给用户——思考链不应出现在对话中
+
+                    # 处理 tool_calls（在流的最后部分）
+                    delta_tool_calls = delta.get("tool_calls", None)
+                    if delta_tool_calls:
+                        # 累积 tool_calls 信息
+                        if tool_calls_data is None:
+                            tool_calls_data = []
+
+                        for tc in delta_tool_calls:
+                            idx = tc.get("index", 0)
+                            # 找到或创建对应的 tool_call
+                            while len(tool_calls_data) <= idx:
+                                tool_calls_data.append({
+                                    "id": "",
+                                    "type": "function",
+                                    "function": {"name": "", "arguments": ""}
+                                })
+
+                            # 更新信息
+                            if tc.get("id"):
+                                tool_calls_data[idx]["id"] = tc["id"]
+                            if tc.get("function", {}).get("name"):
+                                tool_calls_data[idx]["function"]["name"] = tc["function"]["name"]
+                            if tc.get("function", {}).get("arguments"):
+                                tool_calls_data[idx]["function"]["arguments"] += tc["function"]["arguments"]
+
+                except json.JSONDecodeError:
+                    continue
+        finally:
+            await response.aclose()
         
         # 清理 full_content 中残留的 XML 工具调用标签
         import re as _re

@@ -62,11 +62,22 @@ def extract_hash_from_host(host: str) -> Optional[str]:
     return None
 
 
+# 允许的域名后缀（防止 X-Forwarded-Host 头注入）
+_ALLOWED_DOMAIN_SUFFIXES = [".feclaw.lizidaren.cn", ".firstentrance.net", "feclaw.lizidaren.cn", "firstentrance.net"]
+
+
 def _get_domain(request: Request) -> str:
-    """获取请求域名，优先 X-Forwarded-Host（CDN 代理），回退 Host"""
+    """获取请求域名，优先 X-Forwarded-Host（CDN 代理），回退 Host
+
+    对 X-Forwarded-Host 做白名单校验，防止头注入攻击。
+    """
     forwarded = request.headers.get("X-Forwarded-Host", "")
     if forwarded:
-        return forwarded.split(",")[0].strip()
+        domain = forwarded.split(",")[0].strip()
+        # 白名单校验：域名必须以允许的后缀结尾
+        if any(domain == suffix or domain.endswith(suffix) for suffix in _ALLOWED_DOMAIN_SUFFIXES):
+            return domain
+        return request.headers.get("host", "")
     return request.headers.get("host", "")
 
 

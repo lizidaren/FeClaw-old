@@ -3,6 +3,7 @@
 """
 
 import logging
+import asyncio
 from config import settings
 from qcloud_cos import CosConfig, CosS3Client
 from typing import Tuple, Optional, List, Dict
@@ -77,8 +78,8 @@ class StorageService:
                 if len(parts) > 1:
                     user_part = parts[1].split("/")[0]
                     return int(user_part)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug(f"[StorageService] Failed to parse user_id from key {key}: {e}")
         return None
 
     # ==================== 文件上传下载方法 ====================
@@ -489,6 +490,40 @@ class StorageService:
             import traceback as _tb
             logger.debug(_tb.format_exc())
             return None
+
+    # ==================== 异步包装方法（避免同步 COS 调用阻塞事件循环） ====================
+
+    async def upload_file_async(self, file_bytes: bytes, key: str, max_retries: int = 3) -> str:
+        """异步包装：上传文件"""
+        return await asyncio.to_thread(self.upload_file, file_bytes, key, max_retries)
+
+    async def put_object_async(self, key: str, file_bytes: bytes, max_retries: int = 3) -> str:
+        """异步包装：上传文件（别名）"""
+        return await asyncio.to_thread(self.put_object, key, file_bytes, max_retries)
+
+    async def get_file_content_async(self, key: str) -> Optional[bytes]:
+        """异步包装：获取文件内容"""
+        return await asyncio.to_thread(self.get_file_content, key)
+
+    async def list_objects_async(self, prefix: str, max_keys: int = 1000) -> Optional[List[Dict]]:
+        """异步包装：列出对象"""
+        return await asyncio.to_thread(self.list_objects, prefix, max_keys)
+
+    async def delete_file_by_key_async(self, key: str) -> bool:
+        """异步包装：按 key 删除文件"""
+        return await asyncio.to_thread(self.delete_file_by_key, key)
+
+    async def delete_file_async(self, url: str) -> bool:
+        """异步包装：按 URL 删除文件"""
+        return await asyncio.to_thread(self.delete_file, url)
+
+    async def ensure_public_file_async(self, rel_path: str, content: str) -> bool:
+        """异步包装：确保公共文件存在"""
+        return await asyncio.to_thread(self.ensure_public_file, rel_path, content)
+
+    async def generate_presigned_url_async(self, user_id: int, filename: str) -> Tuple[str, str]:
+        """异步包装：生成预签名上传 URL"""
+        return await asyncio.to_thread(self.generate_presigned_url, user_id, filename)
 
 
 # 全局存储服务实例

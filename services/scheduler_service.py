@@ -166,8 +166,8 @@ def _do_pregenerate(task_id: int):
         try:
             task.pre_status = "failed"
             db.commit()
-        except:
-            pass
+        except Exception:
+            logger.warning(f"[Scheduler] Failed to update pre_status for task {task_id}")
     finally:
         db.close()
 

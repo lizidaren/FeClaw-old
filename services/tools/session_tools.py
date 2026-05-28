@@ -375,8 +375,8 @@ JSON："""
                     reflect_result = self._verify_summary_with_tools(conversation_text, detail)
                     if reflect_result:
                         return reflect_result
-                except Exception:
-                    pass
+                except Exception as e2:
+                    logger.debug(f"[Session] Reflect verification failed: {e2}")
             except Exception as e:
                 # DeepSeek 失败时回退到 Qwen 的摘要
                 logger.warning(f"[AgentTools] DeepSeek summary failed, fallback to Qwen: {e}")

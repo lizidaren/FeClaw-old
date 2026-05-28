@@ -437,8 +437,8 @@ class AIToolsMixin(AgentToolsServiceBase):
                 f.write(f"model={model}, reasoning_effort={reasoning_effort}\n")
                 f.write(f"task={task[:100]}...\n")
                 f.write(f"image_path={image_path}, image_base64={image_base64 is not None}\n")
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug(f"[Subagent] Debug trace dump failed: {e}")
 
         logger.debug("\n\n\n\n启动subagent！！！！！！")
         logger.debug("=== CALL STACK ===")

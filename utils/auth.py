@@ -160,7 +160,7 @@ def generate_qid(subject: str, question_id: int) -> str:
 
 def extract_subject_from_filename(filename: str) -> str:
     """从文件名提取科目"""
-    for keyword in settings.SUBJECT_KEYWORDS:
+    for keyword in getattr(settings, 'SUBJECT_KEYWORDS', []):
         if keyword in filename:
             return keyword
     return "其他"

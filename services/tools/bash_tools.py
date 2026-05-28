@@ -16,8 +16,8 @@ logger = logging.getLogger(__name__)
 
 # 白名单命令
 ALLOWED_BASH_COMMANDS = {"mkdir", "ls", "cat", "grep", "find", "head", "tail", "wc", "echo", "pwd", "cd", "cp", "mv", "rm"}
-# 危险命令黑名单
-DENIED_PATTERNS = ["rm -rf", "dd ", "mkfs", ">/dev/", "2>&1"]
+# Shell 元字符黑名单（防止通过 echo/cat 等配合重定向/管道绕过文件操作限制）
+_SHELL_METACHARS = re.compile(r'[><|;&`$]')
 
 
 class BashToolsMixin(AgentToolsServiceBase):
@@ -38,6 +38,10 @@ class BashToolsMixin(AgentToolsServiceBase):
                 pass  # Python 命令单独处理
             elif cmd_name not in ALLOWED_BASH_COMMANDS:
                 return f"Error: 命令 '{cmd_name}' 不在允许的白名单中。允许的命令: {', '.join(sorted(ALLOWED_BASH_COMMANDS))} | python3"
+
+        # Shell 元字符检查（防止通过重定向/管道绕过文件操作限制）
+        if _SHELL_METACHARS.search(stripped) and not (stripped.startswith("python3 ") or stripped.startswith("python ")):
+            return f"Error: 命令包含不允许的 shell 元字符（><|;&`$），请使用 file_read/file_write 工具操作文件"
 
         # 检测 Python 命令（直接开头）
         if stripped.startswith("python3 ") or stripped.startswith("python ") or stripped == "python3" or stripped == "python":

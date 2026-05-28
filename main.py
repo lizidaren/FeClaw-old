@@ -14,10 +14,13 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-# 自定义日志过滤器：过滤掉 SQL 相关日志
+# 自定义日志过滤器：仅过滤 SQL 语句的 DEBUG 日志，保留 WARNING/ERROR
 class SQLFilter(logging.Filter):
     def filter(self, record) -> bool:
-        return False
+        # 只过滤 DEBUG 级别的 SQL 日志，保留 WARNING 和 ERROR（连接池警告、查询失败等）
+        if record.levelno <= logging.DEBUG:
+            return False
+        return True
 
 # 配置日志过滤器
 sql_filter = SQLFilter()
@@ -135,6 +138,7 @@ async def lifespan(app: FastAPI):
         logger.info("Sandbox enabled (via HTTP 127.0.0.1:PORT)")
 
     # 启动 FUSE 守护进程
+    fuse_mounted = False
     if settings.FUSE_ENABLED:
         from services.vfs_fuse_daemon import check_fuse_available
         if check_fuse_available():
@@ -147,6 +151,7 @@ async def lifespan(app: FastAPI):
                     vfs, settings.FUSE_MOUNT_DIR, settings.FUSE_CACHE_TTL,
                     cos_prefix="feclaw/"
                 )
+                fuse_mounted = True
                 logger.info(f"FUSE daemon started: {settings.FUSE_MOUNT_DIR}")
             except Exception as e:
                 logger.warning(f"FUSE daemon failed to start: {e}")
@@ -156,25 +161,41 @@ async def lifespan(app: FastAPI):
             logger.error("FUSE 不可用，请检查环境（/dev/fuse, fusermount3, pyfuse3）")
             raise RuntimeError("FUSE is required but not available")
 
-    yield
-
-    # 关闭时
-    logger.info("Shutting down FeClaw Gateway...")
-
-    # 停止所有微信 polling
     try:
-        await wechat_service.stop_all_polling()
-        logger.info("WeChat polling stopped")
-    except Exception as e:
-        logger.error(f"Failed to stop WeChat polling: {e}")
+        yield
+    finally:
+        # 关闭时（无论启动是否成功，已挂载的资源都尝试清理）
+        logger.info("Shutting down FeClaw Gateway...")
 
-    # 卸载 FUSE
-    try:
-        from services.vfs_fuse_daemon import unmount_fuse
-        unmount_fuse(settings.FUSE_MOUNT_DIR)
-        logger.info("FUSE daemon stopped")
-    except Exception:
-        pass
+        # 停止所有微信 polling
+        try:
+            await wechat_service.stop_all_polling()
+            logger.info("WeChat polling stopped")
+        except Exception as e:
+            logger.error(f"Failed to stop WeChat polling: {e}")
+
+        # 卸载 FUSE
+        if fuse_mounted:
+            try:
+                from services.vfs_fuse_daemon import unmount_fuse
+                unmount_fuse(settings.FUSE_MOUNT_DIR)
+                logger.info("FUSE daemon stopped")
+            except Exception as e:
+                logger.error(f"Failed to unmount FUSE at {settings.FUSE_MOUNT_DIR}: {e}")
+
+        # 关闭共享 HTTP 客户端
+        try:
+            from services.llm_service import llm_service
+            await llm_service.close_http_client()
+            logger.info("LLM HTTP client closed")
+        except Exception as e:
+            logger.error(f"Failed to close LLM HTTP client: {e}")
+
+        try:
+            await wechat_service.close_session()
+            logger.info("WeChat HTTP session closed")
+        except Exception as e:
+            logger.error(f"Failed to close WeChat HTTP session: {e}")
 
 
 # 创建应用

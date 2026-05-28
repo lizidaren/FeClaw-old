@@ -132,24 +132,30 @@ class WeChatService:
         self._current_base_info = {}
 
     async def _get_session(self, timeout_total: float = 40) -> aiohttp.ClientSession:
-        """获取或创建 HTTP 会话（每次创建新的，避免 event loop 不兼容问题）"""
-        timeout = aiohttp.ClientTimeout(total=timeout_total)
-        connector = aiohttp.TCPConnector(keepalive_timeout=35)
-        # 每次创建新 session，确保在当前 event loop 中
-        session = aiohttp.ClientSession(
-            timeout=timeout,
-            connector=connector,
-            headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-                "Content-Type": "application/json",
-                "iLink-App-ClientVersion": "1",
-            }
-        )
-        return session
+        """获取或创建共享 HTTP 会话（连接池复用）"""
+        if self._session is None or self._session.closed:
+            timeout = aiohttp.ClientTimeout(total=timeout_total)
+            connector = aiohttp.TCPConnector(keepalive_timeout=35, limit=10)
+            self._session = aiohttp.ClientSession(
+                timeout=timeout,
+                connector=connector,
+                headers={
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                    "Content-Type": "application/json",
+                    "iLink-App-ClientVersion": "1",
+                }
+            )
+        return self._session
 
     async def _get_session_short_timeout(self) -> aiohttp.ClientSession:
         """获取短超时的 HTTP 会话（用于频繁轮询的 API）"""
         return await self._get_session(timeout_total=5)
+
+    async def close_session(self):
+        """关闭共享 HTTP 会话"""
+        if self._session and not self._session.closed:
+            await self._session.close()
+            self._session = None
 
     async def _json_response(self, resp: aiohttp.ClientResponse) -> Dict[str, Any]:
         """处理 iLink API 的响应，自动处理错误 content-type"""
@@ -392,16 +398,26 @@ class WeChatService:
                 WeChatBinding.status == "active"
             ).all()
             logger.info("[WeChat] restore_all_polling: found {} active bindings".format(len(bindings)))
+            tasks = []
             for binding in bindings:
                 logger.debug("[WeChat] restore_all_polling: checking user {}".format(binding.user_id))
                 if not binding.ilink_token:
                     logger.warning("[WeChat] restore_all_polling: user {} has no ilink_token, skipping".format(binding.user_id))
                     continue
-                logger.info("[WeChat] restore_all_polling: calling start_polling for user {}".format(binding.user_id))
-                # 使用 user_id 调用，凭证已存在 DB 中
-                await self.start_polling(user_id=binding.user_id)
-                logger.debug("[WeChat] restore_all_polling: start_polling returned for user {}".format(binding.user_id))
-                logger.info("[WeChat] Restored polling for user {}".format(binding.user_id))
+                logger.info("[WeChat] restore_all_polling: scheduling start_polling for user {}".format(binding.user_id))
+                tasks.append(asyncio.wait_for(
+                    self.start_polling(user_id=binding.user_id),
+                    timeout=30.0
+                ))
+
+            if tasks:
+                results = await asyncio.gather(*tasks, return_exceptions=True)
+                for i, result in enumerate(results):
+                    if isinstance(result, Exception):
+                        logger.error("[WeChat] restore_all_polling: task {} failed: {}".format(i, result))
+                    else:
+                        logger.info("[WeChat] Restored polling for task {}".format(i))
+                logger.info("[WeChat] restore_all_polling: {} polling tasks completed".format(len(tasks)))
         finally:
             db.close()
             logger.info("[WeChat] restore_all_polling: DONE")
@@ -863,8 +879,8 @@ class WeChatService:
                                             _use_4d = True
                                     finally:
                                         _adb.close()
-                                except Exception:
-                                    pass
+                                except Exception as e:
+                                    logger.debug(f"[WeChat] Failed to check SR config: {e}")
                                 async def _run_pre_and_typing():
                                     async def _do_pre():
                                         try:
@@ -889,8 +905,8 @@ class WeChatService:
                                     async def _do_typing():
                                         try:
                                             await self.send_typing(from_user_id, context_token)
-                                        except Exception:
-                                            pass
+                                        except Exception as e:
+                                            logger.debug(f"[WeChat] Typing indicator failed: {e}")
                                     desc_task = asyncio.create_task(_do_pre())
                                     await _do_typing()
                                     return await desc_task
@@ -962,6 +978,15 @@ class WeChatService:
         db_binding = None
         text_content = ""
         try:
+            # 消息去重：如果已有相同 msg_id 的消息，跳过保存
+            if msg_id:
+                existing = db.query(WeChatMessage).filter(
+                    WeChatMessage.msg_id == msg_id
+                ).first()
+                if existing:
+                    logger.debug(f"[WeChat] Duplicate message {msg_id}, skipping")
+                    return
+
             db_binding = db.query(WeChatBinding).filter(
                 WeChatBinding.id == binding.id
             ).first()

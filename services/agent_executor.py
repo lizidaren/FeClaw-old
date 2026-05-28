@@ -33,6 +33,8 @@ SUBAGENT_BLOCKED_TOOLS = [
     "file_delete",
     "file_append",
     "edit",
+    "bash",             # Subagent 不得直接执行 bash（防止 echo/cp/mv 绕过文件操作限制）
+    "python_background", # Subagent 不得启动后台任务
 ]
 
 
@@ -242,8 +244,8 @@ class AgentExecutor:
                 _soul = self._read_vfs_file("/workspace/agent/soul.md")
                 if _soul:
                     _persona_parts.append(f"人格：{_soul[:200]}")
-            except Exception:
-                pass
+            except Exception as e:
+                logger.debug(f"[AgentExecutor] Failed to read soul.md for persona: {e}")
             _persona = "\n".join(_persona_parts) if _persona_parts else None
 
             try:
@@ -307,11 +309,11 @@ class AgentExecutor:
             _last["content"] = _last["content"] + f"\n\n[系统规则]\n{rules_text}"
             working_messages[-1] = _last
 
-        # 2d. 注射预取数据
+        # 2d. 注射预取数据（标记为低优先级参考信息，避免误导主模型）
         if prefetch_results:
             working_messages.append({
                 "role": "user",
-                "content": "[系统预取数据]\n" + "\n---\n".join(prefetch_results[:3]) + "\n[/系统预取数据]"
+                "content": "[系统预取数据-仅供参考]\n⚠️ 以下为预取数据，仅供参考。如果与用户消息中的实际路径/内容不一致，以用户消息为准。\n" + "\n---\n".join(prefetch_results[:3]) + "\n[/系统预取数据]"
             })
 
         # 2d2. 注射向量搜索结果（等并行向量搜索完成，超时 2s）

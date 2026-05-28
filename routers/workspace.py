@@ -131,12 +131,16 @@ async def get_memory_files(user: User = Depends(get_current_user), db: Session =
 async def get_memory(
     user_id: str,
     filename: Optional[str] = None,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
     """
     获取记忆文件内容
     如果不指定 filename，返回 memory.md 内容
     """
+    # 验证用户只能访问自己的数据
+    if str(current_user.id) != str(user_id):
+        raise HTTPException(status_code=403, detail="无权访问其他用户的数据")
     content = get_memory_content(user_id, filename)
     return MemoryContentResponse(
         user_id=str(user_id),
@@ -153,8 +157,15 @@ async def sync_memory(user: User = Depends(get_current_user), db: Session = Depe
 
 
 @router.post("/{user_id}/agent/ensure", response_model=AgentFilesResponse)
-async def ensure_files(user_id: str, db: Session = Depends(get_db)):
+async def ensure_files(
+    user_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
     """确保 agent 目录下必要文件存在"""
+    # 验证用户只能操作自己的数据
+    if str(current_user.id) != str(user_id):
+        raise HTTPException(status_code=403, detail="无权操作其他用户的数据")
     result = ensure_agent_files(user_id, db)
     return AgentFilesResponse(**result)
 

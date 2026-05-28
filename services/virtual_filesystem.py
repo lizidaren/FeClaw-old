@@ -248,6 +248,9 @@ class VirtualFileSystem:
             # 返回实际 COS key: {TENCENT_COS_PREFIX}public/{relpath}
             if path == "public" or path.startswith("public/"):
                 subpath = normalized[7:] if normalized.startswith("public/") else ""
+                # 安全检查：防止 .. 路径遍历（与下方统一逻辑保持一致）
+                if ".." in subpath:
+                    return (None, "Error: 路径不允许 ..")
                 cos_key = self._get_public_base_path() + subpath
                 return (cos_key, None)
         elif self._cwd:

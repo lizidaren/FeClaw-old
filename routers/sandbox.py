@@ -16,8 +16,10 @@ DELETE /api/sandbox/vfs/dir?path=
 """
 
 import logging
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
+from models.database import User
+from utils.auth import get_current_user
 from typing import Optional
 
 from services.sandbox_manager import (
@@ -102,7 +104,7 @@ def _get_sandbox_manager(agent_hash: str) -> SandboxManager:
 # ============================================================================
 
 @router.post("/execute", response_model=ExecuteResponse)
-async def sandbox_execute(req: ExecuteRequest):
+async def sandbox_execute(req: ExecuteRequest, user: User = Depends(get_current_user)):
     """
     执行 Python 代码（在安全沙箱中）
 
@@ -168,7 +170,7 @@ async def sandbox_execute(req: ExecuteRequest):
 
 
 @router.get("/status", response_model=StatusResponse)
-async def sandbox_status():
+async def sandbox_status(user: User = Depends(get_current_user)):
     """获取沙箱状态"""
     return StatusResponse(
         running=_global_concurrency_limiter.running_count,
@@ -179,7 +181,7 @@ async def sandbox_status():
 
 
 @router.post("/{sandbox_id}/stop")
-async def sandbox_stop(sandbox_id: str):
+async def sandbox_stop(sandbox_id: str, user: User = Depends(get_current_user)):
     """停止后台沙箱任务"""
     # 遍历所有 manager 查找任务
     for manager in _sandbox_managers.values():

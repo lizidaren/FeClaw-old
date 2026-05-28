@@ -172,8 +172,10 @@ class DiskCache:
                 size = os.path.getsize(fpath)
                 os.unlink(fpath)
                 current -= size
-            except Exception:
+            except FileNotFoundError:
                 pass
+            except Exception as e:
+                logger.debug(f"[DiskCache] File cleanup error: {e}")
 
     def _get_total_size(self) -> int:
         total = 0
@@ -182,8 +184,10 @@ class DiskCache:
                 fpath = os.path.join(self.root, fname)
                 if os.path.isfile(fpath):
                     total += os.path.getsize(fpath)
-        except Exception:
+        except FileNotFoundError:
             pass
+        except Exception as e:
+            logger.debug(f"[DiskCache] Size check error: {e}")
         return total
 
     def invalidate(self, key: str):
@@ -193,8 +197,10 @@ class DiskCache:
             try:
                 if os.path.exists(cache_path):
                     os.unlink(cache_path)
-            except Exception:
+            except FileNotFoundError:
                 pass
+            except Exception as e:
+                logger.debug(f"[DiskCache] Invalidation error for {key}: {e}")
 
     @property
     def size_mb(self) -> float:

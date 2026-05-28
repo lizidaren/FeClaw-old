@@ -366,8 +366,8 @@ try:
     if _cap:
         _libcap.cap_clear_flag(_cap, 2)  # CAP_EFFECTIVE=2
         _libcap.cap_set_proc(_cap)
-except Exception:
-    pass
+except Exception as e:
+    logger.warning(f"[Sandbox] Seccomp capability drop failed: {e}")
 
 # 3) prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, prog)
 _filter_arr = (_ctypes.c_ubyte * len(_bpf_bytes)).from_buffer_copy(_bpf_bytes)
@@ -792,7 +792,10 @@ def _vfs_walk(top, topdown=True, onerror=None, followlinks=False):
                     dirs.append(name)
                 else:
                     nondirs.append(name)
-            except Exception:
+            except OSError:
+                nondirs.append(name)
+            except Exception as e:
+                logger.debug(f"[VFS] stat failed for {name}: {e}")
                 nondirs.append(name)
         if topdown:
             yield top, dirs, nondirs

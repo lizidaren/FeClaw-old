@@ -3,6 +3,7 @@
 装饰器驱动，自动生成 OpenAI function calling schema + 自动 dispatch
 """
 import inspect
+import re
 import typing
 from typing import Dict, Any, List, Optional, Callable, get_type_hints
 
@@ -24,11 +25,15 @@ def tool(
         category: 工具分类（general / file / web / code / memory / agent）
 
     inspect.signature 会自动提取参数名、类型（通过 type hints）、默认值
+    参数描述自动从 docstring 的 ``:param name: description`` 中提取
     """
     def decorator(func: Callable) -> Callable:
         nonlocal name
         if name is None:
             name = func.__name__
+
+        # 从 docstring 提取参数描述
+        param_descriptions = _extract_param_descriptions(func)
 
         # 从 type hints 和 inspect 提取 schema
         sig = inspect.signature(func)
@@ -46,6 +51,10 @@ def tool(
             json_type = _python_type_to_json_type(param_type)
 
             prop = {"type": json_type}
+
+            # 注入参数描述
+            if param_name in param_descriptions:
+                prop["description"] = param_descriptions[param_name]
 
             # 如果有默认值，写入 schema
             if param.default is not inspect.Parameter.empty:
@@ -109,6 +118,25 @@ def _python_type_to_json_type(py_type) -> str:
             py_type = non_none[0]
 
     return type_map.get(py_type, "string")
+
+
+def _extract_param_descriptions(func: Callable) -> Dict[str, str]:
+    """从函数 docstring 中提取 ``:param name: description`` 格式的参数描述
+
+    Supports::
+
+        :param name: description text
+        :param type name: description text (type prefix is ignored)
+    """
+    doc = func.__doc__
+    if not doc:
+        return {}
+
+    descriptions = {}
+    # Match both ":param name: desc" and ":param type name: desc"
+    for m in re.finditer(r':param\s+(?:\w+\s+)?(\w+)\s*:\s*(.+)', doc):
+        descriptions[m.group(1)] = m.group(2).strip()
+    return descriptions
 
 
 def get_tool_schemas() -> List[Dict]:
