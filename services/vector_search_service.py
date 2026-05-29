@@ -10,9 +10,11 @@ DNS 说明:
 
 import asyncio
 import functools
+import json
 import logging
 import os
 import socket
+import sqlite3
 from typing import List, Optional
 
 import httpx
@@ -264,6 +266,188 @@ class VectorSearchService:
         merged.sort(key=lambda x: x.get("score", 0), reverse=True)
         return merged[:top_k]
 
+    async def search_with_rerank(
+        self, query: str, index: str = None, top_k: int = 5, rerank: bool = True,
+    ) -> List[dict]:
+        """搜索 + 可选重排序
+
+        Args:
+            query: 查询文本
+            index: 指定索引（None 则自动选择）
+            top_k: 最终返回结果数
+            rerank: 是否启用重排序（True 时先取 top_k*10 候选再用 RerankService 精排）
+
+        Returns:
+            排序后的文档列表，每条含 rerank_score（如果 rerank=True）
+        """
+        if rerank:
+            # 先取 50 条候选，再用 reranker 精排到 top_k
+            candidate_k = max(top_k, 50)
+            candidates = await self.search(query, index=index, top_k=candidate_k)
+            if not candidates:
+                return []
+
+            from services.rerank_service import RerankService
+
+            reranker = RerankService()
+            # 构造 documents 格式：{text, metadata, ...}
+            docs = []
+            for c in candidates:
+                docs.append({
+                    "text": c.get("metadata", {}).get("text", ""),
+                    "metadata": c.get("metadata", {}),
+                    "key": c.get("key", ""),
+                    "score": c.get("score", 0),
+                    "source": c.get("source", ""),
+                })
+
+            reranked = await reranker.rerank(query, docs, top_n=top_k)
+            return reranked
+
+        return await self.search(query, index=index, top_k=top_k)
+
+    async def search_gaokao(self, query: str, top_k: int = 5) -> List[dict]:
+        """搜索 idx-public-gaokao-kb（高考题库），带重排序
+
+        如果 idx-public-gaokao-kb 不存在或为空，回退到 idx-public-kb 并按 source 过滤。
+        """
+        from services.rerank_service import RerankService
+
+        # 尝试从 idx-public-gaokao-kb 搜索
+        try:
+            candidates = await self.search(query, index="idx-public-gaokao-kb", top_k=50)
+            gaokao_candidates = [
+                c for c in candidates
+                if c.get("metadata", {}).get("source", "").startswith("gaokao")
+            ]
+            if gaokao_candidates:
+                reranker = RerankService()
+                docs = self._build_rerank_docs(gaokao_candidates)
+                return await reranker.rerank(query, docs, top_n=top_k)
+        except Exception as e:
+            logger.warning("search_gaokao on idx-public-gaokao-kb failed: %s, falling back", e)
+
+        # 回退：从 idx-public-kb 搜索并过滤 gaokao 来源
+        candidates = await self.search(query, index="idx-public-kb", top_k=50)
+        gaokao_candidates = [
+            c for c in candidates
+            if c.get("metadata", {}).get("source", "").startswith("gaokao")
+        ]
+        if not gaokao_candidates:
+            logger.info("search_gaokao: no gaokao results found in idx-public-kb either")
+            return []
+
+        reranker = RerankService()
+        docs = self._build_rerank_docs(gaokao_candidates)
+        return await reranker.rerank(query, docs, top_n=top_k)
+
+    @staticmethod
+    def _build_rerank_docs(candidates: List[dict]) -> List[dict]:
+        """Build rerank document list from search candidates."""
+        return [
+            {
+                "text": c.get("metadata", {}).get("text", ""),
+                "metadata": c.get("metadata", {}),
+                "key": c.get("key", ""),
+                "score": c.get("score", 0),
+                "source": c.get("source", ""),
+            }
+            for c in candidates
+        ]
+
+    async def search_textbook(self, query: str, top_k: int = 5) -> List[dict]:
+        """搜索 idx-public-textbook-kb（教材知识库），带重排序
+        迁移完成后将完全使用 idx-public-textbook-kb，目前以 idx-public-kb 为回退
+        """
+        from services.rerank_service import RerankService
+
+        try:
+            candidates = await self.search(query, index="idx-public-textbook-kb", top_k=50)
+            if candidates:
+                reranker = RerankService()
+                docs = self._build_rerank_docs(candidates)
+                return await reranker.rerank(query, docs, top_n=top_k)
+        except Exception as e:
+            logger.warning("search_textbook: idx-public-textbook-kb failed, falling back: %s", e)
+
+        candidates = await self.search(query, index="idx-public-kb", top_k=50)
+        _GAOKAO_SOURCES = ("gaokao-bench",)
+        textbook_candidates = [
+            c for c in candidates
+            if c.get("metadata", {}).get("source", "") not in _GAOKAO_SOURCES
+        ]
+        if not textbook_candidates:
+            return []
+        reranker = RerankService()
+        docs = self._build_rerank_docs(textbook_candidates)
+        return await reranker.rerank(query, docs, top_n=top_k)
+
+    async def search_public(self, query: str, top_k: int = 5) -> List[dict]:
+        """多源分层搜索：合并库 top_10 + 教材 top_50 + 高考 top_50 → 去重 → 重排序"""
+        from services.rerank_service import RerankService
+
+        tasks = [
+            self.search(query, index="idx-public-kb", top_k=10),
+            self.search(query, index="idx-public-textbook-kb", top_k=50),
+            self.search(query, index="idx-public-gaokao-kb", top_k=50),
+            self.search(query, index="idx-public-math-trends", top_k=50),
+        ]
+        results_list = await asyncio.gather(*tasks, return_exceptions=True)
+
+        all_docs = []
+        seen = set()
+        for results in results_list:
+            if isinstance(results, Exception):
+                logger.warning("search_public source failed: %s", results)
+                continue
+            for r in results:
+                k = r.get("key", "")
+                if k and k not in seen:
+                    seen.add(k)
+                    text = r.get("metadata", {}).get("text", "")
+                    all_docs.append({
+                        "text": text,
+                        "key": r.get("key", ""),
+                        "score": r.get("score", 0),
+                        "source": r.get("source", ""),
+                    })
+
+        # 3. SQLite kaoxiang kaodian 结构化数据查询
+        try:
+            kd_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data', 'kaoxiang.db')
+            if os.path.exists(kd_path):
+                conn = sqlite3.connect(kd_path)
+                cursor = conn.cursor()
+                like = f'%{query}%'
+                cursor.execute(
+                    'SELECT kaodian, exam_examples, exam_trend, exam_frequency, core_competency, topic_full '
+                    'FROM kaoxiang_kaodian WHERE kaodian LIKE ? OR exam_trend LIKE ? OR topic_full LIKE ? LIMIT 10',
+                    (like, like, like)
+                )
+                for row in cursor.fetchall():
+                    name, examples_raw, trend, freq, competency, topic = row
+                    examples = ', '.join(json.loads(examples_raw or '[]')[:5])
+                    text = f'【考频数据】考点「{name}」近4年考频{freq}，核心素养{competency}，考向：{trend}。真题示例：{examples}'
+                    key = f'kaoxiang-sqlite-{name}'
+                    if key not in seen:
+                        seen.add(key)
+                        all_docs.append({
+                            'text': text,
+                            'key': key,
+                            'score': 0.5,
+                            'source': 'kaoxiang_sqlite',
+                            'metadata': {'type': 'kaodian', 'source': 'kaoxiang_sqlite'},
+                        })
+                conn.close()
+        except Exception as e:
+            logger.warning('kaoxiang_sqlite search failed: %s', e)
+
+        if not all_docs:
+            return []
+
+        reranker = RerankService()
+        return await reranker.rerank(query, all_docs, top_n=top_k)
+
     async def search_memory(self, query: str, top_k: int = 3) -> List[dict]:
         """搜索 Agent 对话记忆（仅当有 agent_hash）"""
         if not self.agent_hash:
@@ -374,9 +558,21 @@ class VectorSearchService:
         vectors = resp_data.get("vectors", [])
         results = []
         for v in vectors:
+            metadata = v.get("metadata", {})
+            # COS SDK returns metadata as string (JSON or Python repr), parse to dict
+            if isinstance(metadata, str):
+                import json
+                try:
+                    metadata = json.loads(metadata)
+                except json.JSONDecodeError:
+                    try:
+                        import ast
+                        metadata = ast.literal_eval(metadata)
+                    except (ValueError, SyntaxError):
+                        pass
             results.append({
                 "key": v.get("key", ""),
                 "score": max(0.0, min(1.0, 1.0 - v.get("distance", 0))),
-                "metadata": v.get("metadata", {}),
+                "metadata": metadata,
             })
         return results
