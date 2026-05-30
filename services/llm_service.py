@@ -599,7 +599,7 @@ class LLMService:
                     last_error = e
                     logger.warning(f"[LLM] HTTP {status} (attempt {attempt + 1}/{max_retries})")
                 else:
-                    raise  # 非暂时性错误，不重试
+                    raise  # 非暂时性错误（401/402/403/5xx等），不重试
             except Exception as e:
                 # 网络错误（连接重置等）重试
                 last_error = e
@@ -730,7 +730,28 @@ class LLMService:
             response.raise_for_status()
             return response.json()
 
-        result = await self._retry_call(_call)
+        # 尝试主提供商，失败时 fallback 到备用提供商
+        try:
+            result = await self._retry_call(_call)
+        except Exception as primary_err:
+            fallback_prov = getattr(settings, "FALLBACK_LLM_PROVIDER", "")
+            if not fallback_prov or fallback_prov == provider_name:
+                raise primary_err
+
+            fallback_model = getattr(settings, "FALLBACK_LLM_MODEL", "glm-4.7")
+            logger.warning(
+                "LLM fallback: %s/%s failed (%s), switching to %s/%s",
+                provider_name, payload.get("model", "?"), primary_err,
+                fallback_prov, fallback_model
+            )
+            provider_name = fallback_prov
+            payload["model"] = fallback_model
+            api_key, base_url = _resolve_provider(provider_name)
+            headers = {
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json"
+            }
+            result = await self._retry_call(_call)
 
         message = result.get("choices", [{}])[0].get("message", {})
         content = message.get("content", "") or ""
@@ -775,13 +796,12 @@ class LLMService:
         if tools:
             payload["tools"] = tools
 
-        # DeepSeek 深度思考控制：默认启用（thinking），需显式关闭
+        # DeepSeek 深度思考控制
         if provider_name == "deepseek":
             if reasoning_effort in ("high", "max"):
                 payload["thinking"] = {"type": "enabled"}
             elif reasoning_effort == "off":
                 payload["thinking"] = {"type": "disabled"}
-            # reasoning_effort=None 时不传参，保持 DeepSeek 默认行为
 
         # 记录统计
         asyncio.create_task(self._record_stat(provider_name, model or "deepseek-chat", request_type))
@@ -804,7 +824,30 @@ class LLMService:
                 stream=True
             )
 
-        response = await self._retry_call(_connect)
+        # 尝试主提供商，失败时 fallback 到备用提供商
+        try:
+            response = await self._retry_call(_connect)
+        except Exception as primary_err:
+            fallback_prov = getattr(settings, "FALLBACK_LLM_PROVIDER", "")
+            if not fallback_prov or fallback_prov == provider_name:
+                raise primary_err
+
+            fallback_model = getattr(settings, "FALLBACK_LLM_MODEL", "glm-4.7")
+            logger.warning(
+                "LLM fallback: %s/%s failed (%s), switching to %s/%s",
+                provider_name, payload.get("model", "?"), primary_err,
+                fallback_prov, fallback_model
+            )
+            provider_name = fallback_prov
+            payload["model"] = fallback_model
+            payload.pop("thinking", None)  # DeepSeek 特定参数，fallback 时移除
+            api_key, base_url = _resolve_provider(provider_name)
+            headers = {
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json"
+            }
+            response = await self._retry_call(_connect)
+
         try:
             response.raise_for_status()
 

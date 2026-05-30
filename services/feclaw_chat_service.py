@@ -11,6 +11,7 @@ import json
 import base64
 import time
 import logging
+import asyncio
 from datetime import datetime
 from typing import AsyncGenerator, Optional
 from sqlalchemy.orm import Session
@@ -19,6 +20,7 @@ import httpx
 
 from models.database import ConversationSession
 from models.chat import ChatEventType
+from config import settings
 from services.chat_service import ChatService
 from services.virtual_filesystem import VirtualFileSystem
 from services.storage_service import StorageService
@@ -241,9 +243,45 @@ class FeClawChatService:
         
         # 保存 AI 回复
         self.add_message(session, "assistant", full_response)
-        
+
         # 返回完成事件
         yield f"event: done\ndata: {json.dumps({'session_id': session.session_id, 'usage': usage}, ensure_ascii=False)}\n\n"
+
+        # 会话记忆后台提取（非阻塞安全网，ChatService 内部已有主钩子）
+        if getattr(settings, 'SESSION_MEMORY_ENABLED', True):
+            asyncio.create_task(self._maybe_extract_session_memory(session))
+
+    async def _maybe_extract_session_memory(self, session):
+        """后置钩子：WeChat/Web 通道的会话记忆提取"""
+        try:
+            from services.session_memory_service import SessionMemoryService
+
+            svc = SessionMemoryService(agent_hash=self.agent_hash)
+            session_messages = self._parse_messages(session.messages)
+
+            # 转换为统一格式
+            messages = [
+                {"role": m.get("role", "user"), "content": m.get("content", "")}
+                for m in session_messages
+            ]
+
+            is_initialized = svc.is_memory_initialized()
+            decision = svc.should_extract(
+                messages=messages,
+                is_initialized=is_initialized,
+            )
+
+            if not decision["should_extract"]:
+                return
+
+            logger.info(
+                "[FeClawChat] Triggering session memory extraction: %s",
+                decision["reason"]
+            )
+            await svc.extract(messages)
+
+        except Exception as e:
+            logger.error("[FeClawChat] Session memory extraction error: %s", e, exc_info=True)
     
     def get_or_create_session(
         self,

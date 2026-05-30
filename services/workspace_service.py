@@ -34,17 +34,6 @@ DEFAULT_IDENTITY = """# 身份配置
 """
 
 DEFAULT_MEMORY_HEADER = """# 长期记忆
-
-## 重要信息
-- 用户正在使用 FirstEntrance 智能学习助手
-
-## 学习偏好
-暂无记录
-
-## 知识掌握情况
-暂无记录
-
-## 对话历史摘要
 """
 
 

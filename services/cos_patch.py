@@ -22,9 +22,13 @@ def apply_cos_patch():
 
         def _patched_read(self, chunk_size=4096, auto_decompress=False):
             """读取 StreamBody 全部内容（而非仅一个 chunk）"""
+            from requests.exceptions import StreamConsumedError
             chunks = []
             while True:
-                chunk = _original_read(self, chunk_size, auto_decompress)
+                try:
+                    chunk = _original_read(self, chunk_size, auto_decompress)
+                except StreamConsumedError:
+                    break
                 if not chunk:
                     break
                 chunks.append(chunk)

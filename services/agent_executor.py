@@ -7,8 +7,6 @@ import json
 import time
 import logging
 import asyncio
-import threading
-from datetime import datetime
 from typing import List, Dict, Optional, AsyncGenerator
 
 from config import settings
@@ -41,8 +39,6 @@ SUBAGENT_BLOCKED_TOOLS = [
 class AgentExecutor:
     """Agent 执行器：处理 LLM 对话、工具调用循环、上下文管理"""
 
-    _memory_lock = threading.Lock()
-
     def __init__(self, agent_hash: str, tools: AgentToolsService, blocked_tools: Optional[List[str]] = None):
         """
         Args:
@@ -57,6 +53,7 @@ class AgentExecutor:
         self._agent_profile = None
         self._skip_compact = False  # 防止 pre_compact 递归调用 compact
         self._skip_smart_router = False  # 递归调用时跳过 SR 阶段
+        self._typing_callback = None  # Set by caller for typing refresh
 
     @property
     def user_id(self) -> str:
@@ -217,7 +214,14 @@ class AgentExecutor:
         try:
             from services.vector_search_service import VectorSearchService
             _vs = VectorSearchService(agent_hash=self.agent_hash)
-            _vec_task = asyncio.create_task(_vs.search(last_text, top_k=5))
+            if getattr(self, '_skip_smart_router', False) or not getattr(self, 'agent_profile', None) or not self.agent_profile.sr_enabled:
+                # SR disabled: use quality search with high threshold
+                _vec_task = asyncio.create_task(_vs.search_public_with_quality(
+                    last_text, top_k=5, agent_hash=self.agent_hash, min_score=0.5))
+            else:
+                # SR enabled: use quality search (SR will evaluate relevance)
+                _vec_task = asyncio.create_task(_vs.search_public_with_quality(
+                    last_text, top_k=5, agent_hash=self.agent_hash, min_score=0.0))
         except Exception as e:
             logger.warning(f"[AgentExecutor] VectorSearch init failed: {e}")
 
@@ -274,6 +278,16 @@ class AgentExecutor:
             # 容错：SR 没生成缓冲消息时的后备
             yield Step(step_type="thinking", content="让我想想...🤔")
 
+        # Schedule typing indicator refresh after SR buffer (1s delay)
+        if decision.buffer_msg and hasattr(self, '_typing_callback') and self._typing_callback:
+            async def _delayed_typing():
+                await asyncio.sleep(1.0)
+                try:
+                    await self._typing_callback()
+                except Exception:
+                    pass
+            asyncio.create_task(_delayed_typing())
+
         # 复制消息列表，避免修改原始消息
         working_messages = messages.copy()
         tool_definitions = self._get_tool_definitions()
@@ -289,7 +303,7 @@ class AgentExecutor:
                 tool_name = cmd.get("tool", "")
                 query = cmd.get("query", "")
                 args = cmd.get("args", {})
-                if tool_name in ("web_search", "file_read", "file_list") and query:
+                if tool_name in ("web_search", "file_read", "file_list", "knowledge_search") and query:
                     try:
                         result = await self.execute_tool(tool_name, {"query": query, **args})
                         logger.info(f"[AgentExecutor] Prefetch {tool_name}({query[:50]}) OK ({len(result)} chars)")
@@ -547,20 +561,7 @@ class AgentExecutor:
         compactor = MessageCompactor(max_recent=20, compression_ratio=0.3)
         compressed = await compactor.compact(messages, agent=self)
 
-        # 写入 memory.md
-        original_count = len(messages)
-        summary = f"\n## {datetime.now().strftime('%Y-%m-%d')} 上下文压缩\n- 原始消息数: {original_count}\n- 压缩后: {len(compressed)} 条\n"
-        self._append_to_memory(summary)
-
         return compressed
-
-    def _append_to_memory(self, content: str):
-        """追加内容到 memory.md（通过 VFS，线程安全）"""
-        with self._memory_lock:
-            try:
-                self.tools.vfs.echo(content, '/workspace/agent/memory.md', append=True)
-            except Exception as e:
-                logger.error(f"[AgentExecutor] VFS 记忆追加失败: {e}")
 
     def _get_tool_definitions(self) -> List[Dict]:
         """返回工具定义列表（从 TOOL_REGISTRY 自动生成），排除禁用的工具"""
@@ -594,11 +595,16 @@ class AgentExecutor:
     @staticmethod
     def _build_knowledge_injection(vec_results: list) -> str:
         """构建向量搜索结果的注入文本
-        
+
         按来源分组（公共知识库 / 私有知识库 / 对话记忆），
         对每条结果应用智能裁剪，并附上 key 供工具调用。
         """
         # 按来源分组
+        # search_public_with_quality 返回的 source 值:
+        # "textbook", "gaokao", "math_trends", "knowledge_base", "conversation_memory"
+        # 教材/高考/考向数据归入公共知识库
+        PUBLIC_SOURCES = {"textbook", "gaokao", "math_trends", "public_knowledge"}
+
         sections = {
             "public_knowledge": [],
             "knowledge_base": [],
@@ -613,7 +619,9 @@ class AgentExecutor:
             text = r.get("metadata", {}).get("text", "")
             if not text:
                 continue
-            sections.get(source, sections["knowledge_base"]).append((key, score, text))
+            section_key = "public_knowledge" if source in PUBLIC_SOURCES else source
+            if section_key in sections:
+                sections[section_key].append((key, score, text))
 
         # 来源→库映射（对应 knowledge_get 的 source 参数值）
         source_to_lib = {
@@ -626,7 +634,7 @@ class AgentExecutor:
         section_labels = [
             ("public_knowledge", "📖 公共知识库"),
             ("knowledge_base", "📚 私有知识库"),
-            ("conversation_memory", "📝 对话记忆"),
+            ("conversation_memory", "【相关历史会话】"),
         ]
         inject_parts = []
         for key_name, label in section_labels:

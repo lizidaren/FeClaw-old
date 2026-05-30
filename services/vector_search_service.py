@@ -2,13 +2,10 @@
 向量搜索服务
 - Embedding: Qwen3 text-embedding-v4 (1024d) via DashScope OpenAI 兼容接口
 - 存储: COS 向量存储桶 CosVectorsClient
-
-DNS 说明:
-  WSL 下 Python socket 无法解析 custom DNS 域名 (vectors.ap-guangzhou.coslake.com)，
-  通过 patch socket.getaddrinfo 将域名映射到 IP 222.79.123.48 解决。
 """
 
 import asyncio
+import contextlib
 import functools
 import json
 import logging
@@ -31,6 +28,58 @@ VECTOR_DIMENSION = 1024
 VECTOR_ENDPOINT = "vectors.ap-guangzhou.coslake.com"
 VECTOR_ENDPOINT_SUFFIX = "." + VECTOR_ENDPOINT
 VECTOR_IP = "222.79.123.48"
+
+_is_wsl = "microsoft" in __import__("platform").uname().release.lower()
+_original_getaddrinfo = socket.getaddrinfo
+
+
+@contextlib.contextmanager
+def _vector_dns_scope():
+    """局部 DNS patch：在 socket 层将 VECTOR_ENDPOINT 解析为 VECTOR_IP。
+
+    仅 WSL 下生效。URL 保持域名不变（SSL 证书匹配），只在建立 TCP 连接时
+    将域名解析指向硬编码 IP。退出 scope 后自动恢复。
+    """
+    if not _is_wsl:
+        yield
+        return
+
+    @functools.wraps(_original_getaddrinfo)
+    def _patched(host, port, family=0, type_=0, proto=0, flags=0):
+        if host is not None:
+            host_str = host.decode() if isinstance(host, bytes) else host
+            if host_str == VECTOR_ENDPOINT or host_str.endswith(VECTOR_ENDPOINT_SUFFIX):
+                host = VECTOR_IP
+        return _original_getaddrinfo(host, port, family, type_, proto, flags)
+
+    socket.getaddrinfo = _patched
+    try:
+        yield
+    finally:
+        socket.getaddrinfo = _original_getaddrinfo
+
+
+class _VectorClientWrapper:
+    """CosVectorsClient 包装器：每次方法调用自动套上 _vector_dns_scope。
+
+    WSL 下 COS SDK 无法解析自定义 DNS 域名，需要在建立连接时临时劫持 DNS。
+    非 WSL 环境直接透传。
+    """
+
+    def __init__(self, client):
+        self._client = client
+
+    def __getattr__(self, name):
+        attr = getattr(self._client, name)
+        if _is_wsl and callable(attr):
+            @functools.wraps(attr)
+            def wrapped(*args, **kwargs):
+                with _vector_dns_scope():
+                    return attr(*args, **kwargs)
+            return wrapped
+        return attr
+
+
 # Embedding API
 EMBEDDING_API_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1/embeddings"
 EMBEDDING_MODEL = "text-embedding-v4"
@@ -44,47 +93,27 @@ CHARS_PER_TOKEN = 2
 MAX_CHARS = MAX_TOKENS * CHARS_PER_TOKEN
 
 
+TEXTBOOK_SUBJECT_INDEXES = [
+    "idx-public-chemistry-textbook",
+    "idx-public-math-rja-textbook",
+    "idx-public-math-xj-textbook",
+    "idx-public-physics-textbook",
+    "idx-public-biology-textbook",
+    "idx-public-chinese-textbook",
+    "idx-public-english-textbook",
+    "idx-public-geography-textbook",
+    "idx-public-politics-textbook",
+]
+
+
 class VectorSearchService:
     """向量搜索服务"""
 
-    _dns_patched = False
+    __slots__ = ('agent_hash', '_client')
 
     def __init__(self, agent_hash: str = None):
         self.agent_hash = agent_hash
         self._client = None
-        self._patch_dns()
-
-    # ----- DNS -----
-
-    @classmethod
-    def _patch_dns(cls):
-        """patch socket.getaddrinfo 以解决 WSL DNS 解析失败问题
-
-        httpcore 传入的 host 可能是 bytes（如 b'dashscope.aliyuncs.com'），
-        需先 decode 再比较。
-        """
-        if cls._dns_patched:
-            return
-
-        # Only needed on WSL — skip on native Linux/macOS
-        import platform
-        if "microsoft" not in platform.uname().release.lower():
-            cls._dns_patched = True
-            return
-
-        original_getaddrinfo = socket.getaddrinfo
-
-        @functools.wraps(original_getaddrinfo)
-        def patched_getaddrinfo(host, port, family=0, type_=0, proto=0, flags=0):
-            if host is not None:
-                host_str = host.decode() if isinstance(host, bytes) else host
-                if host_str == VECTOR_ENDPOINT or host_str.endswith(VECTOR_ENDPOINT_SUFFIX):
-                    host = VECTOR_IP
-            return original_getaddrinfo(host, port, family, type_, proto, flags)
-
-        socket.getaddrinfo = patched_getaddrinfo
-        cls._dns_patched = True
-        logger.info("DNS patched: *%s -> %s", VECTOR_ENDPOINT_SUFFIX, VECTOR_IP)
 
     # ----- COS Client -----
 
@@ -102,7 +131,10 @@ class VectorSearchService:
             Endpoint=VECTOR_ENDPOINT,
             Scheme="https",
         )
-        self._client = CosVectorsClient(config)
+        # WSL: 包装客户端，每次方法调用自动套上 DNS scope（保持 URL 域名不变）
+        with _vector_dns_scope():
+            raw = CosVectorsClient(config)
+        self._client = _VectorClientWrapper(raw) if _is_wsl else raw
         return self._client
 
     def _get_index_name(self, prefix: str) -> str:
@@ -250,7 +282,6 @@ class VectorSearchService:
         source_map = {
             self._get_index_name("kb"): "knowledge_base",
             self._get_index_name("conv"): "conversation_memory",
-            "idx-public-kb": "public_knowledge",
         }
         merged = []
         for idx, results in zip(indexes, results_list):
@@ -318,7 +349,7 @@ class VectorSearchService:
             candidates = await self.search(query, index="idx-public-gaokao-kb", top_k=50)
             gaokao_candidates = [
                 c for c in candidates
-                if c.get("metadata", {}).get("source", "").startswith("gaokao")
+                if c.get("metadata", {}).get("source", "") in ("53-gaokao", "gaokao-bench", "gaokao")
             ]
             if gaokao_candidates:
                 reranker = RerankService()
@@ -331,7 +362,7 @@ class VectorSearchService:
         candidates = await self.search(query, index="idx-public-kb", top_k=50)
         gaokao_candidates = [
             c for c in candidates
-            if c.get("metadata", {}).get("source", "").startswith("gaokao")
+            if c.get("metadata", {}).get("source", "") in ("53-gaokao", "gaokao-bench", "gaokao")
         ]
         if not gaokao_candidates:
             logger.info("search_gaokao: no gaokao results found in idx-public-kb either")
@@ -448,6 +479,114 @@ class VectorSearchService:
         reranker = RerankService()
         return await reranker.rerank(query, all_docs, top_n=top_k)
 
+    async def search_quality_textbook(self, query: str, top_k: int = 50, agent_hash: str = None, min_score: float = 0.0) -> List[dict]:
+        """Search all 9 high-quality per-subject textbook indexes + trends + agent KB. Parallel, merge, dedup, return."""
+        vec = await self.embed(query)
+        if not vec:
+            return []
+        tasks = [self._query_index(vec, idx, top_k) for idx in TEXTBOOK_SUBJECT_INDEXES]
+        if agent_hash:
+            tasks.append(self._query_index(vec, f"idx-{agent_hash}-kb", 10))
+        tasks.append(self._query_index(vec, "idx-public-math-trends", top_k))
+
+        results_list = await asyncio.gather(*tasks, return_exceptions=True)
+
+        merged = []
+        seen = set()
+        for results in results_list:
+            if isinstance(results, Exception):
+                logger.warning("search_quality_textbook source failed: %s", results)
+                continue
+            for r in results:
+                k = r.get("key", "")
+                score = r.get("score", 0)
+                if score < min_score:
+                    continue
+                if k and k not in seen:
+                    seen.add(k)
+                    merged.append(r)
+
+        return merged
+
+    async def search_public_with_quality(self, query: str, top_k: int = 5, agent_hash: str = None, min_score: float = 0.0) -> List[dict]:
+        """Multi-source quality search: 9 subject indexes + trends + gaokao + agent KB + conv.
+        Returns results suitable for prompt injection."""
+        from services.rerank_service import RerankService
+
+        vec = await self.embed(query)
+        if not vec:
+            return []
+
+        # Build parallel search tasks
+        tasks = []
+        task_labels = []
+
+        # 9 subject textbook indexes (50 results each)
+        for idx in TEXTBOOK_SUBJECT_INDEXES:
+            tasks.append(self._query_index(vec, idx, 50))
+            task_labels.append(idx)
+
+        # Math trends
+        tasks.append(self._query_index(vec, "idx-public-math-trends", 50))
+        task_labels.append("idx-public-math-trends")
+
+        # Gaokao KB
+        tasks.append(self._query_index(vec, "idx-public-gaokao-kb", 50))
+        task_labels.append("idx-public-gaokao-kb")
+
+        # Agent private KB and conv
+        if agent_hash:
+            tasks.append(self._query_index(vec, f"idx-{agent_hash}-kb", 10))
+            task_labels.append(f"idx-{agent_hash}-kb")
+            tasks.append(self._query_index(vec, f"idx-{agent_hash}-conv", 10))
+            task_labels.append(f"idx-{agent_hash}-conv")
+
+
+
+        results_list = await asyncio.gather(*tasks, return_exceptions=True)
+
+        # Merge, filter by min_score, dedup
+        all_docs = []
+        seen = set()
+        source_map = {
+            **{idx: "textbook" for idx in TEXTBOOK_SUBJECT_INDEXES},
+            "idx-public-math-trends": "math_trends",
+            "idx-public-gaokao-kb": "gaokao",
+        }
+
+        for idx_label, results in zip(task_labels, results_list):
+            if isinstance(results, Exception):
+                logger.warning("search_public_with_quality source %s failed: %s", idx_label, results)
+                continue
+            for r in results:
+                score = r.get("score", 0)
+                if score < min_score:
+                    continue
+                k = r.get("key", "")
+                if k and k not in seen:
+                    seen.add(k)
+                    text = r.get("metadata", {}).get("text", "")
+                    source = source_map.get(idx_label, "textbook")
+                    # agent KB/conv labels
+                    if agent_hash and idx_label == f"idx-{agent_hash}-kb":
+                        source = "knowledge_base"
+                    elif agent_hash and idx_label == f"idx-{agent_hash}-conv":
+                        source = "conversation_memory"
+                    all_docs.append({
+                        "text": text,
+                        "key": k,
+                        "score": score,
+                        "source": source,
+                        "metadata": r.get("metadata", {}),
+                    })
+
+        if not all_docs:
+            return []
+
+        # Sort by score desc, return top_k
+        all_docs.sort(key=lambda x: x.get("score", 0), reverse=True)
+        return all_docs[:top_k]
+
     async def search_memory(self, query: str, top_k: int = 3) -> List[dict]:
         """搜索 Agent 对话记忆（仅当有 agent_hash）"""
         if not self.agent_hash:
@@ -460,21 +599,37 @@ class VectorSearchService:
         idx = self._get_index_name("conv")
         return await self._query_index(vec, idx, top_k)
 
-    async def _query_index(self, vec: List[float], index: str, top_k: int) -> List[dict]:
-        """对单个 index 执行向量查询"""
+    async def _query_index(self, vec: List[float], index: str, top_k: int, filter: dict = None, timeout: float = 15.0) -> List[dict]:
+        """对单个 index 执行向量查询
+
+        Args:
+            vec: 查询向量
+            index: 索引名
+            top_k: 返回数量
+            filter: 元数据过滤条件（dict），如 {"source": {"$in": ["53-gaokao"]}}
+            timeout: 超时秒数（默认15s）
+        """
         try:
             client = self._get_client()
+            kwargs = {
+                "Bucket": VECTOR_BUCKET,
+                "Index": index,
+                "QueryVector": {"float32": vec},
+                "TopK": top_k,
+                "ReturnDistance": True,
+                "ReturnMetaData": True,
+            }
+            if filter:
+                kwargs["Filter"] = filter
             # COS SDK 是同步的，用线程包装避免阻塞事件循环
-            resp_headers, resp_data = await asyncio.to_thread(
-                client.query_vectors,
-                Bucket=VECTOR_BUCKET,
-                Index=index,
-                QueryVector={"float32": vec},
-                TopK=top_k,
-                ReturnDistance=True,
-                ReturnMetaData=True,
+            resp_headers, resp_data = await asyncio.wait_for(
+                asyncio.to_thread(client.query_vectors, **kwargs),
+                timeout=timeout
             )
             return self._parse_query_response(resp_data)
+        except asyncio.TimeoutError:
+            logger.warning("_query_index timeout (%ss) on %s (top_k=%d)", timeout, index, top_k)
+            return []
         except Exception as e:
             logger.error("COS query_vectors failed on index %s: %s", index, e)
             return []
