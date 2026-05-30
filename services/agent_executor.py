@@ -251,7 +251,7 @@ class AgentExecutor:
                     self._cached_persona = self._read_vfs_file("/workspace/agent/soul.md")
                 _soul = self._cached_persona
                 if _soul:
-                    _persona_parts.append(f"人格：{_soul[:200]}")
+                    _persona_parts.append(f"人格：{_soul[:500]}")
             except Exception as e:
                 logger.debug(f"[AgentExecutor] Failed to read soul.md for persona: {e}")
             _persona = "\n".join(_persona_parts) if _persona_parts else None

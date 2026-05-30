@@ -1097,7 +1097,20 @@ async def setup_message_handler():
 
                             try:
                                 from services.smart_router import SmartRouter
-                                _persona = f"名称：{_ap.name}" if _ap and _ap.name else None
+                                _persona_parts = []
+                                if _ap:
+                                    _persona_parts.append(f"名称：{_ap.name}")
+                                    if _ap.description:
+                                        _persona_parts.append(f"简介：{_ap.description}")
+                                try:
+                                    from services.agent_tools_service import AgentToolsService
+                                    _tools = AgentToolsService(binding.agent_hash)
+                                    _soul = _tools.vfs.cat("/workspace/agent/soul.md")
+                                    if _soul and not _soul.startswith('Error'):
+                                        _persona_parts.append(f"人格：{_soul[:500]}")
+                                except Exception:
+                                    pass
+                                _persona = "\n".join(_persona_parts) if _persona_parts else None
                                 _sr_router = SmartRouter()
                                 _sr_dec = await _sr_router.route(
                                     text="", context=None,
