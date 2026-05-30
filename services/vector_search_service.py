@@ -508,52 +508,140 @@ class VectorSearchService:
 
         return merged
 
+    # ── Qwen subject routing ──────────────────────────────────────────
+    _QWEN_ROUTING_PROMPT = """你是AI知识库的路由器。判断用户搜索内容属于哪个学科，分配搜索权重。
+
+可用学科和对应索引：
+- chemistry: 化学
+- math: 数学（人教A版）
+- math-xj: 数学（湘教版）
+- physics: 物理
+- biology: 生物
+- chinese: 语文
+- english: 英语
+- geography: 地理
+- politics: 政治
+
+权重决定各学科搜索多少结果。总和可以不是1，但不要差异过大。
+
+返回JSON：
+{"routes": [{"index": "chemistry", "weight": 0.6}, {"index": "biology", "weight": 0.4}], "reasoning": "涉及葡萄糖，属于化学有机物和生物代谢"}
+
+规则：
+- 精确匹配（如"复数的三角形式"）→ 单一学科权重接近1
+- 跨学科（如"葡萄糖"）→ 多学科合理分配
+- 泛知识/常识（如"飞机"）→ 返回空routes列表，均衡搜索所有学科"""
+
+    _ROUTE_TO_INDEX = {
+        "chemistry": "idx-public-chemistry-textbook",
+        "math": "idx-public-math-rja-textbook",
+        "math-xj": "idx-public-math-xj-textbook",
+        "physics": "idx-public-physics-textbook",
+        "biology": "idx-public-biology-textbook",
+        "chinese": "idx-public-chinese-textbook",
+        "english": "idx-public-english-textbook",
+        "geography": "idx-public-geography-textbook",
+        "politics": "idx-public-politics-textbook",
+    }
+
+    async def _route_subjects(self, query: str) -> tuple:
+        """用Qwen判断查询关联学科及权重。
+        Returns: (routes, should_all)
+        """
+        from services.llm_service import llm_service
+
+        messages = [
+            {"role": "system", "content": self._QWEN_ROUTING_PROMPT},
+            {"role": "user", "content": query},
+        ]
+        try:
+            result = await llm_service.chat_json(
+                messages=messages,
+                provider="qwen",
+                model="qwen3.6-flash",
+                disable_thinking=True,
+                request_type="knowledge_router",
+            )
+            routes = result.get("routes", []) if isinstance(result, dict) else []
+            if not routes:
+                return [], True
+            valid_routes = []
+            valid_indexes = {
+                "chemistry", "math", "math-xj", "physics", "biology",
+                "chinese", "english", "geography", "politics",
+            }
+            for r in routes:
+                if isinstance(r, dict) and r.get("index") in valid_indexes and isinstance(r.get("weight"), (int, float)):
+                    valid_routes.append({"index": r["index"], "weight": float(r["weight"])})
+            return valid_routes, False
+        except Exception as e:
+            logger.warning("_route_subjects failed: %s, fallback to all indexes", e)
+            return [], True
+
     async def search_public_with_quality(self, query: str, top_k: int = 5, agent_hash: str = None, min_score: float = 0.0) -> List[dict]:
-        """Multi-source quality search: 9 subject indexes + trends + gaokao + agent KB + conv.
+        """Multi-source quality search with Qwen-routed stratified sampling.
         Returns results suitable for prompt injection."""
         from services.rerank_service import RerankService
 
-        vec = await self.embed(query)
+        # Run embedding and Qwen routing in parallel (independent tasks)
+        vec_task = asyncio.create_task(self.embed(query))
+        route_task = asyncio.create_task(self._route_subjects(query))
+
+        vec = await vec_task
         if not vec:
             return []
 
-        # Build parallel search tasks
+        routes, should_all = await route_task
+        # Qwen routing: determine which subjects to search and allocate budget
+
+        TOTAL_BUDGET = 100   # total rerank candidate budget for subject indexes
+        MIN_PER_INDEX = 3    # minimum when a subject has non-zero weight
+
         tasks = []
         task_labels = []
+        source_map = {}
 
-        # 9 subject textbook indexes (50 results each)
-        for idx in TEXTBOOK_SUBJECT_INDEXES:
-            tasks.append(self._query_index(vec, idx, 50))
-            task_labels.append(idx)
+        if should_all or not routes:
+            # Fallback: search all subjects evenly (small top_k to stay under 500 limit)
+            for idx in TEXTBOOK_SUBJECT_INDEXES:
+                tasks.append(self._query_index(vec, idx, 10))
+                task_labels.append(idx)
+                source_map[idx] = "textbook"
+        else:
+            # Stratified: allocate budget by Qwen weights
+            total_weight = sum(r["weight"] for r in routes) or 1.0
+            for route in routes:
+                idx = self._ROUTE_TO_INDEX.get(route["index"])
+                if not idx:
+                    continue
+                per_index = max(MIN_PER_INDEX, int(route["weight"] / total_weight * TOTAL_BUDGET))
+                tasks.append(self._query_index(vec, idx, per_index))
+                task_labels.append(idx)
+                source_map[idx] = "textbook"
 
-        # Math trends
-        tasks.append(self._query_index(vec, "idx-public-math-trends", 50))
+        # Always search gaokao and trends (cross-subject data)
+        tasks.append(self._query_index(vec, "idx-public-math-trends", 20))
         task_labels.append("idx-public-math-trends")
+        source_map["idx-public-math-trends"] = "math_trends"
 
-        # Gaokao KB
-        tasks.append(self._query_index(vec, "idx-public-gaokao-kb", 50))
+        tasks.append(self._query_index(vec, "idx-public-gaokao-kb", 30))
         task_labels.append("idx-public-gaokao-kb")
+        source_map["idx-public-gaokao-kb"] = "gaokao"
 
         # Agent private KB and conv
         if agent_hash:
             tasks.append(self._query_index(vec, f"idx-{agent_hash}-kb", 10))
             task_labels.append(f"idx-{agent_hash}-kb")
+            source_map[f"idx-{agent_hash}-kb"] = "knowledge_base"
             tasks.append(self._query_index(vec, f"idx-{agent_hash}-conv", 10))
             task_labels.append(f"idx-{agent_hash}-conv")
-
-
+            source_map[f"idx-{agent_hash}-conv"] = "conversation_memory"
 
         results_list = await asyncio.gather(*tasks, return_exceptions=True)
 
         # Merge, filter by min_score, dedup
         all_docs = []
         seen = set()
-        source_map = {
-            **{idx: "textbook" for idx in TEXTBOOK_SUBJECT_INDEXES},
-            "idx-public-math-trends": "math_trends",
-            "idx-public-gaokao-kb": "gaokao",
-        }
-
         for idx_label, results in zip(task_labels, results_list):
             if isinstance(results, Exception):
                 logger.warning("search_public_with_quality source %s failed: %s", idx_label, results)
@@ -567,11 +655,6 @@ class VectorSearchService:
                     seen.add(k)
                     text = r.get("metadata", {}).get("text", "")
                     source = source_map.get(idx_label, "textbook")
-                    # agent KB/conv labels
-                    if agent_hash and idx_label == f"idx-{agent_hash}-kb":
-                        source = "knowledge_base"
-                    elif agent_hash and idx_label == f"idx-{agent_hash}-conv":
-                        source = "conversation_memory"
                     all_docs.append({
                         "text": text,
                         "key": k,
@@ -583,13 +666,8 @@ class VectorSearchService:
         if not all_docs:
             return []
 
-        # Pre-filter by vector score: keep top candidates for rerank
-        # (passing all 500+ docs exceeds DashScope rerank's 500-doc limit)
-        all_docs.sort(key=lambda x: x.get("score", 0), reverse=True)
-        pre_filtered = all_docs[:50]
-
         reranker = RerankService()
-        reranked = await reranker.rerank(query, pre_filtered, top_n=top_k)
+        reranked = await reranker.rerank(query, all_docs, top_n=top_k)
         return reranked[:top_k]
 
     async def search_memory(self, query: str, top_k: int = 3) -> List[dict]:
