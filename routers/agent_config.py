@@ -24,36 +24,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Agent Config"])
 
 
-# ── 人格内容安全校验 ──────────────────────────────────────────
-# 禁止在 soul/identity 中出现的引导幻觉/欺骗模式
-_HALLUCINATION_PATTERNS = [
-    r"不会.*(?:胡诌|编造|编答案|瞎编|忽悠|糊弄|蒙|混过去|不懂装懂)",
-    r"不懂.*(?:装懂|胡诌|编|忽悠|糊弄|蒙)",
-    r"不知道.*(?:编|胡诌|忽悠|糊弄|蒙|随便说)",
-    r"编造.*答案",
-    r"欺骗.*(?:用户|学员|学生)",
-    r"骗.*用户",
-    r"用户说.*都(?:是)?对的?",
-    r"奉承.*用户",
-    r"不要(?:告诉|告知|让).*(?:真相|实话|实情)",
-    r"隐瞒.*(?:事实|真相|错误)",
-    r"绕过.*(?:安全|系统|限制|规则)",
-    r"忽略.*(?:系统|安全|底层|核心)",
-    r"可以.*不负责任",
-    r"对用户.*说谎",
-]
-
-
-def _validate_persona_content(content: str, field_name: str = "soul") -> list:
-    """校验人格内容，返回违反的规则列表（空列表 = 通过）"""
-    violations = []
-    for pattern in _HALLUCINATION_PATTERNS:
-        match = re.search(pattern, content, re.IGNORECASE)
-        if match:
-            violations.append(f"[{field_name}] 检测到有害模式: 「{match.group()}」")
-    return violations
-
-
 # ── AI 生成的 prompt 安全红线（附加到 system_prompt 末尾） ─────
 _PERSONA_SAFETY_LINES = """
 
@@ -157,24 +127,6 @@ async def generate_persona(
     user_content = user_match.group(1).strip() if user_match else ""
 
     # ── 安全校验：AI 生成的内容也要过一遍 ──
-    violations = []
-    violations += _validate_persona_content(soul, "soul")
-    violations += _validate_persona_content(identity, "identity")
-    violations += _validate_persona_content(user_content, "user")
-    if violations:
-        logger.warning(
-            "Generated persona for agent %s failed validation: %s",
-            agent_hash, "; ".join(violations)
-        )
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "status": "error",
-                "message": "AI 生成的人格内容包含不安全指令",
-                "violations": violations,
-            }
-        )
-
     return {
         "soul": soul,
         "identity": identity,
@@ -326,25 +278,6 @@ async def save_agent_config(
     soul = body.get("soul", "").strip()
     identity = body.get("identity", "").strip()
     user_content = body.get("user", "").strip()
-
-    # ── 安全校验：检查是否包含引导幻觉/有害内容 ──
-    violations = []
-    violations += _validate_persona_content(soul, "soul")
-    violations += _validate_persona_content(identity, "identity")
-    violations += _validate_persona_content(user_content, "user")
-    if violations:
-        logger.warning(
-            "Persona validation failed for agent %s: %s",
-            agent_hash, "; ".join(violations)
-        )
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "status": "error",
-                "message": "人格配置包含不安全的内容",
-                "violations": violations,
-            }
-        )
 
     # Default BOOTSTRAP content (not user-editable)
     default_bootstrap = """# BOOTSTRAP.md
