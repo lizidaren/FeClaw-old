@@ -138,7 +138,10 @@ class RerankService:
             "model": RERANK_MODEL,
             "query": query,
             "documents": texts,
-            "top_n": min(top_n, len(texts)),
+            "parameters": {
+                "top_n": min(top_n, len(texts)),
+                "return_documents": False,
+            },
         }
 
         headers = {

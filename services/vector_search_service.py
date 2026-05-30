@@ -583,8 +583,14 @@ class VectorSearchService:
         if not all_docs:
             return []
 
+        # Pre-filter by vector score: keep top candidates for rerank
+        # (passing all 500+ docs exceeds DashScope rerank's 500-doc limit)
+        all_docs.sort(key=lambda x: x.get("score", 0), reverse=True)
+        pre_filtered = all_docs[:50]
+
         reranker = RerankService()
-        return await reranker.rerank(query, all_docs, top_n=top_k)
+        reranked = await reranker.rerank(query, pre_filtered, top_n=top_k)
+        return reranked[:top_k]
 
     async def search_memory(self, query: str, top_k: int = 3) -> List[dict]:
         """搜索 Agent 对话记忆（仅当有 agent_hash）"""
