@@ -181,7 +181,6 @@
 
                 <!-- 统计卡片 -->
                 <div class="grid grid-cols-4 gap-lg mb-lg stagger-children">
-                    <!-- TODO: 以下统计数据为硬编码占位，需接入后端 API 获取真实数据 -->
                     <div class="glass-card hover-lift">
                         <div class="flex items-center gap-md mb-md">
                             <div class="glass-badge glass-badge-blue">
@@ -192,10 +191,7 @@
                             <span class="text-muted">总对话</span>
                         </div>
                         <p id="stat-conversations" class="text-primary text-3xl font-bold">--</p>
-                        <div class="progress mt-md">
-                            <div class="progress-bar" style="width: 75%;"></div>
-                        </div>
-                        <p class="text-hint mt-sm" style="font-size: var(--text-xs);">本月目标: 1,500</p>
+                        <p id="stat-conversations-hint" class="text-hint mt-md" style="font-size: var(--text-xs);">加载中...</p>
                     </div>
 
                     <div class="glass-card hover-lift">
@@ -209,10 +205,7 @@
                             <span class="text-muted">Token 使用</span>
                         </div>
                         <p id="stat-tokens" class="text-primary text-3xl font-bold">--</p>
-                        <div class="progress mt-md">
-                            <div class="progress-bar" style="width: 45%; background: linear-gradient(90deg, var(--accent-green), var(--accent-blue));"></div>
-                        </div>
-                        <p class="text-hint mt-sm" style="font-size: var(--text-xs);">本月限额: 100M</p>
+                        <p id="stat-tokens-hint" class="text-hint mt-md" style="font-size: var(--text-xs);">加载中...</p>
                     </div>
 
                     <div class="glass-card hover-lift">
@@ -228,7 +221,7 @@
                             <span class="text-muted">活跃 Agent</span>
                         </div>
                         <p id="stat-agents" class="text-primary text-3xl font-bold">--</p>
-                        <p class="text-hint mt-md" style="font-size: var(--text-xs);">3 个空闲 · 2 个运行</p>
+                        <p id="stat-agents-hint" class="text-hint mt-md" style="font-size: var(--text-xs);">加载中...</p>
                     </div>
 
                     <div class="glass-card hover-lift">
@@ -242,9 +235,8 @@
                             <span class="text-muted">文件存储</span>
                         </div>
                         <p id="stat-storage" class="text-primary text-3xl font-bold">--</p>
-                        <p class="text-hint mt-md" style="font-size: var(--text-xs);">24 个文件 · 8 个目录</p>
+                        <p id="stat-storage-hint" class="text-hint mt-md" style="font-size: var(--text-xs);">加载中...</p>
                     </div>
-                    <!-- END TODO: 统计数据占位 -->
                 </div>
 
                 <!-- Agent 列表 -->
@@ -410,6 +402,8 @@
             loadAgents(); // Refresh agent list
         }
 
+        let _createAgentRef = null;  // preserved agent reference for init retry
+
         async function submitCreateAgent() {
             const name = document.getElementById('agentNameInput').value.trim();
             const submitBtn = document.getElementById('createSubmitBtn');
@@ -434,43 +428,72 @@
                     throw new Error(createData.detail || '创建失败');
                 }
                 const agent = createData.agent;
+                _createAgentRef = agent;
 
                 // Step 2: Initialize agent
-                const initResp = await fetch(`/api/console/agents/${agent.id}/initialize`, {
-                    method: 'POST',
-                    headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-                    body: '{}'
-                });
-                const initData = await initResp.json();
-                if (!initResp.ok) {
-                    throw new Error(initData.detail || '初始化失败');
-                }
-
-                // Show success and redirect to configure
-                document.getElementById('createStep-form').style.display = 'none';
-                document.getElementById('createStep-success').style.display = 'block';
-                submitBtn.style.display = 'none';
-                document.getElementById('createCancelBtn').style.display = 'none';
-                const doneBtn = document.getElementById('createDoneBtn');
-                doneBtn.style.display = '';
-                doneBtn.onclick = function() {
-                    window.location.href = `/agent/${agent.hash}/configure`;
-                };
-                // Auto-redirect to configure page
-                setTimeout(() => {
-                    window.location.href = `/agent/${agent.hash}/configure`;
-                }, 1500);
+                await doInitializeAgent(agent);
 
             } catch(e) {
                 errorEl.textContent = e.message;
                 errorEl.style.display = 'block';
                 submitBtn.disabled = false;
                 submitBtn.textContent = '创建';
+                // If agent was created but init failed, offer retry
+                if (_createAgentRef && e.message.includes('初始化')) {
+                    submitBtn.textContent = '重试初始化';
+                    submitBtn.onclick = async function() {
+                        submitBtn.disabled = true;
+                        submitBtn.textContent = '初始化中...';
+                        errorEl.style.display = 'none';
+                        try {
+                            await doInitializeAgent(_createAgentRef);
+                        } catch(retryErr) {
+                            errorEl.textContent = retryErr.message;
+                            errorEl.style.display = 'block';
+                            submitBtn.disabled = false;
+                            submitBtn.textContent = '重试初始化';
+                        }
+                    };
+                }
             }
+        }
+
+        async function doInitializeAgent(agent) {
+            const token = localStorage.getItem('feclaw_jwt');
+            const initResp = await fetch(`/api/console/agents/${agent.id}/initialize`, {
+                method: 'POST',
+                headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+                body: '{}'
+            });
+            const initData = await initResp.json();
+            if (!initResp.ok) {
+                throw new Error(initData.detail || '初始化失败');
+            }
+
+            // Show success and redirect to configure
+            document.getElementById('createStep-form').style.display = 'none';
+            document.getElementById('createStep-success').style.display = 'block';
+            document.getElementById('createSubmitBtn').style.display = 'none';
+            document.getElementById('createCancelBtn').style.display = 'none';
+            const doneBtn = document.getElementById('createDoneBtn');
+            doneBtn.style.display = '';
+            doneBtn.onclick = function() {
+                window.location.href = `/agent/${agent.hash}/configure`;
+            };
+            // Auto-redirect to configure page
+            setTimeout(() => {
+                window.location.href = `/agent/${agent.hash}/configure`;
+            }, 1500);
         }
 
         async function loadDashboard() {
             const token = localStorage.getItem('feclaw_jwt');
+            const hintEls = {
+                conversations: document.getElementById('stat-conversations-hint'),
+                tokens: document.getElementById('stat-tokens-hint'),
+                agents: document.getElementById('stat-agents-hint'),
+                storage: document.getElementById('stat-storage-hint')
+            };
             try {
                 const resp = await fetch('/api/agent/status', {
                     headers: { 'Authorization': `Bearer ${token}` }
@@ -480,8 +503,19 @@
                 document.getElementById('stat-tokens').textContent = data.tokens || '--';
                 document.getElementById('stat-agents').textContent = data.agents || '--';
                 document.getElementById('stat-storage').textContent = data.storage || '--';
+                // Populate hints from API if available
+                if (data.conversations_monthly) hintEls.conversations.textContent = '本月: ' + data.conversations_monthly;
+                else hintEls.conversations.textContent = '';
+                if (data.tokens_monthly) hintEls.tokens.textContent = '本月: ' + data.tokens_monthly;
+                else hintEls.tokens.textContent = '';
+                if (data.agents_detail) hintEls.agents.textContent = data.agents_detail;
+                else hintEls.agents.textContent = '';
+                if (data.storage_detail) hintEls.storage.textContent = data.storage_detail;
+                else hintEls.storage.textContent = '';
             } catch(e) {
                 console.log('Dashboard data unavailable');
+                // Clear hints on failure
+                Object.values(hintEls).forEach(el => { if (el) el.textContent = ''; });
             }
         }
         loadDashboard();

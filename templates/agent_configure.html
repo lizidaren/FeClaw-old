@@ -1028,7 +1028,11 @@
                 await chatLoop();
             } catch (e) {
                 console.error('Chat error:', e);
-                addToolMessage('⚠️ 出错了：' + e.message);
+                if (e.name === 'AbortError') {
+                    addToolMessage('⚠️ 请求超时（60s），请重试');
+                } else {
+                    addToolMessage('⚠️ 出错了：' + e.message);
+                }
             }
 
             sendBtn.disabled = false;
@@ -1093,6 +1097,10 @@
         async function streamChat(aiBubble) {
             const token = localStorage.getItem('feclaw_jwt');
 
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 60000);
+
+            try {
             const resp = await fetch(`/api/agent/${AGENT_HASH}/chat`, {
                 method: 'POST',
                 headers: {
@@ -1103,7 +1111,8 @@
                     messages: messages,
                     tools: TOOLS,
                     stream: true
-                })
+                }),
+                signal: controller.signal
             });
 
             if (!resp.ok) {
@@ -1218,6 +1227,9 @@
                 }));
 
             return { fullContent, toolCalls };
+            } finally {
+                clearTimeout(timeoutId);
+            }
         }
 
         // ========== Execute a single tool call ==========
@@ -1416,9 +1428,13 @@
                     errMsg.className = 'message tool';
                     errMsg.textContent = '⚠️ 未在 ' + FILE_LABEL_MAP[edit.file] + ' 中找到匹配的原文，无法应用更改';
                     errorContainer.appendChild(errMsg);
+                    // Notify LLM that the edit failed so it can retry with correct old_string
+                    const errorContent = `编辑失败：未在 ${FILE_LABEL_MAP[edit.file]} 中找到指定的原文。请用 read_file 重新读取文件内容，确认原文后重新编辑。`;
+                    messages.push({ role: "tool", content: errorContent, tool_call_id: edit.toolCallId || '' });
+                    saveChatHistory();
                     return;
                 }
-                ta.value = ta.value.replace(edit.oldString, edit.newString);
+                ta.value = ta.value.replaceAll(edit.oldString, edit.newString);
             }
 
             edit.applied = true;
@@ -1633,6 +1649,11 @@
                 });
                 const data = await resp.json();
                 if (resp.ok) {
+                    // Clean up localStorage (configuration is now persisted server-side)
+                    localStorage.removeItem(getChatStorageKey());
+                    localStorage.removeItem(getChatStorageKey() + '_edits');
+                    localStorage.removeItem(getChatStorageKey() + '_log');
+                    localStorage.removeItem(STORAGE_EDITOR_KEY);
                     showStatus('✅ 初始化完成！正在跳转...', 'success');
                     setTimeout(() => {
                         window.location.href = `https://${AGENT_HASH}.feclaw.lizidaren.cn`;

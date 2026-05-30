@@ -82,7 +82,6 @@ async def create_agent(
             "hash": agent.hash,
             "name": agent.name,
             "status": agent.status,
-            "totp_secret": agent.totp_secret,
             "created_at": agent.created_at.isoformat() if agent.created_at else None
         }
     })
@@ -116,7 +115,6 @@ async def get_agent_by_hash(
             "hash": agent.hash,
             "name": agent.name,
             "status": agent.status,
-            "totp_secret": agent.totp_secret,
             "created_at": agent.created_at.isoformat() if agent.created_at else None,
             "initialized_at": agent.initialized_at.isoformat() if agent.initialized_at else None
         }
@@ -270,7 +268,6 @@ async def get_agent(
             "hash": agent.hash,
             "name": agent.name,
             "status": agent.status,
-            "totp_secret": agent.totp_secret,
             "created_at": agent.created_at.isoformat() if agent.created_at else None,
             "initialized_at": agent.initialized_at.isoformat() if agent.initialized_at else None
         }

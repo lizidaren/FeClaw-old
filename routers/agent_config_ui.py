@@ -711,7 +711,7 @@ async def _render_new_agent_page(request: Request):
             const container = document.getElementById('templateSelect');
             container.innerHTML = templateList.map(t => `
                 <div class="template-option ${t.id === selectedTemplate ? 'selected' : ''}"
-                     onclick="selectTemplate('${t.id}')">
+                     data-template-id="${t.id}" onclick="selectTemplate('${t.id}')">
                     <div class="template-name">${t.name}</div>
                     <div class="template-desc">${t.description}</div>
                 </div>
@@ -721,7 +721,7 @@ async def _render_new_agent_page(request: Request):
         function selectTemplate(templateId) {
             selectedTemplate = templateId;
             document.querySelectorAll('.template-option').forEach(el => {
-                el.classList.toggle('selected', el.onclick.toString().includes(templateId));
+                el.classList.toggle('selected', el.dataset.templateId === templateId);
             });
         }
 

@@ -302,6 +302,20 @@ async def save_agent_config(
     persona_parts.append(f"===BOOTSTRAP===\n{default_bootstrap}")
     persona = "\n\n".join(persona_parts)
 
+    # Write COS VFS files FIRST so that if COS fails we don't leave inconsistent DB state.
+    # DB writes below each commit internally (own sessions), so COS must succeed before DB writes begin.
+    from services.storage_service import StorageService
+    storage = StorageService()
+    cos_base = f"{settings.TENCENT_COS_PREFIX}agents/{agent_hash}/workspace/agent/"
+    try:
+        storage.put_object(f"{cos_base}soul.md", soul.encode("utf-8"))
+        storage.put_object(f"{cos_base}identity.md", identity.encode("utf-8"))
+        storage.put_object(f"{cos_base}user.md", user_content.encode("utf-8"))
+        storage.put_object(f"{cos_base}BOOTSTRAP.md", default_bootstrap.encode("utf-8"))
+    except Exception as cos_err:
+        logger.error(f"COS write failed for agent {agent_hash}: {cos_err}")
+        raise HTTPException(status_code=502, detail=f"COS 写入失败: {str(cos_err)}")
+
     # Save individual config keys for each section (unconditional to clear old values)
     agent_init_service._write_config_db(agent_hash, "soul", soul or "")
     agent_init_service._write_config_db(agent_hash, "identity", identity or "")
@@ -320,15 +334,6 @@ async def save_agent_config(
     # 如果 Agent 还是 pending 状态，初始化并更新为 initialized
     if agent.status == "pending":
         agent_init_service.initialize_agent(db, agent, persona=persona or None)
-
-    # Also update COS VFS files so build_system_prompt() sees latest content
-    from services.storage_service import StorageService
-    storage = StorageService()
-    cos_base = f"{settings.TENCENT_COS_PREFIX}agents/{agent_hash}/workspace/agent/"
-    storage.put_object(f"{cos_base}soul.md", soul.encode("utf-8"))
-    storage.put_object(f"{cos_base}identity.md", identity.encode("utf-8"))
-    storage.put_object(f"{cos_base}user.md", user_content.encode("utf-8"))
-    storage.put_object(f"{cos_base}BOOTSTRAP.md", default_bootstrap.encode("utf-8"))
 
     return {
         "status": "success",
