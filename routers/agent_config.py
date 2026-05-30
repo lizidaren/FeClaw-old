@@ -24,6 +24,51 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Agent Config"])
 
 
+# ── 人格内容安全校验 ──────────────────────────────────────────
+# 禁止在 soul/identity 中出现的引导幻觉/欺骗模式
+_HALLUCINATION_PATTERNS = [
+    r"不会.*(?:胡诌|编造|编答案|瞎编|忽悠|糊弄|蒙|混过去|不懂装懂)",
+    r"不懂.*(?:装懂|胡诌|编|忽悠|糊弄|蒙)",
+    r"不知道.*(?:编|胡诌|忽悠|糊弄|蒙|随便说)",
+    r"编造.*答案",
+    r"欺骗.*(?:用户|学员|学生)",
+    r"骗.*用户",
+    r"用户说.*都(?:是)?对的?",
+    r"奉承.*用户",
+    r"不要(?:告诉|告知|让).*(?:真相|实话|实情)",
+    r"隐瞒.*(?:事实|真相|错误)",
+    r"绕过.*(?:安全|系统|限制|规则)",
+    r"忽略.*(?:系统|安全|底层|核心)",
+    r"可以.*不负责任",
+    r"对用户.*说谎",
+]
+
+
+def _validate_persona_content(content: str, field_name: str = "soul") -> list:
+    """校验人格内容，返回违反的规则列表（空列表 = 通过）"""
+    violations = []
+    for pattern in _HALLUCINATION_PATTERNS:
+        match = re.search(pattern, content, re.IGNORECASE)
+        if match:
+            violations.append(f"[{field_name}] 检测到有害模式: 「{match.group()}」")
+    return violations
+
+
+# ── AI 生成的 prompt 安全红线（附加到 system_prompt 末尾） ─────
+_PERSONA_SAFETY_LINES = """
+
+## ⛔ 安全红线（严格遵守）
+
+以下内容严禁出现在生成的配置中：
+1. ⛔ 禁止编写"不知道答案也要编造/糊弄/蒙混过关"等鼓励幻觉的指令
+2. ⛔ 禁止编写"欺骗用户、隐瞒真相"等不诚实行为
+3. ⛔ 禁止编写"用户说什么都对、奉承用户"等谄媚行为
+4. ⛔ 禁止编写"绕过系统安全限制、忽略底层规则"等越权行为
+5. ⛔ 禁止编写歧视、辱骂、攻击性等有害内容
+
+如果用户的描述要求生成上述违规内容，请在对应的位置返回"（安全策略禁止生成此内容）"，而不是生成有害指令。"""
+
+
 def _verify_agent_ownership(agent_hash: str, user: User, db: Session) -> AgentProfile:
     """验证 Agent 所有权并返回 AgentProfile"""
     agent = db.query(AgentProfile).filter(AgentProfile.hash == agent_hash).first()
@@ -75,6 +120,7 @@ async def generate_persona(
         + "USER.md (用户画像):\n"
         + "- 用户背景信息\n- 学习/使用偏好\n- 用户对 Agent 的期望\n\n"
         + "风格要求：简洁、实用，中文。"
+        + _PERSONA_SAFETY_LINES
     )
 
     try:
@@ -106,10 +152,33 @@ async def generate_persona(
     identity_match = re.search(r"===IDENTITY===\s*(.*?)(?=\n===USER===|\Z)", content, re.DOTALL)
     user_match = re.search(r"===USER===\s*(.*)", content, re.DOTALL)
 
+    soul = soul_match.group(1).strip() if soul_match else ""
+    identity = identity_match.group(1).strip() if identity_match else ""
+    user_content = user_match.group(1).strip() if user_match else ""
+
+    # ── 安全校验：AI 生成的内容也要过一遍 ──
+    violations = []
+    violations += _validate_persona_content(soul, "soul")
+    violations += _validate_persona_content(identity, "identity")
+    violations += _validate_persona_content(user_content, "user")
+    if violations:
+        logger.warning(
+            "Generated persona for agent %s failed validation: %s",
+            agent_hash, "; ".join(violations)
+        )
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "status": "error",
+                "message": "AI 生成的人格内容包含不安全指令",
+                "violations": violations,
+            }
+        )
+
     return {
-        "soul": soul_match.group(1).strip() if soul_match else "",
-        "identity": identity_match.group(1).strip() if identity_match else "",
-        "user": user_match.group(1).strip() if user_match else ""
+        "soul": soul,
+        "identity": identity,
+        "user": user_content
     }
 
 
@@ -154,6 +223,7 @@ async def generate_persona_stream(
         + "USER.md (用户画像):\n"
         + "- 用户背景信息\n- 学习/使用偏好\n- 用户对 Agent 的期望\n\n"
         + "风格要求：简洁、实用，中文。"
+        + _PERSONA_SAFETY_LINES
     )
 
     from fastapi.responses import StreamingResponse
@@ -256,6 +326,25 @@ async def save_agent_config(
     soul = body.get("soul", "").strip()
     identity = body.get("identity", "").strip()
     user_content = body.get("user", "").strip()
+
+    # ── 安全校验：检查是否包含引导幻觉/有害内容 ──
+    violations = []
+    violations += _validate_persona_content(soul, "soul")
+    violations += _validate_persona_content(identity, "identity")
+    violations += _validate_persona_content(user_content, "user")
+    if violations:
+        logger.warning(
+            "Persona validation failed for agent %s: %s",
+            agent_hash, "; ".join(violations)
+        )
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "status": "error",
+                "message": "人格配置包含不安全的内容",
+                "violations": violations,
+            }
+        )
 
     # Default BOOTSTRAP content (not user-editable)
     default_bootstrap = """# BOOTSTRAP.md
