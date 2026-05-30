@@ -51,6 +51,8 @@ class Settings(BaseSettings):
     AGENT_LLM_PROVIDER: str = "deepseek"
     AGENT_LLM_MODEL: str = "deepseek-chat"
     AGENT_LLM_REASONING_EFFORT: str = "off"  # "off" | "high" | "max"（仅 deepseek 有效）
+    FALLBACK_LLM_PROVIDER: str = ""  # 主 LLM 失败时 fallback 的提供商，空 = 不启用 fallback
+    FALLBACK_LLM_MODEL: str = "glm-4.7"
     DEFAULT_RECOGNITION_MODEL: str = "glm-4.6v"
 
     # OAuth Client 配置（FeClaw 作为 OAuth Client 接入 FirstEntrancePlatform）
@@ -101,6 +103,9 @@ class Settings(BaseSettings):
     # 豆包 / 火山引擎配置
     DOUBAO_BASE_URL: str = "https://ark.cn-beijing.volces.com/api/v3"
     DOUBAO_SEEDREAM_MODEL: str = "doubao-seedream-5-0-260128"
+
+    # Session Memory 配置
+    SESSION_MEMORY_ENABLED: bool = True
 
     # 缓存配置
     CACHE_TTL: int = 300  # 搜索结果缓存 TTL（秒）

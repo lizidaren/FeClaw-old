@@ -104,6 +104,11 @@ class FeClawChatService:
         self.user_id = user_id
         self._agent_hash = agent_hash
 
+        # Session Memory 提取状态追踪
+        self._session_memory_initialized: bool = False
+        self._session_memory_last_extract_idx: int = 0
+        self._session_memory_tool_calls_since: int = 0
+
     @property
     def agent_hash(self) -> str:
         """获取 agent_hash（懒加载）"""
@@ -219,6 +224,7 @@ class FeClawChatService:
             
             elif event.type == ChatEventType.TOOL_CALL:
                 # 工具调用
+                self._session_memory_tool_calls_since += 1
                 yield f"event: tool\ndata: {json.dumps({'content': event.content, 'tool_name': event.tool_name}, ensure_ascii=False)}\n\n"
                 # 工具调用后可能长时间无数据（工具执行中），加填充强制 CDN flush 已输出的内容
                 yield f": flush {' ' * 2048}\n\n"
@@ -265,22 +271,46 @@ class FeClawChatService:
                 for m in session_messages
             ]
 
-            is_initialized = svc.is_memory_initialized()
+            # 检查是否已初始化
+            if not self._session_memory_initialized:
+                self._session_memory_initialized = svc.is_memory_initialized()
+
+            # 阈值判断
             decision = svc.should_extract(
                 messages=messages,
-                is_initialized=is_initialized,
+                is_initialized=self._session_memory_initialized,
+                last_extract_msg_index=self._session_memory_last_extract_idx,
+                tool_calls_since=self._session_memory_tool_calls_since,
             )
 
             if not decision["should_extract"]:
+                logger.debug(
+                    "[FeClawChat] Session memory extraction skipped: %s",
+                    decision["reason"]
+                )
                 return
 
             logger.info(
                 "[FeClawChat] Triggering session memory extraction: %s",
                 decision["reason"]
             )
-            await svc.extract(messages)
+
+            # 执行提取
+            success = await svc.extract(messages)
+
+            if success:
+                self._session_memory_initialized = True
+                self._session_memory_last_extract_idx = len(messages)
+                self._session_memory_tool_calls_since = 0
+                # 触发蒸馏检查
+                await svc.maybe_distill_to_longterm(messages)
+                logger.info("[FeClawChat] Session memory extraction completed successfully")
+            else:
+                self._session_memory_tool_calls_since = 0
+                logger.warning("[FeClawChat] Session memory extraction failed")
 
         except Exception as e:
+            self._session_memory_tool_calls_since = 0
             logger.error("[FeClawChat] Session memory extraction error: %s", e, exc_info=True)
     
     def get_or_create_session(

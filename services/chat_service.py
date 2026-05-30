@@ -117,6 +117,7 @@ class ChatService:
         self._history_loaded_from_session = False  # 由 FeClawChatService 设置
 
         # Session Memory 提取状态追踪
+        self._session_memory_lock = asyncio.Lock()
         self._session_memory_initialized: bool = False
         self._session_memory_last_extract_idx: int = 0
         self._session_memory_tool_calls_since: int = 0
@@ -288,6 +289,37 @@ class ChatService:
         memory_content = self._read_vfs_file('/workspace/agent/memory.md')
         if memory_content and _has_meaningful_content(memory_content):
             parts.append(f"【长期记忆】\n{memory_content}")
+            # 追加写入指南
+            parts.append("""【长期记忆 - 写入指南】
+使用 file_write 工具写入 /workspace/agent/memory.md 来维护以下类型的信息：
+
+### 应该保存
+- **用户偏好**：称呼、语气偏好、使用习惯
+- **重要决策**：选择方案和理由、拒绝的方案
+- **修正反馈**：用户纠正你做法的情况（"不是这样"、"别用X"）
+- **完成确认**：用户明确认可的策略或方案
+- **任务状态**：正在进行中的任务和进展
+
+### 格式建议
+使用 markdown 标题分类，按时间顺序追加，不要删除旧内容。
+
+### 不要保存
+- 代码或文件路径（从文件系统可读）
+- Git 历史（git 命令可查）
+- 临时对话状态（会过时）
+- 当前消息的逐字记录（对话历史里已有）
+""")
+        else:
+            parts.append("""【长期记忆】
+你有长期记忆能力。当你发现需要记住以下类型的信息时，请使用 file_write 工具写入 /workspace/agent/memory.md：
+- 用户偏好、重要决策、修正反馈、任务状态
+保持简洁，按标题分类，不要保存代码路径或临时对话状态。
+""")
+
+        # 会话笔记（自动记录，按需读取）
+        session_note_path = "/workspace/agent/session_memory.md"
+        if self._session_memory_initialized or settings.SESSION_MEMORY_ENABLED:
+            parts.append(f"【会话笔记】\n当前会话有自动记录的笔记文件，包含近期重要信息。如需了解会话上下文，请使用 file_read 读取 `{session_note_path}`。")
 
         # 平台信息
         platform_info = self._read_vfs_file('/public/feclaw/index.md')
@@ -539,45 +571,50 @@ class ChatService:
 
     async def _maybe_extract_session_memory(self):
         """后置钩子：会话记忆提取（非阻塞，后台执行）"""
-        try:
-            from services.session_memory_service import SessionMemoryService
+        async with self._session_memory_lock:
+            try:
+                from services.session_memory_service import SessionMemoryService
 
-            svc = SessionMemoryService(agent_hash=self.agent_hash)
+                svc = SessionMemoryService(agent_hash=self.agent_hash)
 
-            # 检查是否已初始化
-            if not self._session_memory_initialized:
-                self._session_memory_initialized = svc.is_memory_initialized()
+                # 检查是否已初始化
+                if not self._session_memory_initialized:
+                    self._session_memory_initialized = svc.is_memory_initialized()
 
-            # 阈值判断
-            decision = svc.should_extract(
-                messages=self.context.history,
-                is_initialized=self._session_memory_initialized,
-                last_extract_msg_index=self._session_memory_last_extract_idx,
-                tool_calls_since=self._session_memory_tool_calls_since,
-            )
+                # 阈值判断
+                decision = svc.should_extract(
+                    messages=self.context.history,
+                    is_initialized=self._session_memory_initialized,
+                    last_extract_msg_index=self._session_memory_last_extract_idx,
+                    tool_calls_since=self._session_memory_tool_calls_since,
+                )
 
-            if not decision["should_extract"]:
-                logger.debug(
-                    "[ChatService] Session memory extraction skipped: %s",
+                if not decision["should_extract"]:
+                    logger.debug(
+                        "[ChatService] Session memory extraction skipped: %s",
+                        decision["reason"]
+                    )
+                    return
+
+                logger.info(
+                    "[ChatService] Triggering session memory extraction: %s",
                     decision["reason"]
                 )
-                return
 
-            logger.info(
-                "[ChatService] Triggering session memory extraction: %s",
-                decision["reason"]
-            )
+                # 执行提取
+                success = await svc.extract(self.context.history)
 
-            # 执行提取
-            success = await svc.extract(self.context.history)
+                if success:
+                    self._session_memory_initialized = True
+                    self._session_memory_last_extract_idx = len(self.context.history)
+                    self._session_memory_tool_calls_since = 0
+                    # 触发蒸馏检查
+                    await svc.maybe_distill_to_longterm(self.context.history)
+                    logger.info("[ChatService] Session memory extraction completed successfully")
+                else:
+                    self._session_memory_tool_calls_since = 0
+                    logger.warning("[ChatService] Session memory extraction failed")
 
-            if success:
-                self._session_memory_initialized = True
-                self._session_memory_last_extract_idx = len(self.context.history)
+            except Exception as e:
                 self._session_memory_tool_calls_since = 0
-                logger.info("[ChatService] Session memory extraction completed successfully")
-            else:
-                logger.warning("[ChatService] Session memory extraction did not complete")
-
-        except Exception as e:
-            logger.error("[ChatService] Session memory extraction error: %s", e, exc_info=True)
+                logger.error("[ChatService] Session memory extraction error: %s", e, exc_info=True)

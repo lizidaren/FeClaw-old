@@ -547,16 +547,16 @@ JSON："""
                     path = args.get("path", "")
                     if path:
                         try:
-                            with open(path, "r", encoding="utf-8") as f:
-                                tool_result = f.read(2000)
+                            tool_result = self.vfs.cat(path)[:2000]
+                            if tool_result.startswith("Error"):
+                                tool_result = f"读取失败: {tool_result}"
                         except Exception as e:
                             tool_result = f"读取失败: {e}"
                 elif func_name == "file_list":
-                    path = args.get("path", ".")
+                    path = args.get("path", "")
                     try:
-                        import os
-                        items = os.listdir(path)
-                        tool_result = "\n".join(items[:20])
+                        items = self.vfs.ls(path)
+                        tool_result = "\n".join(items[:20]) if items else "(空)"
                     except Exception as e:
                         tool_result = f"列出目录失败: {e}"
                 elif func_name == "spawn_subagent":
