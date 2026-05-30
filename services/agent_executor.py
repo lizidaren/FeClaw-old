@@ -54,6 +54,7 @@ class AgentExecutor:
         self._skip_compact = False  # 防止 pre_compact 递归调用 compact
         self._skip_smart_router = False  # 递归调用时跳过 SR 阶段
         self._typing_callback = None  # Set by caller for typing refresh
+        self._cached_persona = None  # soul.md 缓存，减少 VFS I/O
 
     @property
     def user_id(self) -> str:
@@ -93,6 +94,7 @@ class AgentExecutor:
                 self._agent_profile = profile
         finally:
             db.close()
+        self._cached_persona = None  # 重置缓存，下次读取 soul.md 时重新加载
 
     def _read_vfs_file(self, path: str) -> Optional[str]:
         """读取 VFS 文件（压缩为纯文本）"""
@@ -244,8 +246,10 @@ class AgentExecutor:
                     _persona_parts.append(f"名称：{p.name}")
                 if p.description:
                     _persona_parts.append(f"简介：{p.description}")
-                # 读取灵魂设定
-                _soul = self._read_vfs_file("/workspace/agent/soul.md")
+                # 读取灵魂设定（带缓存，减少 VFS I/O）
+                if self._cached_persona is None:
+                    self._cached_persona = self._read_vfs_file("/workspace/agent/soul.md")
+                _soul = self._cached_persona
                 if _soul:
                     _persona_parts.append(f"人格：{_soul[:200]}")
             except Exception as e:
@@ -257,15 +261,14 @@ class AgentExecutor:
                 _sr_t0 = time.time()
                 decision = await router.route(last_text, context=messages[-6:],
                                               image_info=image_info, persona=_persona)
-                logger.warning(f"[PERF] SmartRouter: {time.time()-_sr_t0:.1f}s → thinking={decision.thinking} prefetch={len(decision.prefetch or [])}")
+                logger.info(f"[PERF] SmartRouter: {time.time()-_sr_t0:.1f}s → thinking={decision.thinking} prefetch={len(decision.prefetch or [])}")
             except Exception as e:
                 logger.warning(f"[AgentExecutor] SmartRouter failed: {e}")
                 decision = RouteDecision()
-                if _vec_task:
-                    _vec_task.cancel()
 
         # 2a. L0 直接回复（不走主模型）
         if decision.direct_reply:
+            logger.warning(f"[AgentExecutor] SR direct_reply used: {decision.direct_reply[:100]}...")
             if _vec_task:
                 _vec_task.cancel()
             yield Step(step_type="final", content=decision.direct_reply)
@@ -305,23 +308,33 @@ class AgentExecutor:
                 args = cmd.get("args", {})
                 if tool_name in ("web_search", "file_read", "file_list", "knowledge_search") and query:
                     try:
-                        result = await self.execute_tool(tool_name, {"query": query, **args})
+                        # 将 tool/query 之外的所有字段作为额外参数
+                        extra_args = {k: v for k, v in cmd.items() if k not in ("tool", "query")}
+                        result = await self.execute_tool(tool_name, {"query": query, **args, **extra_args})
                         logger.info(f"[AgentExecutor] Prefetch {tool_name}({query[:50]}) OK ({len(result)} chars)")
                         return result
                     except Exception as e:
                         logger.warning(f"[AgentExecutor] Prefetch {tool_name} failed: {e}")
+                elif tool_name:
+                    logger.warning(f"[AgentExecutor] Prefetch unknown tool: {tool_name}")
                 return None
 
             _tasks = [_run_one(cmd) for cmd in decision.prefetch]
             _done = await asyncio.gather(*_tasks)
             prefetch_results = [r for r in _done if r is not None]
 
-        # 2c. 注射规则
+        # 2c. 注射规则（追加到 system 消息，确保主模型在 prompt 层面接收）
         if decision.inject_rules:
             rules_text = "\n".join(f"- {r}" for r in decision.inject_rules)
-            _last = working_messages[-1].copy()
-            _last["content"] = _last["content"] + f"\n\n[系统规则]\n{rules_text}"
-            working_messages[-1] = _last
+            _rule_block = f"\n\n【人设注入】\n{rules_text}"
+            _found_system = False
+            for _i, _msg in enumerate(working_messages):
+                if _msg.get("role") == "system":
+                    _msg["content"] = _msg["content"] + _rule_block
+                    _found_system = True
+                    break
+            if not _found_system:
+                working_messages.insert(0, {"role": "system", "content": _rule_block.strip()})
 
         # 2d. 注射预取数据（标记为低优先级参考信息，避免误导主模型）
         if prefetch_results:
@@ -384,7 +397,7 @@ class AgentExecutor:
                 yield Step(step_type="error", content=f"LLM API 调用失败: {e}")
                 return
 
-            logger.warning(f"[PERF] LLM call round {round_num}: {time.time()-_llm_start:.1f}s, tool_calls={len(tool_calls) if tool_calls else 0}")
+            logger.info(f"[PERF] LLM call round {round_num}: {time.time()-_llm_start:.1f}s, tool_calls={len(tool_calls) if tool_calls else 0}")
 
             if not tool_calls:
                 # 没有工具调用，流式输出已完成，返回

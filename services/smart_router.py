@@ -6,6 +6,7 @@
 以及需要注射给主模型的规则提示（inject_rules）。
 """
 
+import asyncio
 import json
 import logging
 from datetime import datetime
@@ -77,7 +78,7 @@ class SmartRouter:
     """智能路由层：在调主模型之前，用小模型做决策"""
 
     def __init__(self):
-        self._client = None  # 懒加载 httpx client
+        pass
 
     async def route(
         self,
@@ -172,12 +173,15 @@ class SmartRouter:
                 f"model={model}"
             )
 
-            result = await llm_service.chat_json(
-                messages=messages,
-                provider="qwen",
-                model=model,
-                disable_thinking=True,
-                request_type="smart_router",
+            result = await asyncio.wait_for(
+                llm_service.chat_json(
+                    messages=messages,
+                    provider="qwen",
+                    model=model,
+                    disable_thinking=True,
+                    request_type="smart_router",
+                ),
+                timeout=15.0,
             )
             decision = self._parse_decision(result)
             logger.info(
@@ -199,34 +203,65 @@ class SmartRouter:
             # thinking
             if result.get("thinking") is True:
                 decision.thinking = True
+            elif "thinking" in result and result.get("thinking") is not True:
+                logger.warning(
+                    f"[SmartRouter] _parse_decision: thinking field discarded "
+                    f"(type={type(result.get('thinking')).__name__}, "
+                    f"value={repr(result.get('thinking'))[:80]})"
+                )
 
             # buffer_msg
             buf = result.get("buffer_msg")
             if buf and isinstance(buf, str) and len(buf.strip()) > 3:
-                decision.buffer_msg = buf.strip()
+                decision.buffer_msg = buf.strip()[:200]
+            elif "buffer_msg" in result and result.get("buffer_msg") is not None:
+                logger.warning(
+                    f"[SmartRouter] _parse_decision: buffer_msg field discarded "
+                    f"(type={type(buf).__name__}, len={len(str(buf)) if buf else 0})"
+                )
 
             # prefetch
             raw_prefetch = result.get("prefetch", [])
             if isinstance(raw_prefetch, list):
                 valid_tools = []
-                for item in raw_prefetch:
+                for i, item in enumerate(raw_prefetch):
                     if isinstance(item, dict) and item.get("tool"):
                         valid_tools.append({
                             "tool": item["tool"],
                             "query": item.get("query", ""),
                         })
+                    else:
+                        logger.warning(
+                            f"[SmartRouter] _parse_decision: prefetch[{i}] discarded "
+                            f"(is_dict={isinstance(item, dict)}, "
+                            f"has_tool={bool(isinstance(item, dict) and item.get('tool'))})"
+                        )
                 decision.prefetch = valid_tools
 
             # direct_reply
             raw_reply = result.get("direct_reply")
             if isinstance(raw_reply, str) and raw_reply.strip():
                 decision.direct_reply = raw_reply.strip()
+            elif "direct_reply" in result and result.get("direct_reply") is not None:
+                logger.warning(
+                    f"[SmartRouter] _parse_decision: direct_reply field discarded "
+                    f"(type={type(raw_reply).__name__}, "
+                    f"value={repr(raw_reply)[:80] if raw_reply else 'N/A'})"
+                )
 
             # inject_rules
             raw_rules = result.get("inject_rules", [])
             if isinstance(raw_rules, list):
                 decision.inject_rules = [
-                    str(r) for r in raw_rules if isinstance(r, str) and r.strip()
+                    str(r)[:80] for r in raw_rules if isinstance(r, str) and r.strip()
                 ]
+                # 记录被丢弃的条目
+                for i, r in enumerate(raw_rules):
+                    if not isinstance(r, str) or not r.strip():
+                        logger.warning(
+                            f"[SmartRouter] _parse_decision: inject_rules[{i}] discarded "
+                            f"(type={type(r).__name__}, "
+                            f"value={repr(r)[:80] if r else 'N/A'})"
+                        )
 
         return decision
