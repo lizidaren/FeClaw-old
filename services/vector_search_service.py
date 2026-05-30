@@ -583,9 +583,8 @@ class VectorSearchService:
         if not all_docs:
             return []
 
-        # Sort by score desc, return top_k
-        all_docs.sort(key=lambda x: x.get("score", 0), reverse=True)
-        return all_docs[:top_k]
+        reranker = RerankService()
+        return await reranker.rerank(query, all_docs, top_n=top_k)
 
     async def search_memory(self, query: str, top_k: int = 3) -> List[dict]:
         """搜索 Agent 对话记忆（仅当有 agent_hash）"""

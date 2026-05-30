@@ -196,6 +196,13 @@ async def lifespan(app: FastAPI):
             logger.error(f"Failed to close LLM HTTP client: {e}")
 
         try:
+            from services.rerank_service import close_rerank_client
+            await close_rerank_client()
+            logger.info("Rerank HTTP client closed")
+        except Exception as e:
+            logger.error(f"Failed to close Rerank HTTP client: {e}")
+
+        try:
             await wechat_service.close_session()
             logger.info("WeChat HTTP session closed")
         except Exception as e:
