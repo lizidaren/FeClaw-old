@@ -263,6 +263,7 @@ class ShareMapping(Base):
     agent_hash = Column(String(4), nullable=False, index=True)  # Agent hash
     vfs_path = Column(String(512), nullable=False)
     share_hash = Column(String(16), nullable=False, index=True)
+    slug = Column(String(64), nullable=True, index=True)  # 友好短链（如"春风-明月-星辰"），代码层保证唯一
     mode = Column(String(16), nullable=False)
     password = Column(String(128), nullable=True)
     created_at = Column(DateTime, nullable=True)

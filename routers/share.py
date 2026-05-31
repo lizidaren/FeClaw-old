@@ -14,6 +14,76 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["share"])
 
 
+@router.get("/s/{slug}")
+async def resolve_share_by_slug(slug: str, db: Session = Depends(get_db)):
+    """通过友好短链 slug 解析分享链接（如 /s/春风-明月-星辰）"""
+    from models.database import ShareMapping
+
+    mapping = db.query(ShareMapping).filter(
+        ShareMapping.slug == slug
+    ).first()
+    if not mapping:
+        raise HTTPException(status_code=404, detail="分享链接不存在或已过期")
+
+    vfs_path = mapping.vfs_path
+
+    # 通过 COS 获取文件（复用现有逻辑）
+    from services.storage_service import StorageService
+    from datetime import datetime
+
+    if mapping.expires_at and datetime.utcnow() > mapping.expires_at:
+        raise HTTPException(status_code=410, detail="分享链接已过期")
+
+    storage = StorageService()
+    cos_keys = []
+    if mapping.agent_hash:
+        cos_keys.append(f"feclaw/agents/{mapping.agent_hash}/workspace{vfs_path}")
+        cos_keys.append(f"feclaw/agents/{mapping.agent_hash}{vfs_path}")
+    cos_keys.append(f"feclaw/vfs{vfs_path}")
+    cos_keys.append(f"feclaw/user_workspaces/{mapping.user_id}/workspace{vfs_path}")
+
+    for cos_key in cos_keys:
+        try:
+            content = storage.get_file_content(cos_key)
+            if content:
+                ext = os.path.splitext(vfs_path)[1].lower()
+                if ext == ".md":
+                    md_content = content.decode("utf-8")
+                    import json
+                    safe_md = json.dumps(md_content)
+                    html_page = f"""<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>{os.path.basename(vfs_path)}</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/github-markdown-css@5.5.1/github-markdown.min.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked@12.0.1/marked.min.js"></script>
+<style>body{{max-width:800px;margin:40px auto;padding:0 20px;}}</style>
+</head><body><article class="markdown-body" id="c"></article>
+<script>
+var html = marked.parse({safe_md});
+html = html.replace(/\\$\\$([\\s\\S]*?)\\$\\$/g, function(_, eq) {{
+    try {{ return katex.renderToString(eq, {{displayMode:true,throwOnError:false}}); }} catch(e) {{ return '$$'+eq+'$$'; }}
+}});
+html = html.replace(/\\$([^\\$\\n]+?)\\$/g, function(_, eq) {{
+    try {{ return katex.renderToString(eq, {{displayMode:false,throwOnError:false}}); }} catch(e) {{ return '$'+eq+'$'; }}
+}});
+document.getElementById('c').innerHTML = html;
+</script>
+</body></html>"""
+                    return Response(content=html_page, media_type="text/html")
+
+                mime_map = {".html": "text/html; charset=utf-8", ".txt": "text/plain; charset=utf-8",
+                           ".png": "image/png", ".jpg": "image/jpeg",
+                           ".json": "application/json", ".py": "text/plain; charset=utf-8"}
+                ct = mime_map.get(ext, "application/octet-stream")
+                return Response(content=content, media_type=ct,
+                              headers={"Content-Disposition": f'inline; filename="{os.path.basename(vfs_path)}"'})
+        except Exception:
+            continue
+
+    raise HTTPException(status_code=404, detail="文件不存在或已删除")
+
+
 @router.get("/share/{token}")
 async def resolve_share(token: str, db: Session = Depends(get_db)):
     """
