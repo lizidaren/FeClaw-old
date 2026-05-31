@@ -664,16 +664,13 @@ file_write(path="workspace/context_backup.md", content="要保存的内容")
                 original_skip_compact = getattr(agent, '_skip_compact', False)
                 agent._skip_compact = True
 
-                # 调用 Agent（支持异步或同步）
+                # 调用 Agent（使用 AgentExecutor.chat_with_tools，LLM 直接调用兜底）
                 if hasattr(agent, 'chat_with_tools'):
                     async for chunk in agent.chat_with_tools(internal_messages):
                         if hasattr(chunk, 'content'):
                             response_text += chunk.content
                         elif isinstance(chunk, str):
                             response_text += chunk
-                elif hasattr(agent, 'chat'):
-                    async for chunk in agent.chat(internal_messages, stream=False):
-                        response_text += chunk
                 else:
                     async for chunk in llm_service.chat(
                         messages=internal_messages,

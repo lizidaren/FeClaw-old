@@ -150,7 +150,7 @@ def _do_pregenerate(task_id: int):
         asyncio.set_event_loop(loop)
         try:
             content = loop.run_until_complete(
-                generate_reminder_content_async(task.user_id, task.content)
+                generate_reminder_content_async(task.user_id, task.content, task.agent_hash)
             )
         finally:
             loop.close()
@@ -261,7 +261,8 @@ def _do_task_and_send_to_session(task):
     asyncio.set_event_loop(loop)
     try:
         success = loop.run_until_complete(
-            execute_task_tool_flow(task.user_id, task.content, context_messages)
+            execute_task_tool_flow(task.user_id, task.content, context_messages,
+                                    task.agent_hash, task.channel)
         )
         if success:
             mark_task_done(task_id)
@@ -287,7 +288,8 @@ def _do_task_and_push(task):
     asyncio.set_event_loop(loop)
     try:
         success = loop.run_until_complete(
-            execute_task_tool_flow(task.user_id, task.content, context_messages)
+            execute_task_tool_flow(task.user_id, task.content, context_messages,
+                                    task.agent_hash, task.channel)
         )
         if success:
             mark_task_done(task_id)
@@ -312,7 +314,8 @@ def _do_task_and_write_to_file(task, file_path: str):
     asyncio.set_event_loop(loop)
     try:
         success = loop.run_until_complete(
-            execute_task_tool_flow(task.user_id, task.content, context_messages)
+            execute_task_tool_flow(task.user_id, task.content, context_messages,
+                                    task.agent_hash, task.channel)
         )
         if success and file_path:
             logger.info(f"[Scheduler] Task {task_id} completed (file={file_path})")
@@ -321,7 +324,8 @@ def _do_task_and_write_to_file(task, file_path: str):
         loop.close()
 
 
-async def execute_task_tool_flow(user_id: str, task_content: str, context_messages: List[Dict]) -> bool:
+async def execute_task_tool_flow(user_id: str, task_content: str, context_messages: List[Dict],
+                                    agent_hash: str = None, channel: str = "wechat") -> bool:
     """
     执行 task 类型的工具流
 
@@ -329,31 +333,40 @@ async def execute_task_tool_flow(user_id: str, task_content: str, context_messag
         user_id: 用户ID
         task_content: 任务内容
         context_messages: 对话上下文列表
+        agent_hash: Agent hash（必需）
+        channel: 渠道标识
 
     Returns:
         是否执行成功
     """
     try:
-        from services.agent_service import AgentService
+        from services.chat_service import ChatService
+        from models.chat_input import ChatInput
 
-        agent = AgentService(user_id)
+        if not agent_hash:
+            logger.error(f"[Scheduler] execute_task_tool_flow: no agent_hash for user {user_id}")
+            return False
 
-        # 构建消息：如果有上下文则恢复上下文
+        chat_service = ChatService(
+            agent_hash=agent_hash,
+            channel=channel,
+            session_id="wechat_main",
+        )
+
+        # 注入历史上下文
         if context_messages:
-            messages = context_messages.copy()
-        else:
-            messages = []
+            chat_service.context.history = [
+                {"role": m.get("role", "user"), "content": m.get("content", "")}
+                for m in context_messages
+            ]
+            chat_service._history_loaded_from_session = True
 
-        # 添加任务指令
-        messages.append({
-            "role": "user",
-            "content": task_content
-        })
-
-        # 调用 agent 执行（非流式），收集完整响应
         response_text = ""
-        async for chunk in agent.chat(messages, stream=False):
-            response_text += chunk
+        async for event in chat_service.chat(input=ChatInput(text=task_content)):
+            if event.type.name == "TEXT":
+                response_text += event.content
+            elif event.type.name == "DONE":
+                break
 
         logger.info(f"[Scheduler] Task tool flow completed for user {user_id}: {response_text[:100] if response_text else '(empty)'}...")
         return bool(response_text)
@@ -671,7 +684,8 @@ def get_tasks_for_pregeneration() -> List[Dict]:
                 "pre_generate_at": task.pre_generate_at.isoformat() if task.pre_generate_at else None,
                 "status": task.status,
                 "pre_status": task.pre_status,
-                "created_at": task.created_at.isoformat()
+                "created_at": task.created_at.isoformat(),
+                "agent_hash": task.agent_hash or "",
             }
             for task in tasks
         ]
@@ -772,46 +786,59 @@ def mark_task_sent(task_id: int) -> bool:
         db.close()
 
 
-async def generate_reminder_content_async(user_id: str, task_content: str) -> str:
+async def generate_reminder_content_async(user_id: str, task_content: str, agent_hash: str = None) -> str:
     """
-    调用 Agent 生成提醒回复内容
+    调用 ChatService 生成提醒回复内容
 
     Args:
         user_id: 用户ID
         task_content: 原始提醒内容
+        agent_hash: Agent hash（可选，通过 ChatService 生成更个性化的回复）
 
     Returns:
         生成的回复内容，如果失败返回 None
     """
     try:
-        from services.agent_service import AgentService
+        from services.chat_service import ChatService
+        from models.chat_input import ChatInput
 
-        agent = AgentService(user_id)
-
-        # 构建系统消息，引导 Agent 生成友好的提醒回复
-        messages = [
-            {
-                "role": "system",
-                "content": f"""你是一个友好的助手，正在为用户生成定时提醒的回复内容。
+        if agent_hash:
+            chat_service = ChatService(
+                agent_hash=agent_hash,
+                channel="wechat",
+            )
+            response_text = ""
+            async for event in chat_service.chat(input=ChatInput(text=task_content)):
+                if event.type.name == "TEXT":
+                    response_text += event.content
+                elif event.type.name == "DONE":
+                    break
+            if response_text:
+                return response_text.strip()
+            return None
+        else:
+            # Fallback: 直接使用 LLM（无 agent_hash）
+            messages = [
+                {
+                    "role": "system",
+                    "content": f"""你是一个友好的助手，正在为用户生成定时提醒的回复内容。
 用户设置了一个提醒：「{task_content}」
 请生成一个温馨、友好的提醒回复，要求：
 1. 纯文本格式，不超过100字
 2. 语言自然亲切
 3. 直接给出提醒内容，不要有多余的解释
 4. 如果提醒内容是问题，适当扩展但不啰嗦"""
-            }
-        ]
-
-        # 调用 agent 生成内容（非流式）
-        response_text = ""
-        async for chunk in agent.chat(messages, stream=False):
-            response_text += chunk
-
-        if response_text:
-            return response_text.strip()
-        return None
+                }
+            ]
+            from services.llm_service import llm_service
+            response_text = ""
+            async for chunk in llm_service.chat(messages=messages, stream=False):
+                response_text += chunk
+            if response_text:
+                return response_text.strip()
+            return None
     except Exception as e:
-        logger.error(f"[Scheduler] Agent generation failed for user {user_id}: {e}")
+        logger.error(f"[Scheduler] Reminder generation failed for user {user_id}: {e}")
         return None
 
 
@@ -838,7 +865,7 @@ async def check_and_pregenerate_reminders() -> None:
                 mark_task_pregenerating(task_id)
                 logger.info(f"[Scheduler] Pre-generating content for task {task_id}")
 
-                generated_content = await generate_reminder_content_async(user_id, content)
+                generated_content = await generate_reminder_content_async(user_id, content, task.get("agent_hash"))
 
                 if generated_content:
                     mark_task_pregenerated(task_id, generated_content)

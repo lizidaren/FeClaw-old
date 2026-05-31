@@ -114,7 +114,7 @@ class AgentToolsServiceBase:
 
     @property
     def vfs(self) -> VirtualFileSystem:
-        """公开 VFS 实例（供 AgentService 等外部服务引用）"""
+        """公开 VFS 实例（供外部服务引用）"""
         return self._vfs
 
     # ========== 权限检查 ==========

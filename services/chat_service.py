@@ -110,7 +110,7 @@ class ChatService:
         self._agent_status = None
         self._user_id = None
 
-        # 内部组件（替代 AgentService）
+        # 内部组件
         self.tools = AgentToolsService(agent_hash)
         self.executor = AgentExecutor(agent_hash, self.tools)
         self.workspace_root = get_agent_workspace_root(agent_hash)

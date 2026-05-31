@@ -23,7 +23,6 @@ from sqlalchemy.orm import Session
 from models.database import get_db, User
 from services.wechat_service import wechat_service, WeChatService
 from services.llm_service import llm_service
-from services.agent_service import AgentService
 from config import settings
 from services.chat_service import ChatService
 from services.point_service import PointService
@@ -1559,7 +1558,7 @@ async def setup_message_handler():
             logger.info(f"[WeChat] stream_ai_service: invoking executor.chat_with_tools for user {user_id}")
             _llm_start = _time.time()
             
-            # 使用 AgentService 的 chat_with_tools 方法（支持工具调用，流式 yield 步骤）
+            # 使用 AgentExecutor 的 chat_with_tools 方法（支持工具调用，流式 yield 步骤）
             try:
                 logger.debug(f"[WeChat] stream_ai_service: starting streaming loop for user {user_id}")
                 
@@ -1767,7 +1766,6 @@ async def setup_message_handler():
             return ""
 
         try:
-            from services.agent_service import AgentService
             from services.agent_executor import AgentExecutor
 
             # 1. 读取最近会话摘要（从 conv 向量索引 或 DB）
