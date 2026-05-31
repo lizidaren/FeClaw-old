@@ -4,7 +4,7 @@ FeClaw 数据库模型定义
 """
 
 import logging
-from sqlalchemy import create_engine, Column, Integer, String, Text, Boolean, DateTime, Date, ForeignKey, Index, Numeric, UniqueConstraint
+from sqlalchemy import create_engine, Column, Integer, String, Text, Boolean, DateTime, Date, ForeignKey, Index, JSON, Numeric, UniqueConstraint
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker, relationship, Session
 from datetime import datetime
@@ -352,6 +352,10 @@ class ChatHistory(Base):
     role = Column(String(16), nullable=False)  # user/assistant
     content = Column(Text, nullable=False)
     channel = Column(String(16), nullable=True, default=None)  # web/wechat/feishu 消息来源
+    session_id = Column(String(32), nullable=True, index=True)  # wechat_main / web_sess_abc
+    attachments = Column(JSON, nullable=True)  # [{type, url, mime_type, description}]
+    meta = Column(JSON, nullable=True)  # {wechat_metadata: {msg_id, client_id}, ...}
+    wechat_msg_id = Column(String(64), nullable=True, index=True)  # 从 meta JSON 派生的索引列，用于去重
     created_at = Column(DateTime, default=datetime.utcnow)
 
     # 关系
