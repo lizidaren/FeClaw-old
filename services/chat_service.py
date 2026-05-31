@@ -117,7 +117,7 @@ class ChatService:
 
         self.vfs = VirtualFileSystem(agent_hash=agent_hash)
         self.context = ChatContext(user_id=self.user_id, channel=channel)
-        self._history_loaded_from_session = False  # 由 FeClawChatService 设置
+        self._history_loaded_from_session = False  # 由 WebChannelService 设置
 
         # Session Memory 提取状态追踪
         self._session_memory_lock = asyncio.Lock()

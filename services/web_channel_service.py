@@ -1,5 +1,5 @@
 """
-FeClaw 聊天服务 - ChatService 的 Web 适配层
+Web 渠道服务 - ChatService 的 Web 适配层
 
 职责：
 - 会话管理（数据库 CRUD）
@@ -96,8 +96,8 @@ async def _download_and_save_image_to_vfs(image_url: str, user_id: int, agent_ha
         return None
 
 
-class FeClawChatService:
-    """FeClaw 聊天服务 - ChatService 的 Web 适配层"""
+class WebChannelService:
+    """Web 渠道服务 - ChatService 的 Web 适配层"""
 
     def __init__(self, db: Session, user_id: int, agent_hash: str = None):
         self.db = db

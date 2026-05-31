@@ -18,7 +18,7 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session
 from models.database import SessionLocal
-from services.feclaw_chat_service import FeClawChatService
+from services.web_channel_service import WebChannelService
 from utils.auth import get_current_user_id, decode_jwt_token
 
 
@@ -98,8 +98,8 @@ async def chat_stream(
     logger = logging.getLogger(__name__)
     logger.info(f"[chat_stream] user_id={user_id}, content={request.content[:50]}..., image_url={request.image_url[:50] if request.image_url else None}...")
     
-    chat_service = FeClawChatService(db, user_id=user_id)
-    
+    chat_service = WebChannelService(db, user_id=user_id)
+
     return StreamingResponse(
         chat_service.chat_stream(request.content, request.session_id, request.image_url),
         media_type="text/event-stream",
@@ -200,7 +200,7 @@ async def chat_websocket(websocket: WebSocket):
 
             logger.info(f"[WS] user_id={user_id}, content={content[:50] if content else ''}..., image_url={'yes' if image_url else 'no'}")
 
-            chat_service = FeClawChatService(db, user_id=user_id)
+            chat_service = WebChannelService(db, user_id=user_id)
 
             try:
                 async for sse_str in chat_service.chat_stream(content, session_id, image_url):
@@ -242,7 +242,7 @@ async def get_sessions(
     
     返回用户的所有 Web 端会话
     """
-    chat_service = FeClawChatService(db, user_id=user_id)
+    chat_service = WebChannelService(db, user_id=user_id)
     sessions = chat_service.get_session_list(limit=50)
     
     result = []
@@ -268,8 +268,8 @@ async def get_session_detail(
     """
     获取会话详情（包含消息历史）
     """
-    chat_service = FeClawChatService(db, user_id=user_id)
-    
+    chat_service = WebChannelService(db, user_id=user_id)
+
     # 获取会话
     session = chat_service.get_session(session_id)
     if not session:
@@ -305,7 +305,7 @@ async def archive_session(
     """
     归档会话
     """
-    service = FeClawChatService(db, user_id)
+    service = WebChannelService(db, user_id)
     success = service.archive_session(session_id)
 
     if not success:
