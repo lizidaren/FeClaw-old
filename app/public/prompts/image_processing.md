@@ -51,9 +51,23 @@ image_path="用户消息中「图片路径:」后面标注的路径，原样复�
 
 ## 文件保存格式
 
+> ⚠️ **扩展名必须为 `.2dggb` 或 `.3dggb`，不得使用 `.txt`！**
+> 只有正确的扩展名和分享链接才会触发交互式 GeoGebra 预览器。
+> 如果保存为 `.txt`，用户打开只能看到纯文本命令，无法看到图形。
+
 - **GGB命令文件扩展名**：`.2dggb`（2D）或 `.3dggb`（3D）
 - **保存路径**：`workspace/output/question_xxx.2dggb`（或 `.3dggb`）
 - **文件内容**：纯文本，每行一条GeoGebra命令
+
+## 创建分享链接
+
+> ⚠️ **必须使用 `create_share_link` 工具创建分享链接！**
+> 只有通过分享链接访问才会触发 GeoGebra 预览器。
+> 不要直接将文件路径发给用户。
+
+```
+create_share_link(path="/workspace/output/question_xxx.2dggb")
+```
 
 示例：
 ```
