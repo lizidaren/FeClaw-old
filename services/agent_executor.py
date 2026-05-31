@@ -7,6 +7,7 @@ import json
 import time
 import logging
 import asyncio
+from enum import Enum
 from typing import List, Dict, Optional, AsyncGenerator
 
 from config import settings
@@ -21,19 +22,35 @@ logger = logging.getLogger(__name__)
 # 110K tokens 触发压缩（简单实现）
 CONTEXT_LIMIT = 110000
 
-# Subagent 默认禁用的危险工具
-SUBAGENT_BLOCKED_TOOLS = [
-    "spawn_subagent",
-    "end_conversation",
-    "create_cron_job",
-    "schedule_reminder",
-    "file_write",
-    "file_delete",
-    "file_append",
-    "edit",
-    "bash",             # Subagent 不得直接执行 bash（防止 echo/cp/mv 绕过文件操作限制）
-    "python_background", # Subagent 不得启动后台任务
-]
+# === Subagent 权限体系 ===
+
+class SubagentPermission(str, Enum):
+    """Subagent 权限等级"""
+    READONLY = "readonly"   # 默认：搜索/读取/总结
+    STANDARD = "standard"   # 可读写文件
+    FULL     = "full"       # 可执行命令、递归
+
+SUBAGENT_PERMISSION_SETS = {
+    SubagentPermission.READONLY: {
+        "blocked": [
+            "spawn_subagent", "end_conversation", "create_cron_job",
+            "schedule_reminder", "file_write", "file_delete",
+            "file_append", "edit", "bash", "python_background",
+        ]
+    },
+    SubagentPermission.STANDARD: {
+        "blocked": [
+            "spawn_subagent", "end_conversation", "create_cron_job",
+            "schedule_reminder", "bash", "python_background",
+        ]
+    },
+    SubagentPermission.FULL: {
+        "blocked": ["spawn_subagent", "end_conversation"],
+    },
+}
+
+# 向后兼容：保留旧名作为 READONLY 的别名
+SUBAGENT_BLOCKED_TOOLS = SUBAGENT_PERMISSION_SETS[SubagentPermission.READONLY]["blocked"]
 
 
 class AgentExecutor:
