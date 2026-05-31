@@ -1354,7 +1354,7 @@ async def setup_message_handler():
                 if not points_ok:
                     await wechat_service.send_message(
                         to_user_id=to_user_id,
-                        text="抱歉，您的今日积分已用完（每日100点），请明日再来～",
+                        text=f"抱歉，您的今日积分已用完（每日{settings.DAILY_FREE_POINTS}点），请明日再来～",
                         context_token=context_token
                     )
                     return
@@ -1793,6 +1793,22 @@ async def setup_message_handler():
                 logger.debug(f"[WeChat] stream_ai_service: streaming loop completed for user {user_id}")
                 logger.info(f"[WeChat] stream_ai_service: completed for user {user_id}, total messages: {msg_count}")
                 logger.info(f"[PERF] stream_ai_service: llm_generation ({_time.time()-_llm_start:.1f}s)")
+
+                # ========== 后置钩子（与 ChatService.chat() 保持一致）==========
+
+                # 保存会话历史
+                try:
+                    chat_service._save_conversation(user_input, accumulated_tokens)
+                except Exception as e:
+                    logger.warning(f"[WeChat] save_conversation failed: {e}")
+
+                # 会话记忆后台提取（非阻塞）
+                if settings.SESSION_MEMORY_ENABLED:
+                    asyncio.create_task(chat_service._maybe_extract_session_memory())
+
+                # 用户画像后台提取（非阻塞）
+                if getattr(settings, 'USER_PROFILE_ENABLED', True):
+                    asyncio.create_task(chat_service._maybe_extract_user_profile())
             except Exception as e:
                 logger.debug(f"[WeChat] stream_ai_service: error during streaming loop for user {user_id}: {e}")
                 logger.debug(f"[WeChat] stream_ai_service: traceback:\n{traceback.format_exc()}")

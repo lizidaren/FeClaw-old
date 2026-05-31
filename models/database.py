@@ -233,7 +233,7 @@ class UserPoints(Base):
     __tablename__ = "user_points"
 
     user_id = Column(String(32), primary_key=True, index=True)
-    daily_points = Column(Integer, default=100)
+    daily_points = Column(Integer, default=500)
     used_today = Column(Integer, default=0)
     last_reset = Column(Date, nullable=True)
     updated_at = Column(DateTime, nullable=True)

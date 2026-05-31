@@ -396,6 +396,18 @@ class ChatService:
 
 注意：微信默认图片先发文字后到，所以看到无文字图片时极大概率是用户还在编辑文字。""")
 
+        # 微信渠道 - 长内容输出规则
+        if self.channel == "wechat":
+            parts.append("""【微信消息 - 长内容输出规则】
+微信对复杂的格式（如LaTeX公式${...}$、表格、大段代码、结构化数据）支持不佳。
+当涉及以下场景时，默认先将内容写入 VFS MD 文件，用 create_share_link 生成分享链接发送给用户，同时附简短摘要：
+- 收集或展示题目列表、练习题答案详解
+- 大段公式推导、多行计算过程
+- 表格数据、代码片段
+- 任何超过 200 字的格式化内容
+
+除非用户明确指定了输出形式（如"直接发"、"计算器"等），否则默认走文件分享路径。""")
+
         # Skills 系统（按需加载）
         skills_index = self._read_vfs_file('/public/feclaw/skills/INDEX.md')
         if skills_index:

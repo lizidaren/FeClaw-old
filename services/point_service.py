@@ -42,10 +42,7 @@ class PointService:
                             WHEN last_reset IS NULL OR last_reset < :today THEN :today
                             ELSE last_reset
                         END,
-                        daily_points = CASE
-                            WHEN last_reset IS NULL OR last_reset < :today THEN :daily_free_points
-                            ELSE daily_points
-                        END
+                        daily_points = :daily_free_points
                     WHERE user_id = :uid
                         AND (
                             (last_reset IS NULL OR last_reset < :today)

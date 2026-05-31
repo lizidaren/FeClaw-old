@@ -117,7 +117,7 @@ class Settings(BaseSettings):
     LOG_FORMAT: str = "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
 
     # 积分配置
-    DAILY_FREE_POINTS: int = 100
+    DAILY_FREE_POINTS: int = 1000
     MAX_POINTS_PER_USE: int = 10
 
     # MinerU 文档解析服务 Token
