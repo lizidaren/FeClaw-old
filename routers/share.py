@@ -11,6 +11,103 @@ import os, logging
 
 logger = logging.getLogger(__name__)
 
+# GeoGebra HTML 模板
+GGB_TEMPLATE_2D = """<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GeoGebra 2D</title>
+    <script src="https://www.geogebra.org/apps/deployggb.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        html, body { width: 100vw; height: 100vh; overflow: hidden; background: #f0f0f0; }
+        #ggb-element { width: 100vw; height: 100vh; }
+    </style>
+</head>
+<body>
+<div id="ggb-element"></div>
+<script>
+    (function() {
+        var params = {
+            "appName": "classic",
+            "width": window.innerWidth,
+            "height": window.innerHeight,
+            "showToolBar": true,
+            "showAlgebraInput": true,
+            "showMenuBar": true,
+            "enableRightClick": true,
+            "appletOnLoad": function(api) {
+                var cmds = COMMANDS;
+                for (var i = 0; i < cmds.length; i++) {
+                    try { api.evalCommand(cmds[i]); } catch(e) { console.warn(cmds[i], e); }
+                }
+            }
+        };
+        var el = document.getElementById("ggb-element");
+        el.style.width = window.innerWidth + "px";
+        el.style.height = window.innerHeight + "px";
+        var app = new GGBApplet(params, true);
+        app.inject("ggb-element");
+    })();
+</script>
+</body>
+</html>"""
+
+GGB_TEMPLATE_3D = """<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GeoGebra 3D</title>
+    <script src="https://www.geogebra.org/apps/deployggb.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        html, body { width: 100vw; height: 100vh; overflow: hidden; background: #f0f0f0; }
+        #ggb-element { width: 100vw; height: 100vh; }
+    </style>
+</head>
+<body>
+<div id="ggb-element"></div>
+<script>
+    (function() {
+        var params = {
+            "appName": "3d",
+            "width": window.innerWidth,
+            "height": window.innerHeight,
+            "showToolBar": true,
+            "showAlgebraInput": true,
+            "showMenuBar": true,
+            "enableRightClick": true,
+            "appletOnLoad": function(api) {
+                var cmds = COMMANDS;
+                for (var i = 0; i < cmds.length; i++) {
+                    try { api.evalCommand(cmds[i]); } catch(e) { console.warn(cmds[i], e); }
+                }
+            }
+        };
+        var el = document.getElementById("ggb-element");
+        el.style.width = window.innerWidth + "px";
+        el.style.height = window.innerHeight + "px";
+        var app = new GGBApplet(params, true);
+        app.inject("ggb-element");
+    })();
+</script>
+</body>
+</html>"""
+
+
+def _render_ggb_file(content: bytes, is_3d: bool = False) -> str:
+    """将 .2dggb/.3dggb 内容渲染为 GeoGebra HTML"""
+    import json
+    commands_text = content.decode("utf-8", errors="replace").strip()
+    commands = [line.strip() for line in commands_text.split("\n")
+                if line.strip() and not line.strip().startswith("#")]
+    commands_json = json.dumps(commands)
+    template = GGB_TEMPLATE_3D if is_3d else GGB_TEMPLATE_2D
+    return template.replace("COMMANDS", commands_json)
+
+
 router = APIRouter(tags=["share"])
 
 
@@ -82,12 +179,14 @@ document.getElementById('c').innerHTML = html;
 </script>
 </body></html>"""
                     return Response(content=html_page, media_type="text/html")
+                elif ext == ".2dggb":
+                    return Response(content=_render_ggb_file(content, is_3d=False), media_type="text/html")
+                elif ext == ".3dggb":
+                    return Response(content=_render_ggb_file(content, is_3d=True), media_type="text/html")
 
                 mime_map = {".html": "text/html; charset=utf-8", ".txt": "text/plain; charset=utf-8",
                            ".png": "image/png", ".jpg": "image/jpeg",
-                           ".json": "application/json", ".py": "text/plain; charset=utf-8",
-                           ".2dggb": "text/plain; charset=utf-8",
-                           ".3dggb": "text/plain; charset=utf-8"}
+                           ".json": "application/json", ".py": "text/plain; charset=utf-8"}
                 ct = mime_map.get(ext, "application/octet-stream")
                 return Response(content=content, media_type=ct,
                               headers={"Content-Disposition": f'inline; filename="{os.path.basename(vfs_path)}"'})
@@ -174,12 +273,14 @@ document.getElementById('c').innerHTML = html;
 </script>
 </body></html>"""
                     return Response(content=html_page, media_type="text/html")
+                elif ext == ".2dggb":
+                    return Response(content=_render_ggb_file(content, is_3d=False), media_type="text/html")
+                elif ext == ".3dggb":
+                    return Response(content=_render_ggb_file(content, is_3d=True), media_type="text/html")
 
                 mime_map = {".html": "text/html; charset=utf-8", ".txt": "text/plain; charset=utf-8",
                            ".png": "image/png", ".jpg": "image/jpeg",
-                           ".json": "application/json", ".py": "text/plain; charset=utf-8",
-                           ".2dggb": "text/plain; charset=utf-8",
-                           ".3dggb": "text/plain; charset=utf-8"}
+                           ".json": "application/json", ".py": "text/plain; charset=utf-8"}
                 content_type = mime_map.get(ext, "application/octet-stream")
                 return Response(content=content, media_type=content_type,
                               headers={"Content-Disposition": f'inline; filename="{os.path.basename(vfs_path)}"'})
