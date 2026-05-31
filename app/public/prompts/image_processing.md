@@ -22,6 +22,10 @@
 5. 使用 `create_share_link` 工具创建分享链接
 6. 返回链接给用户
 
+> 完整的 GeoGebra 命令参考见 skill: `/public/feclaw/skills/geogebra-commands.md`
+> 包含 2D/3D 命令、样式控制、常见组合示例等。
+> 生成复杂图形前建议先读取该 skill 获取完整命令参考。
+
 **spawn_subagent 参数示例**：
 ```
 model="doubao-seed-2-0-pro-260215"

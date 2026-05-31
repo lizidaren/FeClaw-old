@@ -8,6 +8,7 @@ Skills 是按需加载的能力引导文件。当你遇到以下场景时，查�
 |:------|:-----------|:---------|:------|
 | 错题整理 | 错题、错题本、整理错题、记录错题 | `/public/feclaw/skills/mistake-notebook.md` | 帮用户整理拍照/手写的错题 |
 | 单词本 | 单词、生词、词汇、不认识、单词本 | `/public/feclaw/skills/vocabulary-notebook.md` | 帮用户收集整理不认识的单词，支持图片提取和文字录入 |
+| GeoGebra 图形 | 画图、生成图形、GGB、GeoGebra、几何图形、画出、作图、图形生成 | `/public/feclaw/skills/geogebra-commands.md` | 根据图片或文字描述生成 GeoGebra 交互式图形，支持 2D/3D |
 
 ## 使用方式
 
