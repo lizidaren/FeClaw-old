@@ -1227,6 +1227,8 @@ async def setup_message_handler():
                             context_token=context_token,
                             image_url=image_url,
                             agent_hash=binding.agent_hash,
+                            msg_id=msg.get("msg_id"),
+                            client_id=msg.get("client_id"),
                         )
 
                         _trace("return 前: SR OFF 无上下文，4D+主模型完成")
@@ -1294,7 +1296,9 @@ async def setup_message_handler():
                         from_user_id,
                         context_token,
                         image_url=image_url if is_image else None,
-                        agent_hash=binding.agent_hash
+                        agent_hash=binding.agent_hash,
+                        msg_id=msg.get("msg_id"),
+                        client_id=msg.get("client_id"),
                     ),
                     timeout=300.0
                 )
@@ -1330,10 +1334,10 @@ async def setup_message_handler():
             _trace("finally: 写入 trace JSON 到磁盘", trace_dir=_trace_dir, steps=len(_trace_log))
             _write_trace_json()
 
-    async def stream_ai_service(user_id: int, user_input: str, to_user_id: str, context_token: Optional[str], image_url: Optional[str] = None, agent_hash: str = None):
+    async def stream_ai_service(user_id: int, user_input: str, to_user_id: str, context_token: Optional[str], image_url: Optional[str] = None, agent_hash: str = None, msg_id: str = None, client_id: str = None):
         """
         调用 AI 服务获取回复（流式，逐步骤发送微信消息）
-        使用 AgentService 对话，支持工具调用和上下文管理
+        使用 AgentExecutor 对话，支持工具调用和上下文管理
 
         Args:
             user_id: 用户 ID
@@ -1342,6 +1346,8 @@ async def setup_message_handler():
             context_token: 上下文 token
             image_url: 图片 URL（可选）
             agent_hash: Agent hash（用于 Agent 隔离）
+            msg_id: 微信消息 ID（用于去重）
+            client_id: 微信客户端 ID
 
         消息限流机制：
         - 第1条：第一个 pre_tool 单独发送
@@ -1416,7 +1422,17 @@ async def setup_message_handler():
                 )
                 return
 
-            chat_service = ChatService(agent_hash=agent_hash, channel="wechat")
+            # 获取 binding 用于 session_reset_at 和 pre_hook
+            binding = wechat_service.get_binding_by_user(user_id)
+            session_reset_at = binding.session_reset_at if binding else None
+
+            chat_service = ChatService(
+                agent_hash=agent_hash,
+                channel="wechat",
+                session_id="wechat_main",
+                session_reset_at=session_reset_at,
+                pre_process_hook=wechat_dedup_hook,
+            )
             executor = chat_service.executor  # 获取底层 AgentExecutor 用于 chat_with_tools
             logger.info(f"[WeChat] stream_ai_service: ChatService created for user {user_id}, agent_hash={agent_hash or 'fallback'}")
 
@@ -1437,7 +1453,6 @@ async def setup_message_handler():
                     logger.debug(f"[DEBUG] Resume conversation request: session_id={session_id}")
 
                     # 先获取当前对话历史（用于auto-save）
-                    binding = wechat_service.get_binding_by_user(user_id)
                     current_messages_for_save = []
                     if binding:
                         from models.database import WeChatMessage, SessionLocal
@@ -1485,66 +1500,11 @@ async def setup_message_handler():
                 # Agent 可以通过调用 end_conversation 工具来保存会话
                 is_resume = bool(resumed_session_messages)
                 if not is_resume:
-                    binding = wechat_service.get_binding_by_user(user_id)
-                    if binding:
-                        # 查询该绑定最近的消息（最多50条，按时间正序）
-                        from models.database import WeChatMessage, SessionLocal, WeChatBinding
-                        db = SessionLocal()
-                        try:
-                            # 获取 session_reset_at，只读取新会话的消息
-                            db_binding = db.query(WeChatBinding).filter(WeChatBinding.id == binding.id).first()
-                            session_reset_at = db_binding.session_reset_at if db_binding else None
-                            
-                            query = db.query(WeChatMessage).filter(
-                                WeChatMessage.binding_id == binding.id,
-                                WeChatMessage.agent_hash == binding.agent_hash
-                            )
-                            # 如果有 session_reset_at，只读取之后的消息
-                            if session_reset_at:
-                                query = query.filter(WeChatMessage.created_at > session_reset_at)
-                            
-                            db_messages = query.order_by(WeChatMessage.created_at.asc()).limit(50).all()
-
-                            # 找到最后一条用户消息的ID（当前消息，会在后面单独添加，避免重复）
-                            last_user_msg_id = None
-                            for msg in reversed(db_messages):
-                                if msg.direction == "received" and msg.content and not msg.content.startswith("{"):
-                                    last_user_msg_id = msg.id
-                                    break
-
-                            # 转换为我们需要的历史消息格式
-                            # direction=received 表示用户发送 → role=user
-                            # direction=sent 表示助手发送 → role=assistant
-                            for msg in db_messages:
-                                # 跳过当前用户消息（会在后面作为当前消息添加，避免重复）
-                                if msg.id == last_user_msg_id:
-                                    continue
-
-                                if msg.direction == "received":
-                                    # 跳过空内容或疑似dict表示的内容
-                                    if msg.content and not msg.content.startswith("{"):
-                                        content = msg.content
-                                        # 清理历史消息中可能残留的 XML 工具调用标签
-                                        content = re.sub(r'</?invoke[^>]*>|</?parameter[^>]*>|🔧\s*执行工具:\s*[\w_]+', '', content).strip()
-                                        history_messages.append({"role": "user", "content": content})
-                                elif msg.direction == "sent":
-                                    # 只添加有实际内容的助手回复
-                                    # 跳过空内容、dict表示({...})、工具调用标记
-                                    if msg.content and not msg.content.startswith("[工具调用]") and not msg.content.startswith("{"):
-
-                                        # 方案3：标记包含工具调用格式的消息为"历史结果"
-                                        content = msg.content
-                                        # 清理历史消息中可能残留的 XML 工具调用标签和假冒工具调用文本
-                                        content = re.sub(r'</?invoke[^>]*>|</?parameter[^>]*>|🔧\s*执行工具:\s*[\w_]+', '', content).strip()
-                                        if "调用 " in content and "参数" in content:
-                                            content = f"[⚠️ 历史工具调用结果，可能已过时，如需确认请重新调用工具]\n{content}"
-                                        elif content.startswith("Error:") or "Error: " in content[:50]:
-                                            content = f"[⚠️ 历史错误信息，问题可能已修复，如需确认请重新调用工具]\n{content}"
-                                        history_messages.append({"role": "assistant", "content": content})
-                        finally:
-                            db.close()
-                        logger.debug(f"[DEBUG] Loaded {len(history_messages)} history messages: {[m['content'][:30] for m in history_messages]}")
-                        logger.info(f"[WeChat] Loaded {len(history_messages)} history messages for user {user_id}")
+                    # 通过 ChatService 加载历史（ChatHistory 主源，WeChatMessage fallback）
+                    await chat_service._load_history()
+                    if chat_service.context.history:
+                        history_messages = list(chat_service.context.history)
+                        logger.info(f"[WeChat] Loaded {len(history_messages)} history messages via ChatService for user {user_id}")
             except Exception as e:
                 logger.debug(f"[DEBUG] Exception loading history: {e}")
                 logger.warning(f"[WeChat] Failed to load chat history: {e}")
@@ -1841,9 +1801,10 @@ async def setup_message_handler():
 
                 # ========== 后置钩子（与 ChatService.chat() 保持一致）==========
 
-                # 保存会话历史
+                # 保存会话历史（含 wechat_metadata 用于去重索引）
                 try:
-                    chat_service._save_conversation(user_input, accumulated_tokens)
+                    _meta = {"wechat_metadata": {"msg_id": msg_id, "client_id": client_id}} if msg_id or client_id else None
+                    chat_service._save_conversation(user_input, accumulated_tokens, meta=_meta)
                 except Exception as e:
                     logger.warning(f"[WeChat] save_conversation failed: {e}")
 

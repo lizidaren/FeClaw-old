@@ -489,7 +489,10 @@ class ChatService:
         return None
     
     async def _load_history(self):
-        """从 ChatHistory 表加载对话历史，注入到 ChatContext"""
+        """从 ChatHistory 表加载对话历史，注入到 ChatContext
+
+        WeChat 渠道过渡期：ChatHistory 为空时 fallback 到 WeChatMessage。
+        """
         try:
             with get_session() as db:
                 query = db.query(ChatHistory).filter(
@@ -503,12 +506,55 @@ class ChatService:
                     query = query.filter(ChatHistory.created_at > self.session_reset_at)
 
                 records = query.order_by(ChatHistory.created_at.asc()).limit(200).all()
-                self.context.history = [
-                    {"role": r.role, "content": r.content}
-                    for r in records
-                ]
+                if records:
+                    self.context.history = [
+                        {"role": r.role, "content": r.content}
+                        for r in records
+                    ]
+                elif self.channel == "wechat":
+                    # 过渡期 fallback：ChatHistory 尚无数据，从 WeChatMessage 读取
+                    await self._load_history_from_wechat_messages(db)
         except Exception as e:
             logger.debug(f"[ChatService] Failed to load history: {e}")
+
+    async def _load_history_from_wechat_messages(self, db):
+        """WeChat 渠道过渡期 fallback：从 WeChatMessage 读取历史并转换为 ChatHistory 格式"""
+        from models.database import WeChatBinding, WeChatMessage
+        import re as _re
+
+        binding = db.query(WeChatBinding).filter(
+            WeChatBinding.user_id == int(self.user_id),
+            WeChatBinding.agent_hash == self.agent_hash,
+        ).first()
+
+        if not binding:
+            return
+
+        query = db.query(WeChatMessage).filter(
+            WeChatMessage.binding_id == binding.id,
+            WeChatMessage.agent_hash == binding.agent_hash,
+        )
+        if self.session_reset_at:
+            query = query.filter(WeChatMessage.created_at > self.session_reset_at)
+
+        db_messages = query.order_by(WeChatMessage.created_at.asc()).limit(50).all()
+
+        history = []
+        for msg in db_messages:
+            if not msg.content or msg.content.startswith("{"):
+                continue
+            if msg.direction == "received":
+                history.append({"role": "user", "content": msg.content})
+            elif msg.direction == "sent":
+                if msg.content.startswith("[工具调用]") or msg.content.startswith("{"):
+                    continue
+                content = msg.content
+                content = _re.sub(r'</?invoke[^>]*>|</?parameter[^>]*>|🔧\s*执行工具:\s*[\w_]+', '', content).strip()
+                history.append({"role": "assistant", "content": content})
+
+        if history:
+            self.context.history = history
+            logger.info(f"[ChatService] Loaded {len(history)} messages from WeChatMessage fallback")
     
     def _build_messages(
         self, 
