@@ -1337,18 +1337,6 @@ class WeChatService:
                     logger.debug("[WeChat] Updated context_token cache after send: key=({}, {}), new_token_len={}".format(
                         to_user_id, base_info.get("ilink_user_id"), len(new_context_token)))
 
-                # 发送成功后更新本地状态
-                # 查找接收方的 binding（to_user_id 即接收方的 ilink_user_id）
-                recipient_binding = self.get_binding_by_ilink_user_id(to_user_id)
-                if recipient_binding:
-                    self._save_message(
-                        recipient_binding,
-                        "sent",
-                        {"text": text},
-                        MSG_TYPE_TEXT,
-                        msg_body["client_id"],
-                        agent_hash=recipient_binding.agent_hash
-                    )
                 return True
             else:
                 logger.warning("[WeChat] _send_single_message failed: data={}, http_status={}, raw_text={}".format(
