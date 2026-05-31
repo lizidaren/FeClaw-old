@@ -1413,6 +1413,13 @@ async def setup_message_handler():
                 logger.warning(f"[WeChat] Points check failed: {e}, allowing request")
                 # 积分检查失败不阻止请求
 
+            # 去重检查（过渡期双保险：WeChatMessage.msg_id 在 _save_message 中继续运行）
+            if msg_id:
+                dedup_result = await wechat_dedup_hook("wechat", {"wechat_metadata": {"msg_id": msg_id, "client_id": client_id}}, user_input)
+                if dedup_result == "":
+                    logger.info(f"[WeChat] Duplicate message detected via ChatHistory.wechat_msg_id={msg_id}, skipping")
+                    return
+
             # 使用 ChatService（渠道无关的聊天服务）
             if not agent_hash:
                 await wechat_service.send_message(
