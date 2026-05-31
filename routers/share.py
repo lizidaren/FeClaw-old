@@ -1,7 +1,7 @@
 """
 分享链接路由 - 解析分享 token 并重定向/提供文件
 """
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Request
 from fastapi.responses import RedirectResponse, FileResponse, Response
 from sqlalchemy.orm import Session
 from services.share_service import decode_share_token
@@ -15,13 +15,24 @@ router = APIRouter(tags=["share"])
 
 
 @router.get("/s/{slug}")
-async def resolve_share_by_slug(slug: str, db: Session = Depends(get_db)):
-    """通过友好短链 slug 解析分享链接（如 /s/春风-明月-星辰）"""
-    from models.database import ShareMapping
+async def resolve_share_by_slug(slug: str, request: Request, db: Session = Depends(get_db)):
+    """通过友好短链 slug 解析分享链接（如 /s/sunset-oak-jupiter）
+    
+    支持子域名隔离：abcdefgh.feclaw.lizidaren.cn/s/xxx → 仅查该 Agent 的链接
+    无子域名 ⚏ 回退全局查找
+    """
+    from services.share_service import resolve_slug
 
-    mapping = db.query(ShareMapping).filter(
-        ShareMapping.slug == slug
-    ).first()
+    # 从 Host 头提取 agent_hash（子域名前缀）
+    host = request.headers.get("host", "")
+    agent_hash = None
+    if host and settings.FECLAW_DOMAIN in host:
+        prefix = host.split(f".{settings.FECLAW_DOMAIN}")[0]
+        # 4 字符的 agent hash 子域名
+        if prefix and prefix != settings.FECLAW_DOMAIN and len(prefix) == 4:
+            agent_hash = prefix
+
+    mapping = resolve_slug(slug, agent_hash, db)
     if not mapping:
         raise HTTPException(status_code=404, detail="分享链接不存在或已过期")
 

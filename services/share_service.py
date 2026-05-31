@@ -17,34 +17,35 @@ logger = logging.getLogger(__name__)
 # HMAC 签名密钥（派生自 JWT_SECRET）
 _SHARE_SECRET = hashlib.sha256(f"share:{settings.JWT_SECRET}".encode()).digest()
 
-# 友好短链用词库（3 字组合 → 8M 空间，按中文排列工整）
+# 友好短链用词库（3 英文词组合，好读好记）
 _SHARE_WORDS = [
-    "春风", "夏雨", "秋叶", "冬雪", "明月", "星辰", "朝阳", "晚霞",
-    "青山", "碧水", "白云", "蓝天", "大海", "小溪", "森林", "草原",
-    "梅花", "兰花", "竹影", "菊花", "松涛", "杨柳", "桃花", "荷花",
-    "飞鸟", "游鱼", "蝴蝶", "蜻蜓", "燕子", "白鹭", "黄鹂", "孔雀",
-    "珍珠", "玉石", "金桂", "银霜", "彩虹", "闪电", "云雾", "冰晶",
-    "书香", "墨韵", "琴声", "棋局", "诗画", "酒歌", "茶香", "花影",
-    "田野", "麦浪", "稻香", "果园", "竹林", "松柏", "枫叶", "海棠",
-    "白鹭", "翠鸟", "杜鹃", "鹦鹉", "天鹅", "海鸥", "鸳鸯", "孔雀",
-    "长城", "泰山", "黄河", "长江", "西湖", "桂林", "丽江", "敦煌",
-    "凤凰", "麒麟", "白鹤", "神龙", "朱雀", "玄武", "青鸾", "鲲鹏",
-    "阳光", "雨露", "微风", "薄雾", "霜降", "雪舞", "雷鸣", "虹桥",
-    "琴棋", "书画", "诗词", "歌赋", "笔墨", "纸砚", "管弦", "丝竹",
-    "四季", "春秋", "冬夏", "日夜", "朝夕", "晨昏", "子午", "寅卯",
-    "山水", "风云", "日月", "星河", "天地", "乾坤", "宇宙", "苍穹",
-    "红梅", "绿竹", "金菊", "紫薇", "玉兰", "海棠", "丁香", "芙蓉",
-    "锦绣", "繁华", "清幽", "雅致", "古朴", "端庄", "秀丽", "明媚",
-    "蛟龙", "彩凤", "仙鹤", "灵龟", "麒麟", "鹓鶵", "鸑鷟", "华虫",
-    "梧桐", "银杏", "桂花", "茉莉", "杜鹃", "蔷薇", "牡丹", "芍药",
-    "松柏", "翠竹", "腊梅", "水仙", "幽兰", "秋菊", "春桃", "夏莲",
-    "晨曦", "暮色", "星光", "月色", "云霞", "烟雨", "雾凇", "霜花",
-    "鸿雁", "锦鲤", "彩蝶", "流萤", "知了", "蟋蟀", "蝈蝈", "螳螂",
-    "琥珀", "玛瑙", "珊瑚", "翡翠", "琉璃", "水晶", "钻石", "珍珠",
-    "瑶池", "蓬莱", "方丈", "瀛洲", "昆仑", "天山", "峨眉", "普陀",
-    "太极", "八卦", "五行", "阴阳", "三才", "四象", "六合", "七星",
-    "琉璃", "璎珞", "玉佩", "金簪", "银钗", "铜镜", "瓷瓶", "玉壶",
-    "碧螺", "龙井", "毛尖", "普洱", "铁观", "大红", "金骏", "银针",
+    "sunset", "ocean", "river", "forest", "mountain", "valley", "meadow", "garden",
+    "eagle", "falcon", "sparrow", "robin", "swallow", "owl", "hawk", "raven",
+    "dolphin", "whale", "seal", "otter", "turtle", "salmon", "coral", "kelp",
+    "willow", "maple", "cedar", "pine", "birch", "oak", "elm", "ash",
+    "amber", "jade", "opal", "ruby", "sapphire", "emerald", "crystal", "pearl",
+    "mercury", "venus", "mars", "jupiter", "saturn", "neptune", "orion", "aurora",
+    "summer", "winter", "spring", "autumn", "morning", "evening", "twilight", "midnight",
+    "breeze", "thunder", "rainbow", "snowfall", "sunbeam", "moonlight", "starlight", "dewdrop",
+    "puzzle", "riddle", "mosaic", "canvas", "melody", "sonata", "sonnet", "fable",
+    "voyage", "journey", "odyssey", "quest", "expedition", "trek", "tour", "ramble",
+    "harbor", "lighthouse", "anchor", "compass", "captain", "voyager", "mariner", "beacon",
+    "velvet", "silk", "linen", "cotton", "satin", "denim", "tweed", "plaid",
+    "clover", "thistle", "daisy", "lily", "rosebud", "poppy", "lotus", "iris",
+    "panda", "koala", "rabbit", "squirrel", "hedgehog", "badger", "raccoon", "beaver",
+    "cinnamon", "vanilla", "ginger", "saffron", "caramel", "toffee", "mocha", "latte",
+    "canyon", "glacier", "tundra", "savanna", "desert", "jungle", "delta", "fjord",
+    "lantern", "candle", "torch", "bonfire", "comet", "nebula", "galaxy", "eclipse",
+    "cascade", "ripple", "whisper", "echo", "glimmer", "shimmer", "sparkle", "glow",
+    "acacia", "jasmine", "lavender", "wisteria", "magnolia", "dahlia", "hyacinth", "camellia",
+    "pelican", "flamingo", "peacock", "kingfisher", "sandpiper", "woodpecker", "nightingale", "bluebird",
+    "biscuit", "muffin", "waffle", "pancake", "bagel", "scone", "croissant", "pretzel",
+    "chisel", "hammer", "anvil", "forge", "lathe", "spindle", "loom", "kiln",
+    "zephyr", "monsoon", "cyclone", "squall", "mistral", "sirocco", "chinook", "bora",
+    "acorn", "chestnut", "hazelnut", "pecan", "walnut", "almond", "cashew", "pistachio",
+    "blossom", "pollen", "nectar", "timber", "sprout", "seedling", "sapling", "thicket",
+    "cobalt", "indigo", "violet", "crimson", "scarlet", "bronze", "copper", "silver",
+    "boulder", "cliff", "hilltop", "plateau", "prairie", "grove", "creek", "brook",
 ]
 
 # 确定词库大小
@@ -76,6 +77,23 @@ def get_unique_slug(db) -> str:
     # 极低概率：连续 10 次碰撞，用时间戳做后缀兜底
     import time
     return f"{_generate_slug()}-{int(time.time()) % 10000}"
+
+
+def resolve_slug(slug: str, agent_hash: str = None, db=None):
+    """通过 slug 解析分享映射，支持按 agent_hash 隔离过滤。
+    Returns ShareMapping or None."""
+    from models.database import ShareMapping, SessionLocal
+    should_close = db is None
+    if db is None:
+        db = SessionLocal()
+    try:
+        query = db.query(ShareMapping).filter(ShareMapping.slug == slug)
+        if agent_hash:
+            query = query.filter(ShareMapping.agent_hash == agent_hash)
+        return query.first()
+    finally:
+        if should_close:
+            db.close()
 
 
 def _compute_share_hash(vfs_path: str) -> str:
@@ -179,7 +197,9 @@ def create_share_link(
         try:
             # 生成友好短链 slug
             slug = get_unique_slug(db)
-            url = f"https://{settings.FECLAW_DOMAIN}/s/{slug}"
+            # 子域名 URL：{agent_hash}.feclaw.lizidaren.cn/s/{slug}
+            _sub = f"{agent_hash}." if agent_hash else ""
+            url = f"https://{_sub}{settings.FECLAW_DOMAIN}/s/{slug}"
 
             mapping = ShareMapping(
                 user_id=user_id or "",
