@@ -85,7 +85,9 @@ document.getElementById('c').innerHTML = html;
 
                 mime_map = {".html": "text/html; charset=utf-8", ".txt": "text/plain; charset=utf-8",
                            ".png": "image/png", ".jpg": "image/jpeg",
-                           ".json": "application/json", ".py": "text/plain; charset=utf-8"}
+                           ".json": "application/json", ".py": "text/plain; charset=utf-8",
+                           ".2dggb": "text/plain; charset=utf-8",
+                           ".3dggb": "text/plain; charset=utf-8"}
                 ct = mime_map.get(ext, "application/octet-stream")
                 return Response(content=content, media_type=ct,
                               headers={"Content-Disposition": f'inline; filename="{os.path.basename(vfs_path)}"'})
@@ -175,7 +177,9 @@ document.getElementById('c').innerHTML = html;
 
                 mime_map = {".html": "text/html; charset=utf-8", ".txt": "text/plain; charset=utf-8",
                            ".png": "image/png", ".jpg": "image/jpeg",
-                           ".json": "application/json", ".py": "text/plain; charset=utf-8"}
+                           ".json": "application/json", ".py": "text/plain; charset=utf-8",
+                           ".2dggb": "text/plain; charset=utf-8",
+                           ".3dggb": "text/plain; charset=utf-8"}
                 content_type = mime_map.get(ext, "application/octet-stream")
                 return Response(content=content, media_type=content_type,
                               headers={"Content-Disposition": f'inline; filename="{os.path.basename(vfs_path)}"'})
