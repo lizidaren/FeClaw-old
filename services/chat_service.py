@@ -19,16 +19,20 @@
 import asyncio
 import logging
 import time
-from typing import AsyncGenerator, Optional, List, Dict, Any
+import warnings
+from typing import AsyncGenerator, Optional, List, Dict, Any, Callable, Awaitable
 from datetime import datetime
 from contextlib import contextmanager
 
 from models.chat import ChatEvent, ChatEventType, ChatContext
+from models.chat_input import ChatInput, Attachment
 from config import settings
 from services.virtual_filesystem import VirtualFileSystem
-from services.agent_service import AgentService
+from services.agent_tools_service import AgentToolsService, Step
+from services.agent_executor import AgentExecutor
 from services.point_service import PointService
 from services.message_compactor import estimate_tokens
+from services.workspace_service import get_agent_workspace_root
 from models.database import SessionLocal, AgentProfile, ChatHistory
 
 logger = logging.getLogger(__name__)
@@ -79,41 +83,39 @@ def _has_meaningful_content(text: str) -> bool:
 class ChatService:
     """聊天业务服务 - 渠道无关"""
 
-    def __init__(self, agent_hash: str = None, user_id: str = None, channel: str = "api"):
+    def __init__(
+        self,
+        agent_hash: str,
+        channel: str = "api",
+        session_id: Optional[str] = None,
+        session_reset_at: Optional[datetime] = None,
+        pre_process_hook: Optional[Callable[[str, Dict, str], Awaitable[Optional[str]]]] = None,
+    ):
         """
         初始化聊天服务
 
         Args:
-            agent_hash: Agent hash（推荐，用于 Agent 隔离）
-            user_id: 用户 ID（向后兼容，如果没有 agent_hash 则从用户获取活跃 Agent）
+            agent_hash: Agent hash（必需）
             channel: 渠道标识（wechat, api, web 等）
+            session_id: 会话 ID（wechat_main / web_sess_abc）
+            session_reset_at: 会话切割时间（WeChat 新会话用）
+            pre_process_hook: 前置钩子 async (channel, meta, text) -> str|None
+                              None=继续, ""=静默终止, "文本"=回复并跳过LLM
         """
+        self.agent_hash = agent_hash
         self.channel = channel
-        self._agent_status = None  # 缓存 Agent 状态
+        self.session_id = session_id
+        self.session_reset_at = session_reset_at
+        self.pre_process_hook = pre_process_hook
+        self._agent_status = None
+        self._user_id = None
 
-        # 确定 agent_hash
-        if agent_hash:
-            self.agent_hash = agent_hash
-            self._user_id = None  # 懒加载
-        elif user_id:
-            # 向后兼容：从用户获取活跃 Agent
-            with get_session() as db:
-                agent = db.query(AgentProfile).filter(
-                    AgentProfile.user_id == int(user_id),
-                    AgentProfile.status == "initialized"
-                ).order_by(AgentProfile.updated_at.desc()).first()
-                if agent:
-                    self.agent_hash = agent.hash
-                    self._user_id = str(user_id)
-                    self._agent_status = agent.status
-                else:
-                    raise ValueError(f"No initialized agent found for user {user_id}")
-        else:
-            raise ValueError("Either agent_hash or user_id must be provided")
+        # 内部组件（替代 AgentService）
+        self.tools = AgentToolsService(agent_hash)
+        self.executor = AgentExecutor(agent_hash, self.tools)
+        self.workspace_root = get_agent_workspace_root(agent_hash)
 
-        # 使用 agent_hash 初始化 VFS 和 Agent
-        self.vfs = VirtualFileSystem(agent_hash=self.agent_hash)
-        self.agent = AgentService(self.agent_hash)
+        self.vfs = VirtualFileSystem(agent_hash=agent_hash)
         self.context = ChatContext(user_id=self.user_id, channel=channel)
         self._history_loaded_from_session = False  # 由 FeClawChatService 设置
 
@@ -155,26 +157,60 @@ class ChatService:
 
     async def chat(
         self,
-        user_input: str,
+        user_input: str = None,
         image_url: Optional[str] = None,
-        skip_history: bool = False
+        skip_history: bool = False,
+        input: Optional[ChatInput] = None,
     ) -> AsyncGenerator[ChatEvent, None]:
         """
         核心 AI 对话方法
 
-        Args:
-            user_input: 用户输入
-            image_url: 图片 URL（可选）
-            skip_history: 是否跳过历史加载
+        新签名（推荐）：
+            chat(input=ChatInput(text=..., attachments=..., meta=...))
+        旧签名（兼容，发出 deprecation warning）：
+            chat(user_input, image_url, skip_history)
 
         Yields:
             ChatEvent: 对话事件流
         """
+        # 构建 ChatInput（兼容旧签名）
+        if input is not None:
+            actual = input
+        else:
+            warnings.warn(
+                "ChatService.chat(user_input, image_url, skip_history) is deprecated. "
+                "Use chat(input=ChatInput(...)) instead.",
+                DeprecationWarning, stacklevel=2
+            )
+            attachments = []
+            if image_url:
+                attachments.append(Attachment(type="image", url=image_url))
+            actual = ChatInput(
+                text=user_input or "",
+                attachments=attachments,
+                meta={}
+            )
+
         try:
-            # 1. 检查 Agent 状态
+            # ① 前置钩子
+            if self.pre_process_hook:
+                result = await self.pre_process_hook(self.channel, actual.meta, actual.text)
+                if result is not None:
+                    if result == "":
+                        return  # 静默终止
+                    yield ChatEvent(
+                        type=ChatEventType.TEXT,
+                        content=result
+                    )
+                    yield ChatEvent(
+                        type=ChatEventType.DONE,
+                        content=result
+                    )
+                    return
+
+            # ② 检查 Agent 状态
             agent_status = self._check_agent_status()
             if agent_status == "pending":
-                # Agent 未初始化，返回提示信息
                 yield ChatEvent(
                     type=ChatEventType.TEXT,
                     content=AGENT_PENDING_PROMPT
@@ -186,7 +222,7 @@ class ChatService:
                 )
                 return
 
-            # 2. 检查每日配额（原子操作：检查 + 扣减）
+            # ③ 检查每日配额
             if not PointService.try_deduct(self.user_id):
                 yield ChatEvent(
                     type=ChatEventType.ERROR,
@@ -194,10 +230,10 @@ class ChatService:
                 )
                 return
 
-            # 3. 构建系统提示词
+            # ④ 构建系统提示词
             system_prompt = await self.build_system_prompt()
 
-            # 4. 加载历史消息
+            # ⑤ 加载历史消息
             if not skip_history and not self._history_loaded_from_session:
                 await self._load_history()
                 yield ChatEvent(
@@ -205,30 +241,32 @@ class ChatService:
                     metadata={"count": len(self.context.history)}
                 )
 
-            # 5. 构建消息列表
-            messages = self._build_messages(system_prompt, user_input, image_url)
+            # ⑥ 构建消息列表
+            messages = self._build_messages(system_prompt, actual.text, image_url)
 
-            # 6. 调用 AI 进行对话
+            # ⑦ 调用 AI 进行对话
             full_response = ""
-            current_tool_call = None
-
             async for event in self._stream_ai_response(messages):
                 if event.type == ChatEventType.TEXT:
                     full_response += event.content
                 yield event
 
-            # 7. 保存对话历史
-            self._save_conversation(user_input, full_response)
+            # ⑧ 保存对话历史
+            self._save_conversation(
+                actual.text, full_response,
+                meta=actual.meta if actual.meta else None,
+                attachments=actual.attachments if actual.attachments else None,
+            )
 
-            # 8. 会话记忆后台提取（非阻塞）
+            # ⑨ 会话记忆后台提取（非阻塞）
             if settings.SESSION_MEMORY_ENABLED:
                 asyncio.create_task(self._maybe_extract_session_memory())
 
-            # 8b. 用户画像后台提取（非阻塞）
+            # ⑩ 用户画像后台提取（非阻塞）
             if getattr(settings, 'USER_PROFILE_ENABLED', True):
                 asyncio.create_task(self._maybe_extract_user_profile())
 
-            # 9. 发送完成事件
+            # ⑪ 发送完成事件
             yield ChatEvent(
                 type=ChatEventType.DONE,
                 content=full_response,
@@ -454,12 +492,17 @@ class ChatService:
         """从 ChatHistory 表加载对话历史，注入到 ChatContext"""
         try:
             with get_session() as db:
-                records = db.query(ChatHistory).filter(
+                query = db.query(ChatHistory).filter(
                     ChatHistory.user_id == int(self.user_id),
-                    ChatHistory.agent_hash == self.agent_hash
-                ).order_by(ChatHistory.created_at.asc()).limit(
-                    MAX_HISTORY_MESSAGES * 2
-                ).all()
+                    ChatHistory.agent_hash == self.agent_hash,
+                    ChatHistory.channel == self.channel,
+                )
+                if self.session_id:
+                    query = query.filter(ChatHistory.session_id == self.session_id)
+                if self.session_reset_at:
+                    query = query.filter(ChatHistory.created_at > self.session_reset_at)
+
+                records = query.order_by(ChatHistory.created_at.asc()).limit(200).all()
                 self.context.history = [
                     {"role": r.role, "content": r.content}
                     for r in records
@@ -500,9 +543,9 @@ class ChatService:
     ) -> AsyncGenerator[ChatEvent, None]:
         """流式调用 AI 并处理工具调用"""
         try:
-            # 使用 AgentService 进行对话（支持工具调用）
+            # 使用 AgentExecutor 进行对话（支持工具调用）
             response_text = ""
-            async for step in self.agent.chat_with_tools(messages=messages):
+            async for step in self.executor.chat_with_tools(messages=messages):
                 if step.step_type == "token":
                     # 流式输出文本片段（真正的流式）
                     response_text += step.content
@@ -557,16 +600,18 @@ class ChatService:
                 error_message=str(e)
             )
     
-    def _save_conversation(self, user_input: str, response: str):
-        """保存对话记录到内存和数据库"""
+    def _save_conversation(self, user_input: str, response: str,
+                           meta: Optional[Dict] = None,
+                           attachments: Optional[List] = None):
+        """保存对话记录到内存和数据库（单事务双行写入）"""
 
         # 保存到内存
         self.context.history.append({"role": "user", "content": user_input})
         self.context.history.append({"role": "assistant", "content": response})
 
         # 限制历史长度
-        if len(self.context.history) > MAX_HISTORY_MESSAGES * 2:
-            self.context.history = self.context.history[-MAX_HISTORY_MESSAGES * 2:]
+        if len(self.context.history) > 200 * 2:
+            self.context.history = self.context.history[-200 * 2:]
 
         # 自动触发消息压缩（token估算超过阈值时）
         total_est = sum(
@@ -586,31 +631,45 @@ class ChatService:
             if total_est > 80000:
                 self.context.history = compactor.l4_context_crash(self.context.history)
 
-        # 保存到数据库（ChatHistory 表）
+        # wechat_msg_id 从 meta JSON 派生
+        _wx_msg_id = None
+        if meta and "wechat_metadata" in meta:
+            _wx_msg_id = meta["wechat_metadata"].get("msg_id")
+
+        # 序列化 attachments
+        _attachments_json = None
+        if attachments:
+            _attachments_json = [a.dict() if hasattr(a, 'dict') else a for a in attachments]
+
+        # 保存到数据库（ChatHistory 表，单事务双行写入）
         try:
             with get_session() as db:
-                # 保存用户消息
                 user_msg = ChatHistory(
                     user_id=int(self.user_id),
                     agent_hash=self.agent_hash,
                     role="user",
                     content=user_input,
-                    created_at=datetime.utcnow()
+                    channel=self.channel,
+                    session_id=self.session_id,
+                    meta=meta,
+                    attachments=_attachments_json,
+                    wechat_msg_id=_wx_msg_id,
                 )
                 db.add(user_msg)
 
-                # 保存助手响应
                 assistant_msg = ChatHistory(
                     user_id=int(self.user_id),
                     agent_hash=self.agent_hash,
                     role="assistant",
                     content=response,
-                    created_at=datetime.utcnow()
+                    channel=self.channel,
+                    session_id=self.session_id,
+                    meta=meta,
                 )
                 db.add(assistant_msg)
 
                 db.commit()
-                logger.debug(f"[ChatService] Saved conversation to database: user_id={self.user_id}, agent_hash={self.agent_hash}")
+                logger.debug(f"[ChatService] Saved conversation: user_id={self.user_id}, agent_hash={self.agent_hash}")
         except Exception as e:
             logger.warning(f"[ChatService] Failed to save conversation to database: {e}")
 

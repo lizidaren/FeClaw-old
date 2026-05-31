@@ -206,7 +206,7 @@ class FeClawChatService:
             self.add_message(session, "user", user_input)
         
         # 调用统一的 ChatService（不传递 image_url，因为已经保存到 VFS）
-        chat_service = ChatService(agent_hash=self.agent_hash, user_id=str(self.user_id), channel=CHANNEL_WEB)
+        chat_service = ChatService(agent_hash=self.agent_hash, channel=CHANNEL_WEB)
 
         # 从 ConversationSession 加载历史消息并注入 ChatContext（解决会话管理双轨制）
         session_messages = self._parse_messages(session.messages)

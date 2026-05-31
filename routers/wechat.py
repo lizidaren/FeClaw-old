@@ -1372,7 +1372,7 @@ async def setup_message_handler():
                 return
 
             chat_service = ChatService(agent_hash=agent_hash, channel="wechat")
-            agent = chat_service.agent  # 获取底层 AgentService 用于 chat_with_tools
+            executor = chat_service.executor  # 获取底层 AgentExecutor 用于 chat_with_tools
             logger.info(f"[WeChat] stream_ai_service: ChatService created for user {user_id}, agent_hash={agent_hash or 'fallback'}")
 
             # 使用 ChatService 构建系统提示词（从 VFS 读取 soul/identity/user/memory）
@@ -1651,7 +1651,7 @@ async def setup_message_handler():
                 logger.debug(f"[DEBUG] Current session auto-saved as: {autosave_session_id}")
                 logger.info(f"[WeChat] Auto-saved current session as {autosave_session_id}")
 
-            logger.info(f"[WeChat] stream_ai_service: invoking agent.chat_with_tools for user {user_id}")
+            logger.info(f"[WeChat] stream_ai_service: invoking executor.chat_with_tools for user {user_id}")
             _llm_start = _time.time()
             
             # 使用 AgentService 的 chat_with_tools 方法（支持工具调用，流式 yield 步骤）
@@ -1661,7 +1661,7 @@ async def setup_message_handler():
                 # token 累积器
                 accumulated_tokens = ""
                 
-                async for step in agent.chat_with_tools(messages):
+                async for step in executor.chat_with_tools(messages):
                     logger.debug(f"[WeChat] stream_ai_service: got step {step.step_type} for user {user_id}")
 
                     if step.step_type == "thinking":
