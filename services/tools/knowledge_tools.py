@@ -62,6 +62,14 @@ def _smart_crop(text: str, max_head: int = 400, max_tail: int = 300) -> str:
     )
 
 
+QUESTION_SUBJECT_INDEXES = [
+    "idx-public-biology-questions",
+    "idx-public-chemistry-questions",
+    "idx-public-math-questions",
+    "idx-public-physics-questions",
+]
+
+
 class KnowledgeToolsMixin(AgentToolsServiceBase):
     """知识库工具 Mixin"""
 
@@ -229,7 +237,7 @@ class KnowledgeToolsMixin(AgentToolsServiceBase):
         description="在知识库中搜索与查询相关的内容。"
         "注意：请使用语义明确的自然语言问题查询（如'什么是氧化还原反应'、'牛顿第二定律公式'），避免使用零散关键词。"
         "支持搜索范围：public（公共知识库）、sessions（历史会话）、agent（Agent私有知识库）、all（全部）。"
-        "支持索引选择：all（全部）、textbook（教材）、gaokao（高考）、auto（智能路由）。"
+        "支持索引选择：all（全部）、textbook（教材）、gaokao（高考）、questions（题库）、auto（智能路由）。"
         "返回匹配结果列表（自动重排序），可配合 knowledge_get 查看完整内容。",
         category="knowledge",
     )
@@ -253,6 +261,7 @@ class KnowledgeToolsMixin(AgentToolsServiceBase):
                 - "all"      搜索全部公共知识库
                 - "gaokao"   仅搜索高考题库
                 - "textbook" 仅搜索教材知识库
+                - "questions" 仅搜索练习题库
 
         Returns:
             匹配结果列表，每条包含 key、相似度、内容预览
@@ -260,7 +269,7 @@ class KnowledgeToolsMixin(AgentToolsServiceBase):
         :param query: 搜索关键词
         :param source: 搜索范围（"public" | "sessions" | "agent" | "all"）
         :param top_k: 返回结果数量
-        :param index: 索引选择（"auto" | "all" | "gaokao" | "textbook"），仅 source="public" 时生效
+        :param index: 索引选择（"auto" | "all" | "gaokao" | "textbook" | "questions"），仅 source="public" 时生效
         """
         if not query or len(query.strip()) < 2:
             return "错误：搜索关键词至少需要2个字符"
@@ -268,8 +277,8 @@ class KnowledgeToolsMixin(AgentToolsServiceBase):
         if source not in ("public", "sessions", "agent", "all"):
             return f"错误：未知的搜索范围 '{source}'，可用选项: public, sessions, agent, all"
 
-        if index not in ("auto", "all", "gaokao", "textbook"):
-            return f"错误：未知的索引选择 '{index}'，可用选项: auto, all, gaokao, textbook"
+        if index not in ("auto", "all", "gaokao", "textbook", "questions"):
+            return f"错误：未知的索引选择 '{index}'，可用选项: auto, all, gaokao, textbook, questions"
 
         top_k = min(top_k, 10)
         query = query.strip()
@@ -372,6 +381,58 @@ class KnowledgeToolsMixin(AgentToolsServiceBase):
                 if not results:
                     return "教材知识库中未找到匹配结果。"
                 return self._format_kb_results(results, "textbook")
+
+            elif index == "questions":
+                vec = await vs.embed(query)
+                if not vec:
+                    return "向量编码失败。"
+
+                routes, should_all = await self._route_with_qwen(query)
+                tasks = []
+                total_budget = 30
+                min_per_idx = 3
+
+                if should_all or not routes:
+                    for idx in QUESTION_SUBJECT_INDEXES:
+                        tasks.append(("questions", idx, vs._query_index(vec, idx, 8)))
+                else:
+                    total_weight = sum(r["weight"] for r in routes) or 1.0
+                    for route in routes:
+                        subj_idx = f"idx-public-{route['index']}-questions"
+                        if subj_idx not in QUESTION_SUBJECT_INDEXES:
+                            continue
+                        per_idx = max(min_per_idx, int(route["weight"] / total_weight * total_budget))
+                        tasks.append(("questions", subj_idx, vs._query_index(vec, subj_idx, per_idx)))
+
+                results_list = await asyncio.gather(*[t[2] for t in tasks], return_exceptions=True)
+
+                all_results = []
+                seen = set()
+                for task_key, results in zip(tasks, results_list):
+                    tag, idx_label = task_key[0], task_key[1]
+                    if isinstance(results, Exception):
+                        logger.warning("questions source %s failed: %s", idx_label, results)
+                        continue
+                    for r in results:
+                        k = r.get("key", "")
+                        if k and k not in seen:
+                            seen.add(k)
+                            all_results.append({
+                                "text": r.get("metadata", {}).get("text", ""),
+                                "key": k,
+                                "score": r.get("score", 0),
+                                "source": "questions",
+                            })
+
+                if not all_results:
+                    return "题库中未找到匹配结果。"
+
+                from services.rerank_service import RerankService
+                reranker = RerankService()
+                reranked = await reranker.rerank(query, all_results)
+                reranked = reranked[:top_k]
+
+                return self._format_kb_results(reranked, "questions")
 
             elif index == "all":
                 from services.rerank_service import RerankService
@@ -491,6 +552,7 @@ class KnowledgeToolsMixin(AgentToolsServiceBase):
                     "public": "public", "knowledge_base": "agent",
                     "public_knowledge": "public", "unknown": source_label,
                     "gaokao": "gaokao", "textbook": "textbook",
+                    "questions": "questions",
                 }
                 lib = lib_map.get(source, source_label if source_label in ("gaokao", "textbook") else "public")
                 lines.append(f"  source: {lib}")

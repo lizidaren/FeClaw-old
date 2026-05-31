@@ -762,7 +762,24 @@ class VectorSearchService:
             )
             logger.info("Indexed %d vectors to %s", len(cos_vectors), index)
         except Exception as e:
-            logger.error("COS put_vectors failed on index %s: %s", index, e)
+            err_str = str(e)
+            if "duplicate" in err_str.lower():
+                logger.warning("Duplicate key in batch for %s, falling back to individual puts", index)
+                success = 0
+                for v in cos_vectors:
+                    try:
+                        await asyncio.to_thread(
+                            client.put_vectors,
+                            Bucket=VECTOR_BUCKET,
+                            Index=index,
+                            Vectors=[v],
+                        )
+                        success += 1
+                    except Exception as ve:
+                        logger.error("Individual put_vectors failed for key=%s: %s", v["key"], ve)
+                logger.info("Indexed %d/%d vectors to %s (fallback mode)", success, len(cos_vectors), index)
+            else:
+                logger.error("COS put_vectors failed on index %s: %s", index, e)
 
     # ----- Delete -----
 
@@ -770,6 +787,7 @@ class VectorSearchService:
         """删除向量数据"""
         if not keys:
             return
+        keys = list(dict.fromkeys(keys))  # 去重，保留顺序
         try:
             client = self._get_client()
             await asyncio.to_thread(

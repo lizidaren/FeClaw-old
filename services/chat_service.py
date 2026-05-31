@@ -18,6 +18,7 @@
 
 import asyncio
 import logging
+import time
 from typing import AsyncGenerator, Optional, List, Dict, Any
 from datetime import datetime
 from contextlib import contextmanager
@@ -122,6 +123,13 @@ class ChatService:
         self._session_memory_last_extract_idx: int = 0
         self._session_memory_tool_calls_since: int = 0
 
+        # User Profile 提取状态追踪
+        self._user_profile_lock = asyncio.Lock()
+        self._user_profile_initialized: bool = False
+        self._user_profile_last_extract_idx: int = 0
+        self._user_profile_last_extract_time: float = 0
+        self._user_profile_tool_calls_since: int = 0
+
     def _check_agent_status(self) -> str:
         """检查 Agent 状态（懒加载）"""
         if self._agent_status is None:
@@ -216,6 +224,10 @@ class ChatService:
             if settings.SESSION_MEMORY_ENABLED:
                 asyncio.create_task(self._maybe_extract_session_memory())
 
+            # 8b. 用户画像后台提取（非阻塞）
+            if getattr(settings, 'USER_PROFILE_ENABLED', True):
+                asyncio.create_task(self._maybe_extract_user_profile())
+
             # 9. 发送完成事件
             yield ChatEvent(
                 type=ChatEventType.DONE,
@@ -284,6 +296,27 @@ class ChatService:
         user_content = self._read_vfs_file('/workspace/agent/user.md')
         if user_content:
             parts.append(f"【用户信息】\n{user_content}")
+
+            # 检查并注入画像摘要
+            try:
+                from services.user_profile_service import UserProfileService
+                if UserProfileService.has_learning_profile(user_content):
+                    injection = UserProfileService.build_injection(user_content)
+                    if injection:
+                        parts.append(injection)
+            except Exception as e:
+                logger.debug(f"[ChatService] User profile injection skipped: {e}")
+
+        # 检查 Reflection 核查报告：如果有未消费的错误，注入信息更正
+        try:
+            from services.reflection_service import ReflectionService
+            reflector = ReflectionService(agent_hash=self.agent_hash)
+            correction = reflector.build_correction_injection()
+            if correction:
+                parts.append(correction)
+                logger.info("[ChatService] Reflection correction injected for agent %s", self.agent_hash)
+        except Exception as e:
+            logger.debug(f"[ChatService] Reflection check skipped: {e}")
 
         # 读取长期记忆（跳过纯标题的空模板）
         memory_content = self._read_vfs_file('/workspace/agent/memory.md')
@@ -618,3 +651,53 @@ class ChatService:
             except Exception as e:
                 self._session_memory_tool_calls_since = 0
                 logger.error("[ChatService] Session memory extraction error: %s", e, exc_info=True)
+
+    async def _maybe_extract_user_profile(self):
+        """后置钩子：用户画像提取（非阻塞，后台执行）"""
+        async with self._user_profile_lock:
+            try:
+                from services.user_profile_service import UserProfileService
+
+                svc = UserProfileService(agent_hash=self.agent_hash)
+
+                # 检查是否已初始化
+                if not self._user_profile_initialized:
+                    self._user_profile_initialized = svc.is_profile_initialized()
+
+                # 阈值判断
+                decision = UserProfileService.should_extract(
+                    messages=self.context.history,
+                    is_initialized=self._user_profile_initialized,
+                    last_extract_msg_index=self._user_profile_last_extract_idx,
+                    last_extract_time=self._user_profile_last_extract_time,
+                    tool_calls_since=self._user_profile_tool_calls_since,
+                )
+
+                if not decision["should_extract"]:
+                    logger.debug(
+                        "[ChatService] User profile extraction skipped: %s",
+                        decision["reason"]
+                    )
+                    return
+
+                logger.info(
+                    "[ChatService] Triggering user profile extraction: %s",
+                    decision["reason"]
+                )
+
+                # 执行提取
+                success = await svc.extract(self.context.history)
+
+                if success:
+                    self._user_profile_initialized = True
+                    self._user_profile_last_extract_idx = len(self.context.history)
+                    self._user_profile_last_extract_time = time.time()
+                    self._user_profile_tool_calls_since = 0
+                    logger.info("[ChatService] User profile extraction completed successfully")
+                else:
+                    self._user_profile_tool_calls_since = 0
+                    logger.info("[ChatService] User profile extraction finished (no changes or LLM decided no update needed)")
+
+            except Exception as e:
+                self._user_profile_tool_calls_since = 0
+                logger.error("[ChatService] User profile extraction error: %s", e, exc_info=True)

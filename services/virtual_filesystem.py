@@ -1191,8 +1191,26 @@ class VirtualFileSystem:
                         logger.warning(f"[VFS] 版本快照失败: {ve}")
                 content = text + "\n"
 
+            from services.file_locker import DistributedFileLock
+
+            # 获取文件写锁（防止多 SubAgent 同时写入同一文件）
+            locker = DistributedFileLock()
+            lock_owner = f"vfs-echo-{self.user_id or self.agent_id or 'anon'}"
+            lock_acquired = False
+            for retry in range(5):  # 最多重试 5 次
+                if locker.acquire_write(self.user_id or "", cos_key, lock_owner, timeout=10.0):
+                    lock_acquired = True
+                    break
+                if retry < 4:
+                    import time as _time
+                    _time.sleep(0.5)  # 等 0.5 秒后重试
+                    logger.debug(f"[VFS] echo 写锁争用，重试 {retry + 1}/5: {path}")
+
             self.storage.put_object(cos_key, content.encode("utf-8"))
-            
+
+            if lock_acquired:
+                locker.release(self.user_id or "", cos_key, lock_owner)
+
             # 写入成功后注册新版本
             try:
                 self.versioning.register_version(path, content.encode("utf-8"), 

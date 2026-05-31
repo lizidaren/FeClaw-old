@@ -109,6 +109,16 @@ class FeClawChatService:
         self._session_memory_last_extract_idx: int = 0
         self._session_memory_tool_calls_since: int = 0
 
+        # User Profile 提取状态追踪
+        self._user_profile_initialized: bool = False
+        self._user_profile_last_extract_idx: int = 0
+        self._user_profile_last_extract_time: float = 0
+        self._user_profile_tool_calls_since: int = 0
+
+        # Reflection 事实核查状态追踪
+        self._reflection_last_idx: int = 0
+        self._reflection_running: bool = False
+
     @property
     def agent_hash(self) -> str:
         """获取 agent_hash（懒加载）"""
@@ -257,6 +267,14 @@ class FeClawChatService:
         if getattr(settings, 'SESSION_MEMORY_ENABLED', True):
             asyncio.create_task(self._maybe_extract_session_memory(session))
 
+        # 用户画像后台提取（非阻塞）
+        if getattr(settings, 'USER_PROFILE_ENABLED', True):
+            asyncio.create_task(self._maybe_extract_user_profile(session))
+
+        # 事实核查后台提取（非阻塞）
+        if getattr(settings, 'REFLECTION_ENABLED', True):
+            asyncio.create_task(self._maybe_trigger_reflection(session, full_response))
+
     async def _maybe_extract_session_memory(self, session):
         """后置钩子：WeChat/Web 通道的会话记忆提取"""
         try:
@@ -312,7 +330,114 @@ class FeClawChatService:
         except Exception as e:
             self._session_memory_tool_calls_since = 0
             logger.error("[FeClawChat] Session memory extraction error: %s", e, exc_info=True)
-    
+
+    async def _maybe_extract_user_profile(self, session):
+        """后置钩子：用户画像提取"""
+        try:
+            from services.user_profile_service import UserProfileService
+
+            svc = UserProfileService(agent_hash=self.agent_hash)
+            session_messages = self._parse_messages(session.messages)
+
+            # 转换为统一格式
+            messages = [
+                {"role": m.get("role", "user"), "content": m.get("content", "")}
+                for m in session_messages
+            ]
+
+            # 检查是否已初始化
+            if not self._user_profile_initialized:
+                self._user_profile_initialized = svc.is_profile_initialized()
+
+            # 阈值判断
+            decision = UserProfileService.should_extract(
+                messages=messages,
+                is_initialized=self._user_profile_initialized,
+                last_extract_msg_index=self._user_profile_last_extract_idx,
+                last_extract_time=self._user_profile_last_extract_time,
+                tool_calls_since=self._user_profile_tool_calls_since,
+            )
+
+            if not decision["should_extract"]:
+                logger.debug(
+                    "[FeClawChat] User profile extraction skipped: %s",
+                    decision["reason"]
+                )
+                return
+
+            logger.info(
+                "[FeClawChat] Triggering user profile extraction: %s",
+                decision["reason"]
+            )
+
+            # 执行提取
+            success = await svc.extract(messages)
+
+            if success:
+                self._user_profile_initialized = True
+                self._user_profile_last_extract_idx = len(messages)
+                self._user_profile_last_extract_time = time.time()
+                self._user_profile_tool_calls_since = 0
+                logger.info("[FeClawChat] User profile extraction completed successfully")
+            else:
+                self._user_profile_tool_calls_since = 0
+                logger.info("[FeClawChat] User profile extraction finished (no changes)")
+
+        except Exception as e:
+            self._user_profile_tool_calls_since = 0
+            logger.error("[FeClawChat] User profile extraction error: %s", e, exc_info=True)
+
+    async def _maybe_trigger_reflection(self, session, last_assistant_message: str):
+        """后置钩子：事实核查触发"""
+        try:
+            from services.reflection_service import ReflectionService
+
+            svc = ReflectionService(agent_hash=self.agent_hash)
+            session_messages = self._parse_messages(session.messages)
+
+            # 转换为统一格式
+            messages = [
+                {"role": m.get("role", "user"), "content": m.get("content", "")}
+                for m in session_messages
+            ]
+
+            # 阈值判断
+            decision = ReflectionService.trigger_if_needed(
+                messages=messages,
+                last_reflect_msg_index=self._reflection_last_idx,
+                last_assistant_message=last_assistant_message,
+                is_running=self._reflection_running,
+            )
+
+            if not decision["should_trigger"]:
+                logger.debug(
+                    "[FeClawChat] Reflection skipped: %s",
+                    decision["reason"]
+                )
+                return
+
+            logger.info(
+                "[FeClawChat] Triggering reflection: %s",
+                decision["reason"]
+            )
+
+            # 标记运行中并执行提取
+            self._reflection_running = True
+            try:
+                success = await svc.extract(messages)
+
+                if success:
+                    self._reflection_last_idx = len(messages)
+                    logger.info("[FeClawChat] Reflection extraction completed successfully")
+                else:
+                    logger.info("[FeClawChat] Reflection extraction finished (no report written)")
+            finally:
+                self._reflection_running = False
+
+        except Exception as e:
+            self._reflection_running = False
+            logger.error("[FeClawChat] Reflection extraction error: %s", e, exc_info=True)
+
     def get_or_create_session(
         self,
         session_id: Optional[str] = None

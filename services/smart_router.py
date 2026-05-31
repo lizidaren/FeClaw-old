@@ -37,6 +37,8 @@ SR_PROMPT = """你是AI系统的智能路由层，任务是在主模型处理用
 字段说明：
 - thinking: 需要深度思考/逻辑推理/数学计算/复杂决策时true
 - prefetch: 提前获取数据的工具列表 [{"tool": "工具名", "query": "关键词"}]。
+  knowledge_search 可以带 "index" 参数：{"tool": "knowledge_search", "query": "关键词", "index": "questions"}
+  index 可选值：textbook | gaokao | questions | all。
   web_search关键词：使用自然语言完整问句，含时间/地点/具体维度。8-25字。
   用2-3条不同角度的搜索词覆盖全面。如 ["罗湖图书馆2026年入馆需不需要预约", "深圳图书馆现在入馆规定", "深圳图书馆预约规则最新"]
   ⚠️ file_read/file_list 的路径必须从用户消息中提取（如「图片路径:」标注的路径），禁止自己构造或猜测路径（如 current_image.png 等）。如果用户消息中没有明确路径标注，不要预取文件读取。
@@ -50,6 +52,9 @@ SR_PROMPT = """你是AI系统的智能路由层，任务是在主模型处理用
 - file_read: 需要读取已知路径的文件内容时
 - file_list: 需要浏览目录结构时
 - knowledge_search: 需要教材知识库/学科知识信息时。query用语义明确的自然语言问题，index指定学科(如chemistry/physics/biology)或留空
+  可选 index 参数：textbook | gaokao | questions | all | 具体学科索引名。用于区分教材知识、高考真题、练习题库。
+  index="questions" 触发：当用户要求"出题"、"练习题"、"考题"、"例题"、"刷题"、"找题"、"典型题"、"易错题"、"常考题"、"试卷"时。
+  此时 query 应该加上"练习题"等后缀以确保搜索质量。
 
 决策规则：
 - 预取为了给主模型省工具调用轮次，能预取就预取
@@ -226,10 +231,13 @@ class SmartRouter:
                 valid_tools = []
                 for i, item in enumerate(raw_prefetch):
                     if isinstance(item, dict) and item.get("tool"):
-                        valid_tools.append({
+                        entry = {
                             "tool": item["tool"],
                             "query": item.get("query", ""),
-                        })
+                        }
+                        if item.get("index"):
+                            entry["index"] = item["index"]
+                        valid_tools.append(entry)
                     else:
                         logger.warning(
                             f"[SmartRouter] _parse_decision: prefetch[{i}] discarded "

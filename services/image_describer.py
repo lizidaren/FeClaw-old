@@ -16,6 +16,8 @@ from typing import Optional
 
 import os
 import asyncio
+from dotenv import load_dotenv
+load_dotenv()
 import httpx
 
 logger = logging.getLogger(__name__)
