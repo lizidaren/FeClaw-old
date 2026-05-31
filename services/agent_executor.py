@@ -463,8 +463,11 @@ class AgentExecutor:
                     if not tool_task.done():
                         tool_task.cancel()
 
-                # 发送工具结果步骤（简洁提示）
-                result_preview = tool_result[:2000] + "..." if len(tool_result) > 2000 else tool_result
+                # 发送工具结果步骤（简洁提示）：若 ToolResult 有 summary 则优先用于展示
+                if hasattr(tool_result, 'summary') and tool_result.summary:
+                    result_preview = tool_result.summary
+                else:
+                    result_preview = tool_result[:2000] + "..." if len(tool_result) > 2000 else tool_result
                 yield Step(
                     step_type="tool_result",
                     content=f"✅ 完成: {result_preview}",

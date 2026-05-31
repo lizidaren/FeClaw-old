@@ -1176,6 +1176,9 @@ class WeChatService:
     ) -> bool:
         """发送消息，超过 2000 字符时分片发送"""
         text = text or ""
+        # 微信 Markdown 渲染器会将 {…} 识别为 LaTeX 公式起止符
+        # 使用零宽空格断开大括号序列，防止渲染异常但视觉不变
+        text = text.replace("{", "{\u200b").replace("}", "\u200b}")
         # 微信消息长度限制：超过 2000 字符时分片
         MAX_LEN = 2000
         if text and len(text) > MAX_LEN:

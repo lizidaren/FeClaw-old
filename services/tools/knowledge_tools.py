@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 # COS 文件桶路径前缀映射
 SOURCE_PREFIX = {
-    "public": "public/kb",      # 公共知识库（已实现）
+    "public": "feclaw/public/kb",      # 公共知识库（TENCENT_COS_PREFIX 已在路径中）
     "agent": "feclaw/kb/agent",  # Agent 私有知识库（预留）
     "shared": "feclaw/kb/shared",  # 共享知识库（预留）
 }
@@ -31,6 +31,42 @@ SEARCH_INDEXES = {
 
 # 模块级缓存 COS 客户端（线程安全，避免每次在线程池重建连接池）
 _COS_CLIENT = None
+
+
+class ToolResult(str):
+    """带展示摘要元数据的字符串。
+    
+    str() 或直接使用时返回完整内容（Agent 看到全量信息）；
+    .summary 属性提供精简摘要（微信端展示用）。
+    """
+    def __new__(cls, content: str, summary: str = None):
+        obj = str.__new__(cls, content)
+        obj._summary = summary
+        return obj
+
+    @property
+    def summary(self) -> str:
+        return self._summary
+
+    def __str__(self) -> str:
+        return str.__str__(self)
+
+    def __repr__(self) -> str:
+        return repr(str.__str__(self))
+
+
+def _wrap_kb_summary(content: str, source_label: str, results: list = None) -> ToolResult:
+    """将知识库搜索结果包装为带展示摘要的 ToolResult。
+    
+    str() → Agent 看到完整格式内容
+    .summary → 微信端展示精简摘要
+    """
+    if not results or content.startswith(("未找到", "错误")):
+        return ToolResult(content, summary=content)
+    counts = _count_by_source(results, source_label)
+    count_items = [f"{v}条{n}" for n, v in sorted(counts.items())]
+    summary = f"📊 {len(results)} 条知识库结果：{'，'.join(count_items)}"
+    return ToolResult(content, summary=summary)
 def _get_cos_client():
     global _COS_CLIENT
     if _COS_CLIENT is None:
@@ -62,6 +98,56 @@ def _smart_crop(text: str, max_head: int = 400, max_tail: int = 300) -> str:
     )
 
 
+def _sanitize_wechat_text(text: str, max_len: int = 400) -> str:
+    """清理可能导致微信 Markdown 渲染异常的片段。
+    
+    微信的 Markdown 渲染对不成对的 { }、行首 # 号、$$ 等符号敏感。
+    此函数确保截断后的片段不会破坏微信的渲染。
+    """
+    if not text:
+        return ""
+    if len(text) > max_len:
+        # 在安全位置截断：优先找句号/换行/逗号
+        safe = text.rfind("。", 0, max_len)
+        if safe < max_len // 2:
+            safe = text.rfind("\n", 0, max_len)
+        if safe < max_len // 2:
+            safe = text.rfind("。", 0, max_len + 50)
+        if safe > 0:
+            text = text[:safe + 1]
+        else:
+            text = text[:max_len]
+    # 确保无不成对的大括号（会破坏微信渲染）
+    # 注意：内联公式 ${...}$ 中的 { } 应该是成对的
+    # 只修复最外层的不成对情况
+    open_braces = text.count("{")
+    close_braces = text.count("}")
+    if open_braces > close_braces:
+        text += "}" * (open_braces - close_braces)
+    return text
+
+
+SOURCE_LABEL_MAP = {
+    "gaokao": "高考题",
+    "textbook": "课本内容",
+    "questions": "练习题",
+    "trends": "知识趋势",
+    "knowledge_base": "私有知识",
+    "public": "知识库",
+    "subject": "课本内容",
+}
+
+
+def _count_by_source(results: list, source_label: str) -> dict:
+    """按 source 统计结果数量"""
+    counts = {}
+    for r in results:
+        src = r.get("source", source_label)
+        cn = SOURCE_LABEL_MAP.get(src, src)
+        counts[cn] = counts.get(cn, 0) + 1
+    return counts
+
+
 QUESTION_SUBJECT_INDEXES = [
     "idx-public-biology-questions",
     "idx-public-chemistry-questions",
@@ -81,45 +167,68 @@ class KnowledgeToolsMixin(AgentToolsServiceBase):
     )
     def knowledge_get(self, key: str, source: str = "public") -> str:
         """
-        从 COS 文件桶读取知识库条目的完整原文。
+        获取知识库条目的完整原文。
 
-        Args:
-            key: 知识库条目键名，来自【相关知识库】标注中的 key
-            source: 条目来源（"public" | "agent" | "shared"），默认 "public"
-
-        Returns:
-            完整原文（带引用头），或错误提示
-
-        :param key: 知识库条目键名（来自【相关知识库】注入标注中的 key）
-        :param source: 知识库来源（“public” | “agent” | “shared”），默认 “public”
+        source="public" 时从 COS 文件桶读取；
+        key 为 VFS 路径（"vfs::..."）时从本地 VFS 直接读取。
         """
+        # 处理 VFS 路径 key（来自私有知识库或会话记忆）
+        if key.startswith("vfs::"):
+            # 格式: vfs::/path/to/file.md::content_hash
+            vfs_path = key.replace("vfs::", "", 1)
+            if "::" in vfs_path:
+                vfs_path = vfs_path.split("::")[0]
+            vfs_path = vfs_path.lstrip("/")
+            try:
+                content = self.vfs.cat(vfs_path)
+                if content and not content.startswith("Error"):
+                    _name = vfs_path.rsplit("/", 1)[-1] if "/" in vfs_path else vfs_path
+                    return ToolResult(content, summary=f"成功读取 {_name}")
+            except Exception as e:
+                logger.warning(
+                    "knowledge_get vfs read failed: key=%s path=%s error=%s",
+                    key, vfs_path, e,
+                )
+            return f"错误：无法读取知识库条目（key={key}），VFS 路径不存在。"
+
         if source not in SOURCE_PREFIX:
             return f"错误：未知的知识库来源 '{source}'，可用选项: {', '.join(SOURCE_PREFIX.keys())}"
 
         cos_path = f"{SOURCE_PREFIX[source]}/{key}.json"
 
-        try:
-            client = _get_cos_client()
-            resp = client.get_object(
-                Bucket=settings.TENCENT_COS_BUCKET,
-                Key=cos_path,
-            )
-            body = resp["Body"].get_raw_stream().read()
-            data = json.loads(body)
+        # 兼容旧数据：部分老数据没有 feclaw/ 前缀
+        alt_paths = [cos_path]
+        if source == "public":
+            if cos_path.startswith("feclaw/"):
+                alt_paths.append(cos_path[len("feclaw/"):])
+            else:
+                alt_paths.insert(0, f"feclaw/{cos_path}")
 
-            text = data.get("text", data.get("content", ""))
-            citation = data.get("citation", "")
+        for path in alt_paths:
+            try:
+                client = _get_cos_client()
+                resp = client.get_object(
+                    Bucket=settings.TENCENT_COS_BUCKET,
+                    Key=path,
+                )
+                body = resp["Body"].get_raw_stream().read()
+                data = json.loads(body)
+                text = data.get("text", data.get("content", ""))
+                citation = data.get("citation", "")
+                if citation:
+                    _cit_clean = citation.strip().rstrip("。").rstrip("\n")
+                    _summary = f"成功读取{_cit_clean[:120]}"
+                    return ToolResult(f"{citation}\n\n{text}", summary=_summary)
+                _key_name = key.rsplit("/", 1)[-1].replace("_", " ")
+                return ToolResult(text, summary=f"成功读取知识库条目：{_key_name[:60]}")
+            except Exception:
+                continue
 
-            if citation:
-                return f"{citation}\n\n{text}"
-            return text
-
-        except Exception as e:
-            logger.warning(
-                "knowledge_get failed: key=%s source=%s path=%s error=%s",
-                key, source, cos_path, e,
-            )
-            return f"错误：无法读取知识库条目（key={key}, source={source}），请确认该条目已导入。"
+        logger.warning(
+            "knowledge_get failed: key=%s source=%s path=%s no valid path found",
+            key, source, cos_path,
+        )
+        return f"错误：无法读取知识库条目（key={key}, source={source}），请确认该条目已导入。"
 
     # Exam-related keywords for auto-detection in knowledge_search
     EXAM_KEYWORDS = [
@@ -298,7 +407,7 @@ class KnowledgeToolsMixin(AgentToolsServiceBase):
                 results = await vs.search_gaokao(query, top_k=top_k)
                 if not results:
                     return "高考题库中未找到匹配结果。"
-                return self._format_kb_results(results, "gaokao")
+                return _wrap_kb_summary(self._format_kb_results(results, "gaokao"), "gaokao", results)
 
             elif index == "textbook":
                 # Qwen-based routing for subject indexes
@@ -330,13 +439,6 @@ class KnowledgeToolsMixin(AgentToolsServiceBase):
                 if vec:
                     tasks.append(
                         ("trends", "idx-public-math-trends", vs._query_index(vec, "idx-public-math-trends", 50))
-                    )
-
-                # Also search agent private KB if agent_hash
-                agent_hash = getattr(self, 'agent_hash', None)
-                if agent_hash and vec:
-                    tasks.append(
-                        ("agent_kb", f"idx-{agent_hash}-kb", vs._query_index(vec, f"idx-{agent_hash}-kb", 10))
                     )
 
                 if not tasks:
@@ -380,7 +482,7 @@ class KnowledgeToolsMixin(AgentToolsServiceBase):
 
                 if not results:
                     return "教材知识库中未找到匹配结果。"
-                return self._format_kb_results(results, "textbook")
+                return _wrap_kb_summary(self._format_kb_results(results, "textbook"), "textbook", results)
 
             elif index == "questions":
                 vec = await vs.embed(query)
@@ -429,10 +531,10 @@ class KnowledgeToolsMixin(AgentToolsServiceBase):
 
                 from services.rerank_service import RerankService
                 reranker = RerankService()
-                reranked = await reranker.rerank(query, all_results)
-                reranked = reranked[:top_k]
+                results = await reranker.rerank(query, all_results)
+                results = results[:top_k]
 
-                return self._format_kb_results(reranked, "questions")
+                return _wrap_kb_summary(self._format_kb_results(results, "questions"), "questions", results)
 
             elif index == "all":
                 from services.rerank_service import RerankService
@@ -504,7 +606,7 @@ class KnowledgeToolsMixin(AgentToolsServiceBase):
 
                 reranker = RerankService()
                 results = await reranker.rerank(query, all_docs, top_n=top_k)
-                return self._format_kb_results(results, "public")
+                return _wrap_kb_summary(self._format_kb_results(results, "public"), "public", results)
 
         elif source == "sessions":
             if not vs.agent_hash:
@@ -518,49 +620,53 @@ class KnowledgeToolsMixin(AgentToolsServiceBase):
             results = await vs.search(query, index=f"idx-{vs.agent_hash}-kb", top_k=top_k)
             if not results:
                 return "Agent 私有知识库中未找到匹配结果。"
-            return self._format_kb_results(results, "agent")
+            return _wrap_kb_summary(self._format_kb_results(results, "agent"), "agent", results)
 
         elif source == "all":
             results = await vs.search_with_rerank(query, top_k=top_k, rerank=True)
             if not results:
                 return "未找到匹配结果。"
-            return self._format_kb_results(results, "all")
+            return _wrap_kb_summary(self._format_kb_results(results, "all"), "all", results)
 
         return "错误：未知的搜索范围。"
 
     def _format_kb_results(self, results: list, source_label: str) -> str:
-        """格式化知识库搜索结果（public / agent / all / gaokao / textbook）"""
-        lines = [f"【知识库搜索结果（{source_label}）】"]
-        for i, r in enumerate(results):
-            key = r.get("key", "")
-            score = r.get("rerank_score", r.get("score", 0))
-            metadata = r.get("metadata", {})
-            text = metadata.get("text", "")
-            source = r.get("source", source_label)
+        """格式化知识库搜索结果（public / agent / all / gaokao / textbook / questions）"""
+        if not results:
+            return f"【知识库搜索结果（{source_label}）】\n📊 共返回 0 条结果。"
 
-            if not text:
-                continue
+        # 总览行：按来源统计
+        counts = _count_by_source(results, source_label)
+        summary_parts = [f"【知识库搜索结果（{source_label}）】"]
+        count_items = [f"{v}条{n}" for n, v in sorted(counts.items())]
+        if count_items:
+            summary_parts.append(f"📊 {len(results)} 条结果：{'，'.join(count_items)}")
+        summary_parts.append(f"💡 可使用 knowledge_get(key, source=...) 查看完整内容。")
+        summary = "\n".join(summary_parts)
 
-            cropped = _smart_crop(text)
-            lines.append(f"")
-            lines.append(f"--- 结果 {i + 1} ---")
-            lines.append(f"  相似度: {score:.2f}")
-            if key:
-                lines.append(f"  key: {key}")
-            if source:
-                lib_map = {
-                    "public": "public", "knowledge_base": "agent",
-                    "public_knowledge": "public", "unknown": source_label,
-                    "gaokao": "gaokao", "textbook": "textbook",
-                    "questions": "questions",
-                }
-                lib = lib_map.get(source, source_label if source_label in ("gaokao", "textbook") else "public")
-                lines.append(f"  source: {lib}")
-            lines.append(f"  {cropped}")
+        # 按来源分组展示
+        groups: dict[str, list] = {}
+        for r in results:
+            src = r.get("source", source_label)
+            cn = SOURCE_LABEL_MAP.get(src, src)
+            groups.setdefault(cn, []).append(r)
 
-        total = len(results)
-        lines.append(f"")
-        lines.append(f"📊 共返回 {total} 条结果。可使用 knowledge_get(key, source=...) 查看完整内容。")
+        lines = [summary, ""]
+        for group_name, group_results in groups.items():
+            lines.append(f"▎{group_name}（{len(group_results)}条）")
+            for i, r in enumerate(group_results):
+                key = r.get("key", "")
+                score = r.get("rerank_score", r.get("score", 0))
+                metadata = r.get("metadata", {})
+                text = metadata.get("text", "")
+
+                if not text:
+                    continue
+
+                # 智能裁剪：超长文本头取300字，尾取400字
+                display = _smart_crop(text, max_head=300, max_tail=400)
+
+                lines.append(f"  {i + 1}. [{score:.2f}] (key: {key}) {display}")
 
         return "\n".join(lines)
 
