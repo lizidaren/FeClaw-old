@@ -30,51 +30,6 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/wechat", tags=["微信接入"])
 
-# ========== 微信去重前置钩子 ==========
-
-async def wechat_dedup_hook(channel, meta, user_input):
-    """WeChat 去重钩子：msg_id + 文本内容双重校验（AND 逻辑）
-
-    pre_hook 规范：
-        None=继续正常流程, ""=静默终止(重复消息),
-        "文本"=回复文本并跳过LLM
-
-    依赖 ChatHistory.wechat_msg_id 索引列（B-tree），避免全表扫描 JSON。
-    """
-    if channel != "wechat":
-        return None
-
-    from models.database import ChatHistory, SessionLocal
-
-    wechat_meta = (meta or {}).get("wechat_metadata", {})
-    msg_id = wechat_meta.get("msg_id")
-
-    with SessionLocal() as db:
-        # msg_id 检查（走索引列）
-        msg_id_match = False
-        if msg_id:
-            existing = db.query(ChatHistory).filter(
-                ChatHistory.channel == "wechat",
-                ChatHistory.wechat_msg_id == msg_id,
-            ).first()
-            msg_id_match = existing is not None
-
-        # 文本检查（仅上一条）
-        recent = db.query(ChatHistory).filter(
-            ChatHistory.channel == "wechat",
-            ChatHistory.role == "user"
-        ).order_by(ChatHistory.created_at.desc()).first()
-        text_match = recent and recent.content == (user_input or "")
-
-        # AND 逻辑
-        if msg_id_match and text_match:
-            return ""  # 静默终止：真重复
-
-        if msg_id_match and not text_match:
-            logger.warning(f"[WeChat] msg_id collision: {msg_id} but text differs")
-
-        return None
-
 # ========== 请求/响应模型 ==========
 
 class QRCodeResponse(BaseModel):

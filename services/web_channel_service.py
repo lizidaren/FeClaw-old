@@ -21,6 +21,7 @@ from models.database import ConversationSession
 from models.chat import ChatEventType
 from config import settings
 from services.chat_service import ChatService
+from models.chat_input import ChatInput, Attachment
 from services.storage_service import StorageService
 from services.vfs_image_dedup import VFSImageDeduplicationService
 
@@ -140,6 +141,7 @@ class WebChannelService:
         # 图片处理（与微信端相同的逻辑）
         # 如果有图片，保存到 VFS，然后告诉 Agent 图片路径和快速描述
         actual_user_input = user_input
+        vfs_path = None
         if image_url:
             # 下载图片并保存到用户VFS工作区
             vfs_path = await _download_and_save_image_to_vfs(image_url, self.user_id, agent_hash=self.agent_hash)
@@ -203,9 +205,13 @@ class WebChannelService:
         
         full_response = ""
         usage = {"input_tokens": 0, "output_tokens": 0}
-        
-        # 注意：传递处理后的 user_input（包含图片路径信息）
-        async for event in chat_service.chat(actual_user_input):
+
+        # 构建 ChatInput（新签名，含附件信息）
+        chat_attachments = []
+        if image_url and vfs_path:
+            chat_attachments.append(Attachment(type="image", url=vfs_path))
+
+        async for event in chat_service.chat(input=ChatInput(text=actual_user_input, attachments=chat_attachments)):
             if event.type == ChatEventType.TEXT:
                 # 真正的流式：直接输出每个 token
                 full_response += event.content

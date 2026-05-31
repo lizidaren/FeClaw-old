@@ -19,6 +19,51 @@ from config import settings
 
 logger = logging.getLogger(__name__)
 
+# ========== 微信去重前置钩子 ==========
+
+async def wechat_dedup_hook(channel, meta, user_input):
+    """WeChat 去重钩子：msg_id + 文本内容双重校验（AND 逻辑）
+
+    pre_hook 规范：
+        None=继续正常流程, ""=静默终止(重复消息),
+        "文本"=回复文本并跳过LLM
+
+    依赖 ChatHistory.wechat_msg_id 索引列（B-tree），避免全表扫描 JSON。
+    """
+    if channel != "wechat":
+        return None
+
+    from models.database import ChatHistory, SessionLocal
+
+    wechat_meta = (meta or {}).get("wechat_metadata", {})
+    msg_id = wechat_meta.get("msg_id")
+
+    with SessionLocal() as db:
+        # msg_id 检查（走索引列）
+        msg_id_match = False
+        if msg_id:
+            existing = db.query(ChatHistory).filter(
+                ChatHistory.channel == "wechat",
+                ChatHistory.wechat_msg_id == msg_id,
+            ).first()
+            msg_id_match = existing is not None
+
+        # 文本检查（仅上一条）
+        recent = db.query(ChatHistory).filter(
+            ChatHistory.channel == "wechat",
+            ChatHistory.role == "user"
+        ).order_by(ChatHistory.created_at.desc()).first()
+        text_match = recent and recent.content == (user_input or "")
+
+        # AND 逻辑
+        if msg_id_match and text_match:
+            return ""  # 静默终止：真重复
+
+        if msg_id_match and not text_match:
+            logger.warning(f"[WeChat] msg_id collision: {msg_id} but text differs")
+
+        return None
+
 # 历史消息压缩配置
 MAX_HISTORY_MESSAGES = 30
 COMPACT_ENABLED = True
@@ -227,6 +272,7 @@ class WeChatChannelService:
                 channel="wechat",
                 session_id="wechat_main",
                 session_reset_at=session_reset_at,
+                pre_process_hook=wechat_dedup_hook,
             )
             executor = chat_service.executor
             logger.info(f"[WeChat] stream_response: ChatService created for user {self.user_id}")
@@ -329,6 +375,7 @@ class WeChatChannelService:
 
             try:
                 accumulated_tokens = ""
+                full_response = ""
 
                 async for step in executor.chat_with_tools(messages):
                     logger.debug(f"[WeChat] stream_response: got step {step.step_type} for user {self.user_id}")
@@ -346,10 +393,12 @@ class WeChatChannelService:
 
                     elif step.step_type == "token":
                         accumulated_tokens += step.content
+                        full_response += step.content
 
                     elif step.step_type == "final":
                         if step.content:
                             self.buffer.append(step.content)
+                            full_response += step.content  # 非流式场景：final 是唯一响应来源
                         if self.buffer:
                             await self._flush_buffer()
                         elif accumulated_tokens:
@@ -375,6 +424,7 @@ class WeChatChannelService:
 
                     elif step.step_type == "pre_tool":
                         if accumulated_tokens:
+                            full_response += accumulated_tokens
                             if self.system_warning_sent:
                                 self.buffer.append(accumulated_tokens)
                             else:
@@ -421,6 +471,7 @@ class WeChatChannelService:
 
                 # 循环结束，发送剩余内容
                 if accumulated_tokens:
+                    full_response += accumulated_tokens
                     if self.buffer:
                         self.buffer.append(accumulated_tokens)
                         await self._flush_buffer()
@@ -438,10 +489,11 @@ class WeChatChannelService:
                 logger.info(f"[WeChat] stream_response: completed for user {self.user_id}, total messages: {self.msg_count}")
                 logger.info(f"[PERF] stream_response: llm_generation ({time.time()-_llm_start:.1f}s)")
 
-                # 后置钩子
+                # 后置钩子：保存实际发给 LLM 的用户内容 + 完整响应
                 try:
                     _meta = {"wechat_metadata": {"msg_id": msg_id, "client_id": client_id}} if msg_id or client_id else None
-                    chat_service._save_conversation(user_input, accumulated_tokens, meta=_meta)
+                    _user_text = user_content if isinstance(user_content, str) else user_input
+                    chat_service._save_conversation(_user_text, full_response, meta=_meta)
                 except Exception as e:
                     logger.warning(f"[WeChat] save_conversation failed: {e}")
 
