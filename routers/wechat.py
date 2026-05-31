@@ -580,44 +580,6 @@ async def unbind_wechat(user: User = Depends(get_current_user)) -> dict:
         )
 
 
-def _auto_save_current_session(user_id: int, messages: List[dict]) -> str:
-    """
-    自动保存当前对话会话（带autosave前缀）
-
-    Args:
-        user_id: 用户ID
-        messages: 消息列表
-
-    Returns:
-        新的session_id（带autosave前缀）
-    """
-    import uuid
-    import json
-
-    try:
-        from models.database import ConversationSession, SessionLocal
-
-        # 生成带autosave前缀的session_id
-        autosave_id = f"autosave-{str(uuid.uuid4())[:16]}"
-        messages_json = json.dumps(messages)
-
-        db = SessionLocal()
-        try:
-            session = ConversationSession(
-                session_id=autosave_id,
-                user_id=user_id,
-                messages=messages_json,
-                summary=f"[自动保存] 用户于 {datetime.now().strftime('%Y-%m-%d %H:%M')} 的对话"
-            )
-            db.add(session)
-            db.commit()
-            return autosave_id
-        finally:
-            db.close()
-    except Exception as e:
-        logger.warning(f"[WeChat] Auto-save failed: {e}")
-        return None
-
 
 async def _download_image_base64(image_url: str) -> Optional[str]:
     """
@@ -1448,89 +1410,25 @@ async def setup_message_handler():
             # 添加微信特有的提示
             system_prompt = "你正在通过微信与用户交流。\n\n请友好地与用户交流，帮助他们解决问题。\n\n" + system_prompt
 
-            # 加载用户的微信对话历史
+            # 加载历史消息（ChatHistory 主源，WeChatMessage fallback）
             history_messages = []
-            resumed_session_messages = []
-            autosave_session_id = None
-            logger.debug(f"[DEBUG] Loading history for user {user_id}, input: {user_input[:50]}")
             try:
-                # 检查是否是恢复会话请求
-                if user_input.startswith("resume:"):
-                    session_id = user_input[6:].strip()
-                    logger.debug(f"[DEBUG] Resume conversation request: session_id={session_id}")
-
-                    # 先获取当前对话历史（用于auto-save）
-                    current_messages_for_save = []
-                    if binding:
-                        from models.database import WeChatMessage, SessionLocal
-                        db = SessionLocal()
-                        try:
-                            db_messages = db.query(WeChatMessage).filter(
-                                WeChatMessage.binding_id == binding.id,
-                                WeChatMessage.agent_hash == binding.agent_hash
-                            ).order_by(WeChatMessage.created_at.asc()).limit(50).all()
-                            for msg in db_messages:
-                                if msg.direction == "received" and msg.content and not msg.content.startswith("{"):
-                                    current_messages_for_save.append({"role": "user", "content": msg.content})
-                                elif msg.direction == "sent" and msg.content and not msg.content.startswith("[工具调用]") and not msg.content.startswith("{"):
-                                    current_messages_for_save.append({"role": "assistant", "content": msg.content})
-                        finally:
-                            db.close()
-
-                    # 如果有当前消息，先auto-save
-                    if current_messages_for_save:
-                        autosave_session_id = _auto_save_current_session(user_id, current_messages_for_save)
-                        logger.debug(f"[DEBUG] Auto-saved current session: {autosave_session_id}")
-
-                    # 加载目标会话
-                    try:
-                        from models.database import ConversationSession, SessionLocal
-                        db = SessionLocal()
-                        try:
-                            session = db.query(ConversationSession).filter(
-                                ConversationSession.session_id == session_id,
-                                ConversationSession.user_id == user_id
-                            ).first()
-                            if session:
-                                import json
-                                resumed_session_messages = json.loads(session.messages)
-                                logger.debug(f"[DEBUG] Loaded resumed session with {len(resumed_session_messages)} messages")
-                                logger.info(f"[WeChat] Resumed session {session_id} with {len(resumed_session_messages)} messages")
-                            else:
-                                logger.debug(f"[DEBUG] Session {session_id} not found")
-                        finally:
-                            db.close()
-                    except Exception as e:
-                        logger.debug(f"[DEBUG] Error loading resumed session: {e}")
-                        logger.warning(f"[WeChat] Failed to load resumed session {session_id}: {e}")
-
-                # Agent 可以通过调用 end_conversation 工具来保存会话
-                is_resume = bool(resumed_session_messages)
-                if not is_resume:
-                    # 通过 ChatService 加载历史（ChatHistory 主源，WeChatMessage fallback）
-                    await chat_service._load_history()
-                    if chat_service.context.history:
-                        history_messages = list(chat_service.context.history)
-                        logger.info(f"[WeChat] Loaded {len(history_messages)} history messages via ChatService for user {user_id}")
+                await chat_service._load_history()
+                if chat_service.context.history:
+                    history_messages = list(chat_service.context.history)
+                    logger.info(f"[WeChat] Loaded {len(history_messages)} history messages via ChatService for user {user_id}")
             except Exception as e:
-                logger.debug(f"[DEBUG] Exception loading history: {e}")
                 logger.warning(f"[WeChat] Failed to load chat history: {e}")
 
             # 构建完整的消息上下文
             messages = [{"role": "system", "content": system_prompt}]
-            if resumed_session_messages:
-                # resume模式：使用目标会话作为完整上下文（不混合当前历史）
-                messages.extend(resumed_session_messages)
-            else:
-                # 正常模式：使用当前历史
-                messages.extend(history_messages)
+            messages.extend(history_messages)
 
             # 地中海式历史消息压缩（超过阈值时压缩早期消息为摘要）
-            if not resumed_session_messages:
-                original_count = len(messages)
-                messages = compact_messages(messages, max_pairs=MAX_HISTORY_MESSAGES)
-                if original_count > len(messages):
-                    logger.info(f"[COMPACT] {original_count} → {len(messages)} 条消息")
+            original_count = len(messages)
+            messages = compact_messages(messages, max_pairs=MAX_HISTORY_MESSAGES)
+            if original_count > len(messages):
+                logger.info(f"[COMPACT] {original_count} → {len(messages)} 条消息")
 
             # 构建用户消息
             if image_url:
@@ -1657,11 +1555,6 @@ async def setup_message_handler():
             except Exception:
                 pass
             # ========== 调试日志结束 ==========
-
-            # 如果有auto-save，通知用户
-            if autosave_session_id:
-                logger.debug(f"[DEBUG] Current session auto-saved as: {autosave_session_id}")
-                logger.info(f"[WeChat] Auto-saved current session as {autosave_session_id}")
 
             logger.info(f"[WeChat] stream_ai_service: invoking executor.chat_with_tools for user {user_id}")
             _llm_start = _time.time()
@@ -2110,21 +2003,19 @@ async def debug_test_message(request: Request) -> dict:
         "steps": [],
     }
 
-    # Step 1: Check for resume commands only (no keyword-based new session detection)
-    is_resume = message.startswith("resume:")
+    # Step 1: Command detection
     is_list_sessions = "列出" in message and "会话" in message
     is_search = "搜索" in message
 
     result["steps"].append({
         "step": "command_detection",
-        "is_resume": is_resume,
         "is_list_sessions": is_list_sessions,
         "is_search": is_search,
     })
 
-    # Step 2: Load history (always, unless resume mode)
+    # Step 2: Load history
     history_count = 0
-    if not skip_history and not is_resume:
+    if not skip_history:
         try:
             wechat_service = WeChatService()
             binding = wechat_service.get_binding_by_user(str(user_id))
@@ -2145,7 +2036,7 @@ async def debug_test_message(request: Request) -> dict:
     result["steps"].append({
         "step": "history_loaded",
         "count": history_count,
-        "mode": "resume" if is_resume else "normal"
+        "mode": "normal"
     })
 
     # Step 3: Session management tools test
