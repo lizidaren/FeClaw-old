@@ -20,6 +20,7 @@ from services.session_memory_tools import (
     SESSION_MEMORY_FILE_PATH,
     execute_session_memory_read,
     execute_session_memory_write,
+    execute_session_memory_file_list,
 )
 
 logger = logging.getLogger(__name__)
@@ -53,13 +54,37 @@ EXTRACTION_SYSTEM_PROMPT = """你是一个会话记忆助手。请分析以下�
 1. 先用 session_memory_read 读取现有笔记
 2. 分析近期对话，提取关键信息
 3. 用 session_memory_write 写入合并后的完整笔记
+4. 用 session_memory_file_list 检查 /workspace/agent/skills/ 目录
+5. 如果对话中解决了可复用的复杂问题（如配置、模板、代码套路），
+   用 session_memory_write 在 /workspace/agent/skills/{short_name}.md 创建技能文档
 
 ## 输出要求
 - 使用 session_memory_write 写入 /workspace/agent/session_memory.md
 - 保持笔记结构化（按类别分节）
 - 与现有笔记合并，不要保存重复信息
 - 删除已明确过时的信息
-- 用 Markdown 格式，简洁清晰"""
+- 用 Markdown 格式，简洁清晰
+
+## 技能提取（新增）
+如果对话中 Agent 解决了一个**可复用的复杂问题**（配置 Nginx、生成图表、调试技巧等），
+请在 /workspace/agent/skills/{short_name}.md 写入一个技能文档。
+创建前先用 session_memory_file_list 确认是否已存在同名技能。
+技能文档格式：
+```markdown
+# 技能名称
+
+## 用途
+解决什么问题
+
+## 步骤
+清晰可复现的操作步骤
+
+## 注意事项
+边界条件和陷阱
+
+## 示例
+一个具体案例
+```"""
 
 
 # ── 蒸馏提示词 ────────────────────────────────────────────
@@ -258,6 +283,9 @@ class SessionMemoryService:
                         "[SessionMemory] Write result: %s",
                         result[:100]
                     )
+                elif func_name == "session_memory_file_list":
+                    file_path = args.get("path", "/workspace/agent/")
+                    result = execute_session_memory_file_list(self.agent_hash, file_path)
                 else:
                     result = f"Error: 未知工具 {func_name}"
 

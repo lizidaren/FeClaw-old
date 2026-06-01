@@ -1,11 +1,12 @@
 """
 Session Memory 工具 — 仅供 Session Memory SubAgent 使用
 
-定义两个受限工具：
+定义三个受限工具：
 - session_memory_read: 读取当前 session_memory.md
-- session_memory_write: 写入 /workspace/agent/session_memory.md（覆写模式）
+- session_memory_write: 写入 /workspace/agent/session_memory.md
+- session_memory_file_list: 列出 /workspace/agent/ 下的文件（用于检查已存在的技能）
 
-这两个工具不注册到全局 TOOL_REGISTRY，仅在 session_memory_service 构造 LLM 请求时使用。
+这些工具不注册到全局 TOOL_REGISTRY，仅在 session_memory_service 构造 LLM 请求时使用。
 """
 
 from services.virtual_filesystem import VirtualFileSystem
@@ -45,8 +46,30 @@ SESSION_MEMORY_WRITE_SCHEMA = {
     }
 }
 
+SESSION_MEMORY_FILE_LIST_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "session_memory_file_list",
+        "description": "列出 /workspace/agent/ 下的文件目录，用于检查已存在的技能文件。创建新技能前应先列出目录确认是否已存在同名技能。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "要列出的目录路径，如 /workspace/agent/skills/"
+                }
+            },
+            "required": ["path"]
+        }
+    }
+}
+
 # 提取器可用的工具 schema 列表
-SESSION_MEMORY_TOOL_SCHEMAS = [SESSION_MEMORY_READ_SCHEMA, SESSION_MEMORY_WRITE_SCHEMA]
+SESSION_MEMORY_TOOL_SCHEMAS = [
+    SESSION_MEMORY_READ_SCHEMA,
+    SESSION_MEMORY_WRITE_SCHEMA,
+    SESSION_MEMORY_FILE_LIST_SCHEMA,
+]
 
 
 def execute_session_memory_read(agent_hash: str) -> str:
@@ -58,6 +81,18 @@ def execute_session_memory_read(agent_hash: str) -> str:
     if content.startswith("Error:"):
         return content
     return content
+
+
+def execute_session_memory_file_list(agent_hash: str, path: str) -> str:
+    """列出 agent workspace 下的文件"""
+    vfs = VirtualFileSystem(agent_hash=agent_hash)
+    try:
+        items = vfs.ls(path)
+        if not items:
+            return "(空目录)"
+        return "\n".join(items)
+    except Exception as e:
+        return f"Error: 列出目录失败: {e}"
 
 
 MAX_SESSION_MEMORY_SIZE = 50 * 1024  # 50KB

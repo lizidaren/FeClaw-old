@@ -442,6 +442,11 @@ class ChatService:
         skills_index = self._read_vfs_file('/public/feclaw/skills/INDEX.md')
         if skills_index:
             parts.append(f"【技能系统】\n{skills_index}")
+        
+        # Agent 本地技能（自动从对话中积累）
+        local_skills = self._read_vfs_file('/workspace/agent/skills/INDEX.md')
+        if local_skills and len(local_skills) > 50:
+            parts.append(f"【个人技能】\n{local_skills}")
 
         # 知识库 RAG：搜索相关 VFS 索引内容（静默失败，不阻塞主流程）
         try:
