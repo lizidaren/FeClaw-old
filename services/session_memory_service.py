@@ -377,6 +377,12 @@ class SessionMemoryService:
                     )
                     return
 
+                # 日志完整结果（调试用）
+                logger.info(
+                    "[SessionMemory] Reflection result: %s",
+                    json.dumps({k: v for k, v in result.items() if k != "detail"}, ensure_ascii=False)
+                )
+
                 if result.get("has_errors"):
                     self.pending_correction = {
                         "short_desc": result["short_desc"],
