@@ -345,17 +345,6 @@ class ChatService:
             except Exception as e:
                 logger.debug(f"[ChatService] User profile injection skipped: {e}")
 
-        # 检查 Reflection 核查报告：如果有未消费的错误，注入信息更正
-        try:
-            from services.reflection_service import ReflectionService
-            reflector = ReflectionService(agent_hash=self.agent_hash)
-            correction = reflector.build_correction_injection()
-            if correction:
-                parts.append(correction)
-                logger.info("[ChatService] Reflection correction injected for agent %s", self.agent_hash)
-        except Exception as e:
-            logger.debug(f"[ChatService] Reflection check skipped: {e}")
-
         # 读取长期记忆（跳过纯标题的空模板）
         memory_content = self._read_vfs_file('/workspace/agent/memory.md')
         if memory_content and _has_meaningful_content(memory_content):

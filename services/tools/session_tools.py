@@ -209,11 +209,37 @@ class SessionToolsMixin(AgentToolsServiceBase):
 
                 db.commit()
 
+                # 触发 Reflection 事实核查（异步，不阻塞 end_conversation 返回）
+                self._schedule_reflection_on_end(messages)
+
                 return "会话已存档，新会话已开始"
             finally:
                 db.close()
         except Exception as e:
             return f"Error: 保存会话失败: {e}"
+
+    def _schedule_reflection_on_end(self, messages: list):
+        """在 end_conversation 时异步触发 Reflection 事实核查"""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+
+        from services.reflection_service import ReflectionService
+
+        async def _run():
+            try:
+                svc = ReflectionService(self.agent_hash)
+                result = await svc.check_session_memory(messages)
+                logger.info(
+                    "[end_conversation] Reflection result: has_errors=%s, topic=%s, short_desc=%s",
+                    result.get("has_errors"), result.get("topic"),
+                    result.get("short_desc", "")[:80]
+                )
+            except Exception as e:
+                logger.debug("[end_conversation] Reflection failed: %s", e)
+
+        asyncio.ensure_future(_run())
 
     async def _generate_summary_async(self, session_id: str, messages_json: str):
         """后台异步生成摘要"""

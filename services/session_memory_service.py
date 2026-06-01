@@ -142,9 +142,8 @@ class SessionMemoryService:
                     "initialized": True,
                 }
 
-            # 自然断点：最后一条助手回复没有工具调用
-            last_assistant_has_tool_calls = SessionMemoryService._last_assistant_looks_like_tool_chain(messages)
-            if not last_assistant_has_tool_calls and new_msg_count >= SessionMemoryConfig.NATURAL_BREAK_MIN_MESSAGES:
+            # 自然断点：新消息数量达标时触发
+            if new_msg_count >= SessionMemoryConfig.NATURAL_BREAK_MIN_MESSAGES:
                 return {
                     "should_extract": True,
                     "reason": f"自然断点：最后助手回复无工具调用，新消息 {new_msg_count} >= {SessionMemoryConfig.NATURAL_BREAK_MIN_MESSAGES}",
@@ -158,22 +157,6 @@ class SessionMemoryService:
             "new_msg_count": new_msg_count,
             "initialized": True,
         }
-
-    @staticmethod
-    def _last_assistant_looks_like_tool_chain(messages: List[Dict]) -> bool:
-        """启发式判断：最后一条 assistant 消息是否是工具调用链的中间产物。
-
-        工具调用链中的 assistant 回复通常较短（如 "好的，让我来搜索一下"），
-        而最终回复通常较长。如果最后一条 assistant 内容 < 100 字符，
-        很可能是工具调用过渡消息。
-        """
-        for msg in reversed(messages):
-            if msg.get("role") == "assistant":
-                content = msg.get("content", "")
-                if isinstance(content, str) and len(content) < 100:
-                    return True
-                return False
-        return False
 
     # ── 记忆文件是否已存在 ────────────────────────────────
 
