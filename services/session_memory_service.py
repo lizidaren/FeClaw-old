@@ -17,10 +17,10 @@ from config import settings
 from services._format_conversation import format_conversation
 from services.session_memory_tools import (
     SESSION_MEMORY_TOOL_SCHEMAS,
-    SESSION_MEMORY_FILE_PATH,
-    execute_session_memory_read,
-    execute_session_memory_write,
-    execute_session_memory_file_list,
+    MEMORY_FILE_PATH,
+    execute_read,
+    execute_write,
+    execute_list,
 )
 
 logger = logging.getLogger(__name__)
@@ -51,12 +51,13 @@ EXTRACTION_SYSTEM_PROMPT = """你是一个会话记忆助手。请分析以下�
 5. 需要跨会话保留的上下文
 
 ## 操作步骤
-1. 先用 session_memory_read 读取现有笔记
+1. 先用 read 读取现有笔记（read /workspace/agent/session_memory.md）
 2. 分析近期对话，提取关键信息
-3. 用 session_memory_write 写入合并后的完整笔记
-4. 用 session_memory_file_list 检查 /workspace/agent/skills/ 目录
+3. 用 write 写入合并后的完整笔记（write /workspace/agent/session_memory.md）
+4. 用 list 检查 /workspace/agent/skills/ 目录中已有的技能文件
 5. 如果对话中解决了可复用的复杂问题（如配置、模板、代码套路），
-   用 session_memory_write 在 /workspace/agent/skills/{short_name}.md 创建技能文档
+   用 write 在 /workspace/agent/skills/{short_name}.md 创建技能文档。
+   创建前先用 read 阅读已有技能文件内容，避免重复。
 
 ## 输出要求
 - 使用 session_memory_write 写入 /workspace/agent/session_memory.md
@@ -186,7 +187,7 @@ class SessionMemoryService:
 
     def is_memory_initialized(self) -> bool:
         """检查 session_memory.md 是否已有内容"""
-        content = execute_session_memory_read(self.agent_hash)
+        content = execute_read(self.agent_hash, MEMORY_FILE_PATH)
         if content and not content.startswith("(空") and not content.startswith("Error"):
             return True
         return False
@@ -225,7 +226,7 @@ class SessionMemoryService:
         from services.llm_service import llm_service
 
         # 1. 读取现有记忆
-        current_memory = execute_session_memory_read(self.agent_hash)
+        current_memory = execute_read(self.agent_hash, MEMORY_FILE_PATH)
 
         # 2. 构建对话文本（取最后 10 条消息）
         recent_messages = messages[-10:] if len(messages) > 10 else messages
@@ -274,18 +275,20 @@ class SessionMemoryService:
                 except json.JSONDecodeError:
                     args = {}
 
-                if func_name == "session_memory_read":
-                    result = execute_session_memory_read(self.agent_hash)
-                elif func_name == "session_memory_write":
+                if func_name == "read":
+                    path = args.get("path", MEMORY_FILE_PATH)
+                    result = execute_read(self.agent_hash, path)
+                elif func_name == "write":
+                    path = args.get("path", MEMORY_FILE_PATH)
                     mem_content = args.get("content", "")
-                    result = execute_session_memory_write(self.agent_hash, mem_content)
+                    result = execute_write(self.agent_hash, path, mem_content)
                     logger.info(
                         "[SessionMemory] Write result: %s",
                         result[:100]
                     )
-                elif func_name == "session_memory_file_list":
-                    file_path = args.get("path", "/workspace/agent/")
-                    result = execute_session_memory_file_list(self.agent_hash, file_path)
+                elif func_name == "list":
+                    directory = args.get("path", "/workspace/agent/")
+                    result = execute_list(self.agent_hash, directory)
                 else:
                     result = f"Error: 未知工具 {func_name}"
 
@@ -346,7 +349,7 @@ class SessionMemoryService:
             from services.llm_service import llm_service
 
             # 读取会话笔记
-            session_memory_content = execute_session_memory_read(self.agent_hash)
+            session_memory_content = execute_read(self.agent_hash, MEMORY_FILE_PATH)
             if not session_memory_content or session_memory_content.startswith("(空"):
                 logger.info("[SessionMemory] Distill skipped: session memory is empty")
                 return False
@@ -446,8 +449,8 @@ class SessionMemoryService:
 
                             if func_name == "file_read":
                                 path = args.get("path", memory_path)
-                                if path not in (memory_path, SESSION_MEMORY_FILE_PATH):
-                                    result = f"Error: 不允许读取 {path}，只允许 {SESSION_MEMORY_FILE_PATH} 和 {memory_path}"
+                                if path not in (memory_path, MEMORY_FILE_PATH):
+                                    result = f"Error: 不允许读取 {path}，只允许 {MEMORY_FILE_PATH} 和 {memory_path}"
                                 else:
                                     result = vfs.cat(path)
                             elif func_name == "file_write":

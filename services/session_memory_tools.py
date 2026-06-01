@@ -1,62 +1,31 @@
 """
 Session Memory 工具 — 仅供 Session Memory SubAgent 使用
 
-定义三个受限工具：
-- session_memory_read: 读取当前 session_memory.md
-- session_memory_write: 写入 /workspace/agent/session_memory.md
-- session_memory_file_list: 列出 /workspace/agent/ 下的文件（用于检查已存在的技能）
-
-这些工具不注册到全局 TOOL_REGISTRY，仅在 session_memory_service 构造 LLM 请求时使用。
+定义四个通用工具（不注册全局 TOOL_REGISTRY）：
+- read: 读取 /workspace/agent/ 下的任意 .md 文件
+- write: 写入 session_memory.md 或 skills/*.md
+- list: 列出 /workspace/agent/ 下的文件目录
+- cat: 读取任意文件（用于检查已有技能避免重复）
 """
 
 from services.virtual_filesystem import VirtualFileSystem
 
-SESSION_MEMORY_FILE_PATH = "/workspace/agent/session_memory.md"
+MEMORY_FILE_PATH = "/workspace/agent/session_memory.md"
+SKILLS_DIR = "/workspace/agent/skills"
 
-# --- JSON Schema (OpenAI Function Calling) ---
+# --- 工具 Schema ---
 
-SESSION_MEMORY_READ_SCHEMA = {
+READ_SCHEMA = {
     "type": "function",
     "function": {
-        "name": "session_memory_read",
-        "description": "读取当前会话记忆文件 /workspace/agent/session_memory.md。在更新记忆前，使用此工具查看现有笔记内容，以便决定如何合并/更新。",
-        "parameters": {
-            "type": "object",
-            "properties": {},
-            "required": []
-        }
-    }
-}
-
-SESSION_MEMORY_WRITE_SCHEMA = {
-    "type": "function",
-    "function": {
-        "name": "session_memory_write",
-        "description": "将会话记忆写入 /workspace/agent/session_memory.md。应为结构化的 Markdown 格式，与现有笔记合并，避免重复，删除过时信息。",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "content": {
-                    "type": "string",
-                    "description": "要写入的完整 Markdown 格式会话记忆内容"
-                }
-            },
-            "required": ["content"]
-        }
-    }
-}
-
-SESSION_MEMORY_FILE_LIST_SCHEMA = {
-    "type": "function",
-    "function": {
-        "name": "session_memory_file_list",
-        "description": "列出 /workspace/agent/ 下的文件目录，用于检查已存在的技能文件。创建新技能前应先列出目录确认是否已存在同名技能。",
+        "name": "read",
+        "description": "读取 /workspace/agent/ 下的 Markdown 文件。用于查看现有会话记忆或已有技能文档，以便决定如何合并/更新。",
         "parameters": {
             "type": "object",
             "properties": {
                 "path": {
                     "type": "string",
-                    "description": "要列出的目录路径，如 /workspace/agent/skills/"
+                    "description": "文件路径，如 /workspace/agent/session_memory.md 或 /workspace/agent/skills/nginx.md"
                 }
             },
             "required": ["path"]
@@ -64,27 +33,65 @@ SESSION_MEMORY_FILE_LIST_SCHEMA = {
     }
 }
 
-# 提取器可用的工具 schema 列表
-SESSION_MEMORY_TOOL_SCHEMAS = [
-    SESSION_MEMORY_READ_SCHEMA,
-    SESSION_MEMORY_WRITE_SCHEMA,
-    SESSION_MEMORY_FILE_LIST_SCHEMA,
-]
+WRITE_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "write",
+        "description": "写入文件到 /workspace/agent/ 目录。用于写入 session_memory.md（会话记忆）或 skills/*.md（技能文档，如 skills/nginx-reverse-proxy.md）。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "文件路径，如 /workspace/agent/session_memory.md 或 /workspace/agent/skills/xxx.md"
+                },
+                "content": {
+                    "type": "string",
+                    "description": "要写入的完整 Markdown 格式内容"
+                }
+            },
+            "required": ["path", "content"]
+        }
+    }
+}
+
+LIST_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "list",
+        "description": "列出 /workspace/agent/ 下的文件目录。创建新技能前用此工具检查 skills/ 目录是否已存在同名文件。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "要列出的目录路径，如 /workspace/agent/ 或 /workspace/agent/skills/"
+                }
+            },
+            "required": ["path"]
+        }
+    }
+}
+
+SESSION_MEMORY_TOOL_SCHEMAS = [READ_SCHEMA, WRITE_SCHEMA, LIST_SCHEMA]
 
 
-def execute_session_memory_read(agent_hash: str) -> str:
-    """读取当前 session_memory.md"""
+# ── 执行函数 ────────────────────────────────────────────
+
+
+def execute_read(agent_hash: str, path: str) -> str:
+    """读取 agent workspace 下的任意文件"""
     vfs = VirtualFileSystem(agent_hash=agent_hash)
-    content = vfs.cat(SESSION_MEMORY_FILE_PATH)
-    if content.startswith("Error: 文件不存在"):
-        return "(空 — 暂无会话记忆)"
+    content = vfs.cat(path)
+    if "Error: 文件不存在" in content:
+        return "(空 — 文件不存在)"
     if content.startswith("Error:"):
         return content
     return content
 
 
-def execute_session_memory_file_list(agent_hash: str, path: str) -> str:
-    """列出 agent workspace 下的文件"""
+def execute_list(agent_hash: str, path: str) -> str:
+    """列出 agent workspace 下的文件目录"""
     vfs = VirtualFileSystem(agent_hash=agent_hash)
     try:
         items = vfs.ls(path)
@@ -95,15 +102,25 @@ def execute_session_memory_file_list(agent_hash: str, path: str) -> str:
         return f"Error: 列出目录失败: {e}"
 
 
-MAX_SESSION_MEMORY_SIZE = 50 * 1024  # 50KB
+MAX_WRITE_SIZE = 50 * 1024  # 50KB
 
 
-def execute_session_memory_write(agent_hash: str, content: str) -> str:
-    """写入 session_memory.md（覆写模式）"""
+def execute_write(agent_hash: str, path: str, content: str) -> str:
+    """写入文件到 /workspace/agent/ 目录（覆写模式）"""
     if not content or not content.strip():
         return "Error: 内容不能为空"
     content_bytes = content.encode("utf-8")
-    if len(content_bytes) > MAX_SESSION_MEMORY_SIZE:
-        return f"Error: 内容过大 ({len(content_bytes)} bytes)，上限为 {MAX_SESSION_MEMORY_SIZE} bytes"
+    if len(content_bytes) > MAX_WRITE_SIZE:
+        return f"Error: 内容过大 ({len(content_bytes)} bytes)，上限为 {MAX_WRITE_SIZE} bytes"
+
+    # 安全检查：只允许写入 memory.md, session_memory.md, skills/*.md
+    allowed = [
+        MEMORY_FILE_PATH,
+        "/workspace/agent/session_memory.md",
+        "/workspace/agent/memory.md",
+    ]
+    if not any(path == a or path.startswith("/workspace/agent/skills/") for a in allowed):
+        return f"Error: 不允许写入 {path}，仅允许写入 session_memory.md、memory.md、skills/*.md"
+
     vfs = VirtualFileSystem(agent_hash=agent_hash)
-    return vfs.echo(content, SESSION_MEMORY_FILE_PATH, append=False)
+    return vfs.echo(content, path, append=False)
