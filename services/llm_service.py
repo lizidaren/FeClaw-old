@@ -7,7 +7,7 @@ import json
 import logging
 import httpx
 from abc import ABC, abstractmethod
-from typing import AsyncGenerator, Optional, Dict, Any, List
+from typing import AsyncGenerator, Callable, Optional, Dict, Any, List
 from config import settings
 from models.database import LLMStat, SessionLocal
 
@@ -695,9 +695,17 @@ class LLMService:
         provider: Optional[str] = None,
         model: Optional[str] = None,
         tools: Optional[List[Dict[str, Any]]] = None,
-        request_type: str = "agent_tool"
+        request_type: str = "agent_tool",
+        tool_filter: Optional[Callable[[str, dict], bool]] = None,
+        max_filter_retries: int = 3,
     ) -> Dict[str, Any]:
-        """调用LLM支持工具调用（function calling），返回包含tool_calls的响应（非流式）"""
+        """调用LLM支持工具调用（function calling），返回包含tool_calls的响应（非流式）
+
+        Args:
+            tool_filter: 可选回调 (func_name, args) -> bool，返回 False 时拒绝该工具调用，
+                         让 LLM 看到错误后修正（重试最多 max_filter_retries 轮）
+            max_filter_retries: tool_filter 拒绝后的最大重试轮数
+        """
 
         provider_name = provider or "deepseek"
         api_key, base_url = _resolve_provider(provider_name)
@@ -756,6 +764,61 @@ class LLMService:
         message = result.get("choices", [{}])[0].get("message", {})
         content = message.get("content", "") or ""
         tool_calls = message.get("tool_calls", None)
+
+        # ── tool_filter 拒绝重试循环 ──────────────────────
+        if tool_filter and tool_calls:
+            for _ in range(max_filter_retries):
+                # 检查所有 tool_calls 是否通过 filter
+                all_allowed = True
+                for tc in tool_calls:
+                    func_name = tc.get("function", {}).get("name", "")
+                    try:
+                        args = json.loads(tc.get("function", {}).get("arguments", "{}"))
+                    except json.JSONDecodeError:
+                        args = {}
+                    if not tool_filter(func_name, args):
+                        all_allowed = False
+                        break
+
+                if all_allowed:
+                    break  # 全部通过，无需重试
+
+                # 把拒绝结果告诉 LLM，让它修正
+                messages.append({
+                    "role": "assistant",
+                    "content": content,
+                    "tool_calls": tool_calls,
+                })
+                for tc in tool_calls:
+                    func_name = tc.get("function", {}).get("name", "")
+                    try:
+                        args = json.loads(tc.get("function", {}).get("arguments", "{}"))
+                    except json.JSONDecodeError:
+                        args = {}
+                    if not tool_filter(func_name, args):
+                        messages.append({
+                            "role": "tool",
+                            "tool_call_id": tc.get("id", ""),
+                            "content": (
+                                f"Error: 不允许调用 {func_name}。"
+                                f"请使用允许的路径（/workspace/agent/ 下的文件）。"
+                            ),
+                        })
+                    else:
+                        messages.append({
+                            "role": "tool",
+                            "tool_call_id": tc.get("id", ""),
+                            "content": "(允许，待执行)",
+                        })
+
+                # 让 LLM 重新生成
+                result = await self._retry_call(_call)
+                message = result.get("choices", [{}])[0].get("message", {})
+                content = message.get("content", "") or ""
+                tool_calls = message.get("tool_calls", None)
+                if not tool_calls:
+                    break
+        # ── 拒绝重试循环结束 ──────────────────────────────
 
         return {
             "content": content,

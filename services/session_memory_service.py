@@ -15,13 +15,9 @@ from typing import List, Dict, Any
 
 from config import settings
 from services._format_conversation import format_conversation
-from services.session_memory_tools import (
-    SESSION_MEMORY_TOOL_SCHEMAS,
-    MEMORY_FILE_PATH,
-    execute_read,
-    execute_write,
-    execute_list,
-)
+from services.virtual_filesystem import VirtualFileSystem
+
+MEMORY_FILE_PATH = "/workspace/agent/session_memory.md"
 
 logger = logging.getLogger(__name__)
 
@@ -191,7 +187,8 @@ class SessionMemoryService:
 
     def is_memory_initialized(self) -> bool:
         """检查 session_memory.md 是否已有内容"""
-        content = execute_read(self.agent_hash, MEMORY_FILE_PATH)
+        vfs = VirtualFileSystem(agent_hash=self.agent_hash)
+        content = vfs.cat(MEMORY_FILE_PATH)
         if content and not content.startswith("(空") and not content.startswith("Error"):
             return True
         return False
@@ -228,9 +225,32 @@ class SessionMemoryService:
     async def _extract_impl(self, messages: List[Dict], t0: float) -> bool:
         """extract 的实际实现（在 timeout 上下文中运行）"""
         from services.llm_service import llm_service
+        from services.tool_registry import get_tool_schemas
+
+        vfs = VirtualFileSystem(agent_hash=self.agent_hash)
+
+        def _session_memory_tool_filter(name: str, args: dict) -> bool:
+            """Session Memory 工具权限过滤器"""
+            if name in ("file_read", "cat", "read"):
+                path = args.get("path", "")
+                return path.startswith("/workspace/agent/")
+            if name in ("file_write", "write"):
+                path = args.get("path", "")
+                allowed = [
+                    "/workspace/agent/session_memory.md",
+                    "/workspace/agent/memory.md",
+                ]
+                return path in allowed or path.startswith("/workspace/agent/skills/")
+            if name in ("file_list", "ls"):
+                return True  # 列表操作不限制路径
+            return False  # 其他工具不可用
 
         # 1. 读取现有记忆
-        current_memory = execute_read(self.agent_hash, MEMORY_FILE_PATH)
+        current_memory = vfs.cat(MEMORY_FILE_PATH)
+        if current_memory.startswith("Error:") and "文件不存在" in current_memory:
+            current_memory = "(空 — 文件不存在)"
+        elif current_memory.startswith("Error:"):
+            current_memory = ""
 
         # 2. 构建对话文本（取最后 10 条消息）
         recent_messages = messages[-10:] if len(messages) > 10 else messages
@@ -248,20 +268,20 @@ class SessionMemoryService:
             {"role": "user", "content": f"## 近期对话\n\n{conversation_text}\n\n请按照操作步骤读取现有笔记后更新 session_memory.md。"},
         ]
 
-        # 4. 调用 LLM（带受限工具集），最多 3 轮
+        # 4. 调用 LLM（用全局工具 schema + filter 限制权限），最多 3 轮
         max_rounds = 3
         for round_num in range(max_rounds):
             response = await llm_service.chat_with_tools(
                 messages=extraction_messages,
-                tools=SESSION_MEMORY_TOOL_SCHEMAS,
+                tools=get_tool_schemas(),
                 request_type="session_memory",
+                tool_filter=_session_memory_tool_filter,
             )
 
             tool_calls = response.get("tool_calls")
             content = response.get("content", "")
 
             if not tool_calls:
-                # 无工具调用 → LLM 返回纯文本（不可用，因为没有实际写入）
                 logger.warning(
                     "[SessionMemory] LLM returned no tool_calls in round %d, content preview: %s",
                     round_num, content[:200]
@@ -279,33 +299,34 @@ class SessionMemoryService:
                 except json.JSONDecodeError:
                     args = {}
 
-                if func_name == "read":
+                if func_name in ("file_read", "cat", "read"):
                     path = args.get("path", MEMORY_FILE_PATH)
-                    result = execute_read(self.agent_hash, path)
-                elif func_name == "write":
+                    result = vfs.cat(path)
+                elif func_name in ("file_write", "write"):
                     path = args.get("path", MEMORY_FILE_PATH)
                     mem_content = args.get("content", "")
-                    result = execute_write(self.agent_hash, path, mem_content)
-                    logger.info(
-                        "[SessionMemory] Write result: %s",
-                        result[:100]
-                    )
-                elif func_name == "file_list":
+                    result = vfs.echo(mem_content, path, append=False)
+                    logger.info("[SessionMemory] Write result: %s", result[:100])
+                elif func_name in ("file_list", "ls"):
                     directory = args.get("path", "/workspace/agent/")
-                    result = execute_list(self.agent_hash, directory)
+                    try:
+                        items = vfs.ls(directory)
+                        result = "\n".join(items) if items else "(空目录)"
+                    except Exception as e:
+                        result = f"Error: 列出目录失败: {e}"
                 else:
                     result = f"Error: 未知工具 {func_name}"
 
                 tool_results.append((tc, func_name, result))
 
-            # 统一添加 assistant 消息（在所有工具调用之后，只添加一次）
+            # 统一添加 assistant 消息
             extraction_messages.append({
                 "role": "assistant",
                 "content": content or None,
                 "tool_calls": tool_calls,
             })
 
-            # 再添加 tool 结果消息
+            # 添加 tool 结果消息
             for tc, func_name, result in tool_results:
                 extraction_messages.append({
                     "role": "tool",
@@ -314,7 +335,7 @@ class SessionMemoryService:
                     "content": result,
                 })
 
-                if func_name == "session_memory_write":
+                if func_name in ("file_write", "write") and not result.startswith("Error"):
                     elapsed = time.time() - t0
                     logger.info(
                         "[SessionMemory] Extraction complete in %.1fs (rounds=%d)",
@@ -351,21 +372,31 @@ class SessionMemoryService:
         """执行蒸馏：读取会话笔记和长期记忆，合并后写入长期记忆"""
         try:
             from services.llm_service import llm_service
+            from services.tool_registry import get_tool_schemas
+
+            vfs = VirtualFileSystem(agent_hash=self.agent_hash)
 
             # 读取会话笔记
-            session_memory_content = execute_read(self.agent_hash, MEMORY_FILE_PATH)
+            session_memory_content = vfs.cat(MEMORY_FILE_PATH)
             if not session_memory_content or session_memory_content.startswith("(空"):
                 logger.info("[SessionMemory] Distill skipped: session memory is empty")
                 return False
 
             # 读取长期记忆
-            from services.session_memory_tools import MAX_SESSION_MEMORY_SIZE
-            from services.virtual_filesystem import VirtualFileSystem
-            vfs = VirtualFileSystem(agent_hash=self.agent_hash)
             memory_path = "/workspace/agent/memory.md"
             current_memory = vfs.cat(memory_path)
             if current_memory.startswith("Error:"):
                 current_memory = ""
+
+            def _distill_tool_filter(name: str, args: dict) -> bool:
+                """蒸馏工具权限过滤器：只允许读写 memory.md 和 session_memory.md"""
+                if name in ("file_read", "cat", "read"):
+                    path = args.get("path", "")
+                    return path in (MEMORY_FILE_PATH, memory_path)
+                if name in ("file_write", "write"):
+                    path = args.get("path", "")
+                    return path in (MEMORY_FILE_PATH, memory_path)
+                return False
 
             # 构建提示词
             distill_messages = [
@@ -379,56 +410,15 @@ class SessionMemoryService:
                 )},
             ]
 
-            # 蒸馏用的受限工具集：只读 memory.md，只写 memory.md
-            distill_tools = [
-                {
-                    "type": "function",
-                    "function": {
-                        "name": "file_read",
-                        "description": f"读取长期记忆文件 {memory_path}",
-                        "parameters": {
-                            "type": "object",
-                            "properties": {
-                                "path": {
-                                    "type": "string",
-                                    "description": "要读取的文件路径",
-                                }
-                            },
-                            "required": ["path"],
-                        },
-                    },
-                },
-                {
-                    "type": "function",
-                    "function": {
-                        "name": "file_write",
-                        "description": f"写入长期记忆文件 {memory_path}（覆写）",
-                        "parameters": {
-                            "type": "object",
-                            "properties": {
-                                "path": {
-                                    "type": "string",
-                                    "description": "要写入的文件路径",
-                                },
-                                "content": {
-                                    "type": "string",
-                                    "description": "要写入的完整文件内容",
-                                },
-                            },
-                            "required": ["path", "content"],
-                        },
-                    },
-                },
-            ]
-
             # 调用 LLM（最多 2 轮）
             try:
                 async with asyncio.timeout(60):
                     for round_num in range(2):
                         response = await llm_service.chat_with_tools(
                             messages=distill_messages,
-                            tools=distill_tools,
+                            tools=get_tool_schemas(),
                             request_type="session_memory_distill",
+                            tool_filter=_distill_tool_filter,
                         )
 
                         tool_calls = response.get("tool_calls")
@@ -451,22 +441,13 @@ class SessionMemoryService:
                             except json.JSONDecodeError:
                                 args = {}
 
-                            if func_name == "file_read":
+                            if func_name in ("file_read", "cat", "read"):
                                 path = args.get("path", memory_path)
-                                if path not in (memory_path, MEMORY_FILE_PATH):
-                                    result = f"Error: 不允许读取 {path}，只允许 {MEMORY_FILE_PATH} 和 {memory_path}"
-                                else:
-                                    result = vfs.cat(path)
-                            elif func_name == "file_write":
+                                result = vfs.cat(path)
+                            elif func_name in ("file_write", "write"):
                                 path = args.get("path", memory_path)
-                                if path != memory_path:
-                                    result = f"Error: 不允许写入 {path}，只允许写入 {memory_path}"
-                                else:
-                                    write_content = args.get("content", "")
-                                    if len(write_content.encode("utf-8")) > MAX_SESSION_MEMORY_SIZE * 5:
-                                        result = f"Error: 内容过大"
-                                    else:
-                                        result = vfs.echo(write_content, path, append=False)
+                                write_content = args.get("content", "")
+                                result = vfs.echo(write_content, path, append=False)
                                 logger.info("[SessionMemory] Distill write result: %s", result[:100])
                             else:
                                 result = f"Error: 未知工具 {func_name}"
@@ -489,7 +470,7 @@ class SessionMemoryService:
                                 "name": func_name,
                                 "content": result,
                             })
-                            if func_name == "file_write" and not result.startswith("Error"):
+                            if func_name in ("file_write", "write") and not result.startswith("Error"):
                                 wrote = True
 
                         if wrote:

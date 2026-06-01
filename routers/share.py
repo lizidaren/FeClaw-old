@@ -144,11 +144,15 @@ async def resolve_share_by_slug(slug: str, request: Request, db: Session = Depen
 
     storage = StorageService()
     cos_keys = []
+    # vfs_path 可能以 /workspace/ 开头，拼接时避免重复 workspace 前缀
+    _clean = vfs_path.removeprefix("/workspace/")
     if mapping.agent_hash:
-        cos_keys.append(f"feclaw/agents/{mapping.agent_hash}/workspace{vfs_path}")
+        cos_keys.append(f"feclaw/agents/{mapping.agent_hash}/workspace/{_clean}")
         cos_keys.append(f"feclaw/agents/{mapping.agent_hash}{vfs_path}")
     cos_keys.append(f"feclaw/vfs{vfs_path}")
-    cos_keys.append(f"feclaw/user_workspaces/{mapping.user_id}/workspace{vfs_path}")
+    cos_keys.append(f"feclaw/user_workspaces/{mapping.user_id}/workspace/{_clean}")
+    # 也尝试无 /workspace/ 前缀的原始路径（兼容旧存储）
+    cos_keys.append(f"feclaw/user_workspaces/{mapping.user_id}{vfs_path}")
 
     for cos_key in cos_keys:
         try:
@@ -233,13 +237,17 @@ async def resolve_share(token: str, db: Session = Depends(get_db)):
         storage = StorageService()
 
         cos_keys = []
+        # vfs_path 可能以 /workspace/ 开头，拼接时避免重复 workspace 前缀
+        _clean = vfs_path.removeprefix("/workspace/")
         if agent_hash:
-            cos_keys.append(f"feclaw/agents/{agent_hash}/workspace{vfs_path}")
+            cos_keys.append(f"feclaw/agents/{agent_hash}/workspace/{_clean}")
             cos_keys.append(f"feclaw/agents/{agent_hash}{vfs_path}")  # 无 workspace 前缀
         # 也尝试 vfs 路径
         cos_keys.append(f"feclaw/vfs{vfs_path}")
         # 也尝试 user_workspaces 兜底
-        cos_keys.append(f"feclaw/user_workspaces/2/workspace{vfs_path}")
+        cos_keys.append(f"feclaw/user_workspaces/2/workspace/{_clean}")
+        # 也尝试无 /workspace/ 前缀的原始路径
+        cos_keys.append(f"feclaw/user_workspaces/2{vfs_path}")
 
         for cos_key in cos_keys:
             content = storage.get_file_content(cos_key)
