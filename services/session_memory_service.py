@@ -54,10 +54,14 @@ EXTRACTION_SYSTEM_PROMPT = """你是一个会话记忆助手。请分析以下�
 1. 先用 read 读取现有笔记（read /workspace/agent/session_memory.md）
 2. 分析近期对话，提取关键信息
 3. 用 write 写入合并后的完整笔记（write /workspace/agent/session_memory.md）
-4. 用 list 检查 /workspace/agent/skills/ 目录中已有的技能文件
-5. 如果对话中解决了可复用的复杂问题（如配置、模板、代码套路），
-   用 write 在 /workspace/agent/skills/{short_name}.md 创建技能文档。
-   创建前先用 read 阅读已有技能文件内容，避免重复。
+4. 用 file_list 检查 /workspace/agent/skills/ 目录中已有的技能文件
+5. 如果对话中解决了可复用的复杂问题（如配置、模板、代码套路）：
+   a. 用 file_list 列出 skills/ 目录，查看已有哪些技能
+   b. 如果发现文件名**语义相似**（如"nginx-reverse-proxy" vs "nginx配置"），
+      先用 read 读取已有技能的内容，确认是否重复
+   c. 如果确实重复 → 跳过不写
+   d. 如果部分重叠但不同 → 更新已有技能（追加或合并）
+   e. 如果完全不重复 → 用 write 在 /workspace/agent/skills/{short_name}.md 创建新技能
 
 ## 输出要求
 - 使用 session_memory_write 写入 /workspace/agent/session_memory.md
@@ -286,7 +290,7 @@ class SessionMemoryService:
                         "[SessionMemory] Write result: %s",
                         result[:100]
                     )
-                elif func_name == "list":
+                elif func_name == "file_list":
                     directory = args.get("path", "/workspace/agent/")
                     result = execute_list(self.agent_hash, directory)
                 else:

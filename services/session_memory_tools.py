@@ -58,7 +58,7 @@ WRITE_SCHEMA = {
 LIST_SCHEMA = {
     "type": "function",
     "function": {
-        "name": "list",
+        "name": "file_list",
         "description": "列出 /workspace/agent/ 下的文件目录。创建新技能前用此工具检查 skills/ 目录是否已存在同名文件。",
         "parameters": {
             "type": "object",
