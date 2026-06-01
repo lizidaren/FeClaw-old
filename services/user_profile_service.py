@@ -19,12 +19,22 @@ from typing import List, Dict, Optional, Any
 
 from config import settings
 from services._format_conversation import format_conversation
-from services.user_profile_tools import (
-    USER_PROFILE_TOOL_SCHEMAS,
-    USER_PROFILE_FILE_PATH,
-    execute_user_profile_read,
-    execute_user_profile_write,
-)
+from services.tool_registry import get_tool_schemas
+from services.virtual_filesystem import VirtualFileSystem
+
+USER_PROFILE_FILE_PATH = "/workspace/agent/USER.md"
+MAX_USER_PROFILE_SIZE = 50 * 1024  # 50KB
+
+
+def _user_profile_tool_filter(name: str, args: dict) -> bool:
+    """User Profile 工具权限：只允许读写 /workspace/agent/USER.md"""
+    if name in ("file_read", "cat"):
+        path = args.get("path", "")
+        return path == "/workspace/agent/USER.md"
+    if name in ("file_write", "write"):
+        path = args.get("path", "")
+        return path == "/workspace/agent/USER.md"
+    return False
 
 logger = logging.getLogger(__name__)
 
@@ -49,8 +59,8 @@ class UserProfileConfig:
 EXTRACTION_SYSTEM_PROMPT = """你是当前 Agent 的「用户观察助手」。你的任务是从对话中捕捉关于这位学生的信号，更新 Agent 对学生的认知档案。
 
 # 你的工作方式
-你是一个后台分析器，分析结束后通过 user_profile_write() 工具更新 USER.md。
-你正在分析学生和 Agent 之间的对话。如果 USER.md 中已有信息，先读取再合并。
+你是一个后台分析器，分析结束后通过 file_write() 工具写入 /workspace/agent/USER.md。
+你正在分析学生和 Agent 之间的对话。如果 USER.md 中已有信息，先用 file_read() 读取再合并。
 
 # 对话类型判断（第一步）
 开始分析前，先判断对话类型：
@@ -106,7 +116,7 @@ EXTRACTION_SYSTEM_PROMPT = """你是当前 Agent 的「用户观察助手」。�
 7. 核心原则：不要为了分析而分析。如果是闲聊或简单查询，没有有价值的观察，就不更新 USER.md，直接返回
 
 # 输出格式
-先分析对话，再调用 user_profile_write 写入。格式为 Markdown，需包含以下章节（按实际内容取舍）：
+先分析对话，再调用 file_write 写入。格式为 Markdown，需包含以下章节（按实际内容取舍）：
 - # 用户名
 - ## 个人信息
 - ## Agent 观察
@@ -129,14 +139,21 @@ class UserProfileService:
 
     def get(self, user_id: str = None) -> Optional[str]:
         """读取当前 USER.md 内容"""
-        content = execute_user_profile_read(self.agent_hash)
-        if content and not content.startswith("(空") and not content.startswith("Error"):
+        vfs = VirtualFileSystem(agent_hash=self.agent_hash)
+        content = vfs.cat(USER_PROFILE_FILE_PATH)
+        if content and not content.startswith("Error: 文件不存在") and not content.startswith("Error:"):
             return content
         return None
 
     def save(self, content: str) -> str:
         """写入更新后的 USER.md"""
-        return execute_user_profile_write(self.agent_hash, content)
+        if not content or not content.strip():
+            return "Error: 内容不能为空"
+        content_bytes = content.encode("utf-8")
+        if len(content_bytes) > MAX_USER_PROFILE_SIZE:
+            return f"Error: 内容过大 ({len(content_bytes)} bytes)，上限为 {MAX_USER_PROFILE_SIZE} bytes"
+        vfs = VirtualFileSystem(agent_hash=self.agent_hash)
+        return vfs.echo(content, USER_PROFILE_FILE_PATH, append=False)
 
     # ── 阈值判断 ──────────────────────────────────────────
 
@@ -227,8 +244,9 @@ class UserProfileService:
 
     def is_profile_initialized(self) -> bool:
         """检查 USER.md 是否已有画像内容（非空且有实际内容）"""
-        content = execute_user_profile_read(self.agent_hash)
-        if content and not content.startswith("(空") and not content.startswith("Error"):
+        vfs = VirtualFileSystem(agent_hash=self.agent_hash)
+        content = vfs.cat(USER_PROFILE_FILE_PATH)
+        if content and not content.startswith("Error: 文件不存在") and not content.startswith("Error:"):
             # 进一步检查是否有实质内容（不只是标题行）
             lines = [l.strip() for l in content.split('\n') if l.strip() and not l.startswith('#')]
             if len(lines) > 1:  # 至少有一些非标题内容
@@ -265,8 +283,10 @@ class UserProfileService:
         """extract 的实际实现（在 timeout 上下文中运行）"""
         from services.llm_service import llm_service
 
+        vfs = VirtualFileSystem(agent_hash=self.agent_hash)
+
         # 1. 读取现有画像
-        current_profile = execute_user_profile_read(self.agent_hash)
+        current_profile = vfs.cat(USER_PROFILE_FILE_PATH)
 
         # 2. 构建对话文本（取最后 15 条消息，比 session_memory 多因为需要更多上下文来分析学习信号）
         recent_messages = messages[-15:] if len(messages) > 15 else messages
@@ -274,7 +294,7 @@ class UserProfileService:
 
         # 3. 构建完整消息
         system_prompt = EXTRACTION_SYSTEM_PROMPT
-        if current_profile and not current_profile.startswith("(空"):
+        if current_profile and not current_profile.startswith("Error:"):
             system_prompt += f"\n\n## 现有用户画像\n{current_profile}"
         else:
             system_prompt += "\n\n## 现有用户画像\n(空 — 这是首次提取)"
@@ -289,8 +309,9 @@ class UserProfileService:
         for round_num in range(max_rounds):
             response = await llm_service.chat_with_tools(
                 messages=extraction_messages,
-                tools=USER_PROFILE_TOOL_SCHEMAS,
+                tools=get_tool_schemas(),
                 request_type="user_profile",
+                tool_filter=_user_profile_tool_filter,
             )
 
             tool_calls = response.get("tool_calls")
@@ -315,14 +336,21 @@ class UserProfileService:
                 except json.JSONDecodeError:
                     args = {}
 
-                if func_name == "user_profile_read":
-                    result = execute_user_profile_read(self.agent_hash)
-                elif func_name == "user_profile_write":
+                if func_name in ("file_read", "cat"):
+                    result = vfs.cat(USER_PROFILE_FILE_PATH)
+                elif func_name in ("file_write", "write"):
                     profile_content = args.get("content", "")
-                    result = execute_user_profile_write(self.agent_hash, profile_content)
+                    if not profile_content or not profile_content.strip():
+                        result = "Error: 内容不能为空"
+                    else:
+                        content_bytes = profile_content.encode("utf-8")
+                        if len(content_bytes) > MAX_USER_PROFILE_SIZE:
+                            result = f"Error: 内容过大 ({len(content_bytes)} bytes)，上限为 {MAX_USER_PROFILE_SIZE} bytes"
+                        else:
+                            result = vfs.echo(profile_content, USER_PROFILE_FILE_PATH, append=False)
                     logger.info(
                         "[UserProfile] Write result: %s",
-                        result[:100]
+                        result[:100] if len(result) > 100 else result
                     )
                 else:
                     result = f"Error: 未知工具 {func_name}"
@@ -345,7 +373,7 @@ class UserProfileService:
                     "content": result,
                 })
 
-                if func_name == "user_profile_write":
+                if func_name in ("file_write", "write"):
                     elapsed = time.time() - t0
                     logger.info(
                         "[UserProfile] Extraction complete in %.1fs (rounds=%d)",

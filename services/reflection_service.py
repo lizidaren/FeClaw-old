@@ -18,6 +18,11 @@ from services._format_conversation import format_conversation
 logger = logging.getLogger(__name__)
 
 
+def _reflection_tool_filter(name: str, args: dict) -> bool:
+    """Reflection 工具权限：只允许搜索"""
+    return name == "web_search"
+
+
 class ReflectionService:
     """对话事实核查服务"""
 
@@ -34,8 +39,8 @@ class ReflectionService:
         """
         全量会话记忆事实核查（带 web search 验证）。
 
-        通过 chat_json 让 LLM 先列出搜索查询，直接调用 SearchService 搜索，
-        再将结果反馈给 LLM，循环最多 3 轮，最终输出核查报告。
+        通过 chat_with_tools 让 LLM 调用 web_search 工具进行搜索验证，
+        循环最多 3 轮，最终输出核查报告。
 
         Args:
             messages: 全量对话消息（1-N）
@@ -45,6 +50,7 @@ class ReflectionService:
             {has_errors, short_desc, topic, detail, checked_clean}
         """
         from services.llm_service import llm_service
+        from services.tool_registry import get_tool_schemas
         from services.search_service import SearchService
 
         conversation_text = format_conversation(messages, user_label="学生", assistant_label="AI")
@@ -53,47 +59,65 @@ class ReflectionService:
         try:
             llm_messages = [{"role": "system", "content": system_prompt}]
 
-            # 最多 3 轮搜索 + 分析
-            max_rounds = 3
+            max_rounds = 4
             for round_num in range(max_rounds):
-                # 调用 LLM，要求 JSON 格式
-                response = await llm_service.chat_json(
+                response = await llm_service.chat_with_tools(
                     messages=llm_messages,
+                    tools=get_tool_schemas(),
                     request_type="reflection_check",
+                    tool_filter=_reflection_tool_filter,
                 )
 
+                tool_calls = response.get("tool_calls")
                 content = response.get("content", "")
-                if isinstance(content, dict):
-                    parsed = content
-                elif isinstance(content, str):
-                    parsed = ReflectionService._parse_json_response(content)
-                else:
+
+                if not tool_calls:
+                    # 无工具调用 → 最终输出，解析 JSON
                     parsed = {}
-
-                # 检查是否有需要搜索的查询
-                search_queries = parsed.get("search_queries", [])
-                if search_queries and isinstance(search_queries, list) and round_num < max_rounds - 1:
-                    # 执行搜索
-                    search_results = []
-                    for query in search_queries:
+                    if isinstance(content, dict):
+                        parsed = content
+                    elif isinstance(content, str):
                         try:
-                            result_text = await SearchService().search_qwen(str(query))
-                            search_results.append(f"## 搜索: {query}\n{result_text[:3000]}")
-                        except Exception as e:
-                            search_results.append(f"## 搜索: {query}\n搜索失败: {e}")
-
-                    # 把搜索结果反馈给 LLM
-                    search_results_text = "\n\n---\n\n".join(search_results)
-                    llm_messages.append({"role": "assistant", "content": json.dumps(parsed, ensure_ascii=False)})
-                    llm_messages.append({
-                        "role": "user",
-                        "content": f"以下是搜索结果：\n\n{search_results_text}\n\n请综合搜索结果，输出最终核查报告 JSON。"
-                    })
-                else:
-                    # 最终输出或无需搜索
+                            parsed = json.loads(content.strip())
+                        except json.JSONDecodeError:
+                            parsed = {}
                     return ReflectionService._normalize_check_result(parsed)
 
-            # 超过最大轮次
+                # 执行搜索工具调用
+                tool_results = []
+                for tc in tool_calls:
+                    func_name = tc.get("function", {}).get("name", "")
+                    args_str = tc.get("function", {}).get("arguments", "{}")
+
+                    try:
+                        args = json.loads(args_str)
+                    except json.JSONDecodeError:
+                        args = {}
+
+                    if func_name == "web_search":
+                        query = args.get("query", "")
+                        try:
+                            result_text = await SearchService().search_qwen(str(query))
+                            tool_results.append((tc, func_name, f"## 搜索: {query}\n{result_text[:3000]}"))
+                        except Exception as e:
+                            tool_results.append((tc, func_name, f"## 搜索: {query}\n搜索失败: {e}"))
+                    else:
+                        tool_results.append((tc, func_name, f"Error: 未知工具 {func_name}"))
+
+                # 添加 assistant 和 tool 消息
+                llm_messages.append({
+                    "role": "assistant",
+                    "content": content or None,
+                    "tool_calls": tool_calls,
+                })
+                for tc, func_name, result in tool_results:
+                    llm_messages.append({
+                        "role": "tool",
+                        "tool_call_id": tc.get("id", ""),
+                        "name": func_name,
+                        "content": result,
+                    })
+
             return ReflectionService._normalize_check_result({"has_errors": False})
 
         except Exception as e:
@@ -107,7 +131,7 @@ class ReflectionService:
             "你是一名严格的事实核查员。你的任务是对以下对话中 Agent 的回复进行事实核查。",
             "",
             "## 重要规则",
-            "- **必须搜索核实**：对于任何事实性陈述（日期、时间、地点、数字、公式、事件等），先列出 search_queries 进行搜索验证，再下结论",
+            "- **必须搜索核实**：对于任何事实性陈述（日期、时间、地点、数字、公式、事件等），先调用 web_search() 工具进行搜索验证，再下结论",
             "- **不要凭记忆判断**：即使你\u201c觉得\u201d某个答案不对，也必须搜索确认",
             "- **仅当搜索确认有误时才报告**：如果搜索结果与 Agent 回复一致，视为正确",
             "- 如果无法通过搜索获得明确结果，标记为\u201c无法确认\u201d，不报告为错误",
@@ -132,21 +156,14 @@ class ReflectionService:
             "",
             "## 核查流程",
             "1. 逐条阅读对话消息，提取 Agent 回复中的事实性陈述",
-            "2. 对每一个存疑的陈述，先列出 search_queries（搜索查询列表）",
+            "2. 对每一个存疑的陈述，调用 web_search() 工具进行搜索验证",
             "3. 系统会执行搜索并把结果返回给你",
-            "4. 收到搜索结果后，综合分析并输出最终核查报告",
+            "4. 综合分析搜索结果后，输出最终核查报告 JSON",
             "",
-            "## 第一轮输出格式（需要搜索时）",
-            "{",
-            '    "search_queries": ["查询1", "查询2", ...],',
-            '    "preliminary_notes": "需要验证的事项简述"',
-            "}",
-            "",
-            "## 最终输出格式（收到搜索结果后，或无需搜索时）",
+            "## 最终输出格式（完成所有搜索后，必须输出 JSON）",
             "如果发现错误：",
             "{",
             '    "has_errors": true,',
-            '    "search_queries": [],',
             '    "short_desc": "一针见血的简短描述，不超过50字",',
             '    "topic": "话题标签，如圆周运动",',
             '    "detail": "详细修正建议，包含搜索验证说明",',
@@ -156,7 +173,6 @@ class ReflectionService:
             "如果没有发现任何事实错误：",
             "{",
             '    "has_errors": false,',
-            '    "search_queries": [],',
             '    "short_desc": "",',
             '    "topic": "",',
             '    "detail": "",',
@@ -165,37 +181,6 @@ class ReflectionService:
         ])
 
         return "\n".join(prompt_parts)
-
-    @staticmethod
-    def _parse_json_response(text: str) -> dict:
-        """从 LLM 回复中提取 JSON"""
-        import re
-        text = text.strip()
-        try:
-            return json.loads(text)
-        except json.JSONDecodeError:
-            pass
-
-        m = re.search(r'```(?:json)?\s*({.*?})\s*```', text, re.DOTALL)
-        if m:
-            try:
-                return json.loads(m.group(1))
-            except json.JSONDecodeError:
-                pass
-
-        brace_start = text.find('{')
-        if brace_start >= 0:
-            depth = 0
-            for i in range(brace_start, len(text)):
-                if text[i] == '{': depth += 1
-                elif text[i] == '}': depth -= 1
-                if depth == 0:
-                    try:
-                        return json.loads(text[brace_start:i+1])
-                    except json.JSONDecodeError:
-                        break
-
-        return {}
 
     @staticmethod
     def _normalize_check_result(result: dict) -> dict:
