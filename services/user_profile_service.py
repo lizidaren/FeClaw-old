@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 # ── 阈值配置 ──────────────────────────────────────────────
 
 class UserProfileConfig:
-    MIN_MESSAGES_TO_INIT = 5               # 至少 N 轮对话后开始首次提取
+    MIN_MESSAGES_TO_INIT = 3               # 至少 N 轮对话后开始首次提取
     MIN_MESSAGES_BETWEEN_UPDATES = 8       # 每 N 轮新消息触发一次更新（比 SessionMemory 的 3 更稀疏）
     MIN_SECONDS_BETWEEN_UPDATES = 120      # 2 分钟冷却期，防止频繁更新
 

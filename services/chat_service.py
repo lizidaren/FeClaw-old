@@ -556,6 +556,35 @@ class ChatService:
             self.context.history = history
             logger.info(f"[ChatService] Loaded {len(history)} messages from WeChatMessage fallback")
     
+    def _inject_corrections(self, messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """注入未消费的 pending_correction 到最新 user prompt 末尾"""
+        from services.session_memory_service import SessionMemoryService
+        svc = SessionMemoryService(self.agent_hash)
+
+        if not svc.pending_correction or svc.pending_correction.get("consumed"):
+            return messages
+
+        corr = svc.pending_correction
+        msgs = list(messages)
+        for i in range(len(msgs) - 1, -1, -1):
+            if msgs[i].get("role") == "user":
+                ct = corr.get("topic", "").lower()
+                ui = msgs[i].get("content", "")
+                if isinstance(ui, str):
+                    ui_lower = ui.lower()
+                else:
+                    # 多模态消息，跳过
+                    continue
+                if ct in ui_lower or ui_lower in ct:
+                    msgs[i]["content"] = ui + f"\n\n[内部提醒] {corr['short_desc']}"
+                    corr["consumed"] = True
+                    logger.info(
+                        "[ChatService] Injected pending_correction: topic=%s",
+                        corr.get("topic")
+                    )
+                break
+        return msgs
+
     def _build_messages(
         self, 
         system_prompt: str, 
@@ -580,7 +609,8 @@ class ChatService:
             })
         else:
             messages.append({"role": "user", "content": user_input})
-        
+
+        messages = self._inject_corrections(messages)
         return messages
     
     async def _stream_ai_response(
@@ -791,10 +821,17 @@ class ChatService:
                 )
 
                 if not decision["should_extract"]:
-                    logger.debug(
-                        "[ChatService] User profile extraction skipped: %s",
-                        decision["reason"]
-                    )
+                    reason = decision.get("reason", "")
+                    if "消息不足" in reason:
+                        logger.debug(
+                            "[ChatService] User profile extraction skipped: %s",
+                            reason
+                        )
+                    else:
+                        logger.info(
+                            "[ChatService] User profile extraction skipped: %s",
+                            reason
+                        )
                     return
 
                 logger.info(

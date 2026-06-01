@@ -397,3 +397,115 @@ class ReflectionService:
             else:
                 lines.append(f"[{role}]: {content}")
         return "\n\n".join(lines)
+
+    # ── 会话记忆事实核查（供 SessionMemoryService 调用）────
+
+    async def check_session_memory(
+        self,
+        messages: list,
+        previous_correction: str = None,
+    ) -> dict:
+        """
+        全量会话记忆事实核查。
+
+        Args:
+            messages: 全量对话消息（1-N）
+            previous_correction: 上一轮修正提示文本（如果有）
+
+        Returns:
+            {
+                "has_errors": True/False,
+                "short_desc": "一针见血的简短描述，≤50字",
+                "topic": "话题标签，如'圆周运动'",
+                "detail": "详细修正建议",
+                "checked_clean": ["已确认修正的 topic"]
+            }
+        """
+        from services.llm_service import llm_service
+
+        prompt = self._build_check_prompt(messages, previous_correction)
+
+        try:
+            result = await llm_service.chat_json(
+                messages=[{"role": "user", "content": prompt}],
+                provider="deepseek",
+                request_type="reflection_check",
+            )
+            return self._normalize_check_result(result)
+        except Exception as e:
+            logger.error("[Reflection] check_session_memory failed: %s", e)
+            return {
+                "has_errors": False,
+                "short_desc": "",
+                "topic": "",
+                "detail": "",
+                "checked_clean": [],
+            }
+
+    def _build_check_prompt(
+        self,
+        messages: list,
+        previous_correction: str = None,
+    ) -> str:
+        """构建事实核查提示词"""
+        conversation_text = self._format_conversation(messages)
+
+        prompt_parts = [
+            "你正在对 Agent 的回复进行事实核查分析。",
+            "",
+            "## 本轮对话内容",
+            conversation_text,
+        ]
+
+        if previous_correction:
+            prompt_parts.extend([
+                "",
+                "## 前一轮修正提示",
+                f'系统之前给出过以下修正提示："{previous_correction}"',
+                "请确认：",
+                "a) 本轮对话中用户是否再次讨论了这个 topic？",
+                "b) 如果是，Agent 这次的回复是否已经修正了该问题？",
+                "c) 如果 Agent 仍然犯了同样的错误，请重新报告",
+                "d) 如果 Agent 已正确回答或本轮未涉及，则忽略",
+            ])
+
+        prompt_parts.extend([
+            "",
+            "## 核查要求",
+            "直接从对话消息中提取 Agent 回复，做简单事实核查（不需要外部搜索工具）。",
+            "Agent 的回复中如果有事实性错误才报告。",
+            "",
+            "## 输出格式",
+            "必须返回纯 JSON，不要有任何其他文本：",
+            "{",
+            '    "has_errors": true,',
+            '    "short_desc": "一针见血的简短描述，不超过50字",',
+            '    "topic": "话题标签，如圆周运动",',
+            '    "detail": "详细修正建议，供后续参考",',
+            '    "checked_clean": []',
+            "}",
+            "",
+            "如果没有发现任何事实错误：",
+            "{",
+            '    "has_errors": false,',
+            '    "short_desc": "",',
+            '    "topic": "",',
+            '    "detail": "",',
+            '    "checked_clean": []',
+            "}",
+        ])
+
+        return "\n".join(prompt_parts)
+
+    @staticmethod
+    def _normalize_check_result(result: dict) -> dict:
+        """规范化核查结果，确保字段完整"""
+        return {
+            "has_errors": bool(result.get("has_errors", False)),
+            "short_desc": str(result.get("short_desc", ""))[:100],
+            "topic": str(result.get("topic", "")),
+            "detail": str(result.get("detail", "")),
+            "checked_clean": result.get("checked_clean", [])
+            if isinstance(result.get("checked_clean"), list)
+            else [],
+        }

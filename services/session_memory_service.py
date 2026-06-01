@@ -90,6 +90,8 @@ class SessionMemoryService:
 
     def __init__(self, agent_hash: str):
         self.agent_hash = agent_hash
+        self._reflection_lock = asyncio.Lock()
+        self.pending_correction: Optional[Dict] = None  # {short_desc, topic, msg_count, consumed}
 
     # ── 阈值判断 ──────────────────────────────────────────
 
@@ -195,10 +197,11 @@ class SessionMemoryService:
             True if extraction succeeded, False otherwise
         """
         t0 = time.time()
+        success = False
 
         try:
             async with asyncio.timeout(60):
-                return await self._extract_impl(messages, t0)
+                success = await self._extract_impl(messages, t0)
         except asyncio.TimeoutError:
             elapsed = time.time() - t0
             logger.error("[SessionMemory] Extraction timeout after %.1fs", elapsed)
@@ -207,6 +210,11 @@ class SessionMemoryService:
             elapsed = time.time() - t0
             logger.error("[SessionMemory] Extraction failed in %.1fs: %s", elapsed, e, exc_info=True)
             return False
+
+        if success:
+            asyncio.create_task(self._run_reflection(messages))
+
+        return success
 
     async def _extract_impl(self, messages: List[Dict], t0: float) -> bool:
         """extract 的实际实现（在 timeout 上下文中运行）"""
@@ -336,6 +344,61 @@ class SessionMemoryService:
             else:
                 lines.append(f"[{role}]: {content}")
         return "\n\n".join(lines)
+
+    # ── Reflection 触发 ───────────────────────────────────
+
+    async def _run_reflection(self, messages: List[Dict]):
+        """在 Session Memory 提取成功后，异步触发 Reflection 事实核查"""
+        if self._reflection_lock.locked():
+            logger.debug("[SessionMemory] Reflection skipped: previous run still in progress")
+            return
+
+        async with self._reflection_lock:
+            try:
+                from services.reflection_service import ReflectionService
+
+                svc = ReflectionService(self.agent_hash)
+
+                # 传入旧 pending_correction 作为上下文
+                previous_correction = (
+                    self.pending_correction["short_desc"]
+                    if self.pending_correction else None
+                )
+                result = await svc.check_session_memory(messages, previous_correction)
+
+                current_count = len(messages)
+
+                # 覆盖策略：只有新结果消息更多才覆盖旧的 pending
+                if self.pending_correction and current_count <= self.pending_correction.get("msg_count", 0):
+                    logger.debug(
+                        "[SessionMemory] Reflection result discarded: "
+                        "current msg_count=%d <= pending msg_count=%d",
+                        current_count, self.pending_correction["msg_count"]
+                    )
+                    return
+
+                if result.get("has_errors"):
+                    self.pending_correction = {
+                        "short_desc": result["short_desc"],
+                        "topic": result["topic"],
+                        "msg_count": current_count,
+                        "consumed": False,
+                    }
+                    logger.info(
+                        "[SessionMemory] Reflection found error: topic=%s, short_desc=%s",
+                        result.get("topic"), result.get("short_desc")
+                    )
+                else:
+                    # 无错误 → 清除旧 pending（前一轮错误发现被推翻）
+                    if self.pending_correction:
+                        logger.info(
+                            "[SessionMemory] Reflection cleared previous pending_correction (topic=%s)",
+                            self.pending_correction.get("topic")
+                        )
+                    self.pending_correction = None
+
+            except Exception as e:
+                logger.error("[SessionMemory] Reflection error: %s", e, exc_info=True)
 
     # ── 蒸馏到长期记忆 ────────────────────────────────────
 
