@@ -125,6 +125,9 @@ class ChatService:
         self._session_memory_last_extract_idx: int = 0
         self._session_memory_tool_calls_since: int = 0
 
+        # Reflection 事实核查状态
+        self._pending_correction = None  # {short_desc, topic, msg_count, consumed}
+
         # User Profile 提取状态追踪
         self._user_profile_lock = asyncio.Lock()
         self._user_profile_initialized: bool = False
@@ -547,13 +550,10 @@ class ChatService:
     
     def _inject_corrections(self, messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """注入未消费的 pending_correction 到最新 user prompt 末尾"""
-        from services.session_memory_service import SessionMemoryService
-        svc = SessionMemoryService(self.agent_hash)
-
-        if not svc.pending_correction or svc.pending_correction.get("consumed"):
+        if not self._pending_correction or self._pending_correction.get("consumed"):
             return messages
 
-        corr = svc.pending_correction
+        corr = self._pending_correction
         msgs = list(messages)
         for i in range(len(msgs) - 1, -1, -1):
             if msgs[i].get("role") == "user":
@@ -562,8 +562,10 @@ class ChatService:
                 if isinstance(ui, str):
                     ui_lower = ui.lower()
                 else:
-                    # 多模态消息，跳过
                     continue
+                # 短 topic 守卫：topic 太短不匹配，避免 "力" 匹配 "努力了"
+                if len(ct) <= 2:
+                    break
                 if ct in ui_lower or ui_lower in ct:
                     msgs[i]["content"] = ui + f"\n\n[内部提醒] {corr['short_desc']}"
                     corr["consumed"] = True
@@ -779,6 +781,8 @@ class ChatService:
                     self._session_memory_tool_calls_since = 0
                     # 触发蒸馏检查
                     await svc.maybe_distill_to_longterm(self.context.history)
+                    # 触发 Reflection 事实核查
+                    asyncio.create_task(self._run_reflection(self.context.history))
                     logger.info("[ChatService] Session memory extraction completed successfully")
                 else:
                     self._session_memory_tool_calls_since = 0
@@ -787,6 +791,55 @@ class ChatService:
             except Exception as e:
                 self._session_memory_tool_calls_since = 0
                 logger.error("[ChatService] Session memory extraction error: %s", e, exc_info=True)
+
+    async def _run_reflection(self, messages):
+        """在 Session Memory 提取成功后，异步触发 Reflection 事实核查"""
+        try:
+            from services.reflection_service import ReflectionService
+
+            previous_correction = (
+                self._pending_correction["short_desc"]
+                if self._pending_correction else None
+            )
+            result = await ReflectionService.check_session_memory(messages, previous_correction)
+
+            current_count = len(messages)
+
+            # 覆盖策略：只有新结果消息更多才覆盖旧的 pending
+            if self._pending_correction and current_count <= self._pending_correction.get("msg_count", 0):
+                logger.debug(
+                    "[ChatService] Reflection result discarded: "
+                    "current msg_count=%d <= pending msg_count=%d",
+                    current_count, self._pending_correction["msg_count"]
+                )
+                return
+
+            logger.info(
+                "[ChatService] Reflection result: %s",
+                json.dumps({k: v for k, v in result.items() if k != "detail"}, ensure_ascii=False)
+            )
+
+            if result.get("has_errors"):
+                self._pending_correction = {
+                    "short_desc": result["short_desc"],
+                    "topic": result["topic"],
+                    "msg_count": current_count,
+                    "consumed": False,
+                }
+                logger.info(
+                    "[ChatService] Reflection found error: topic=%s, short_desc=%s",
+                    result.get("topic"), result.get("short_desc")
+                )
+            else:
+                if self._pending_correction:
+                    logger.info(
+                        "[ChatService] Reflection cleared previous pending_correction (topic=%s)",
+                        self._pending_correction.get("topic")
+                    )
+                self._pending_correction = None
+
+        except Exception as e:
+            logger.error("[ChatService] Reflection error: %s", e, exc_info=True)
 
     async def _maybe_extract_user_profile(self):
         """后置钩子：用户画像提取（非阻塞，后台执行）"""

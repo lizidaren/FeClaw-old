@@ -18,6 +18,7 @@ import time
 from typing import List, Dict, Optional, Any
 
 from config import settings
+from services._format_conversation import format_conversation
 from services.user_profile_tools import (
     USER_PROFILE_TOOL_SCHEMAS,
     USER_PROFILE_FILE_PATH,
@@ -38,7 +39,7 @@ class UserProfileConfig:
     # 特殊激活关键词（检测到立即触发）
     STRONG_SIGNAL_KEYWORDS = {
         "learning": ["听不懂", "明白了", "终于懂了", "还是不会", "做对了"],
-        "interest": ["我最喜欢", "我对…感兴趣", "我想学"],
+        "interest": ["我最喜欢", "我对...感兴趣", "我想学"],
         "info": ["我是", "我选了", "我今年"],
     }
 
@@ -269,7 +270,7 @@ class UserProfileService:
 
         # 2. 构建对话文本（取最后 15 条消息，比 session_memory 多因为需要更多上下文来分析学习信号）
         recent_messages = messages[-15:] if len(messages) > 15 else messages
-        conversation_text = self._format_conversation(recent_messages)
+        conversation_text = format_conversation(recent_messages, user_label="用户", assistant_label="助手")
 
         # 3. 构建完整消息
         system_prompt = EXTRACTION_SYSTEM_PROMPT
@@ -355,36 +356,6 @@ class UserProfileService:
         elapsed = time.time() - t0
         logger.info("[UserProfile] Extraction finished in %.1fs (no write performed)", elapsed)
         return False
-
-    @staticmethod
-    def _format_conversation(messages: List[Dict]) -> str:
-        """将消息列表格式化为可读对话文本"""
-        lines = []
-        for msg in messages:
-            role = msg.get("role", "unknown")
-            content = msg.get("content", "")
-            if not isinstance(content, str):
-                if isinstance(content, list):
-                    text_parts = [
-                        item.get("text", "") for item in content
-                        if isinstance(item, dict) and item.get("type") == "text"
-                    ]
-                    content = " ".join(text_parts)
-                else:
-                    content = str(content)
-
-            if role == "user":
-                lines.append(f"用户: {content}")
-            elif role == "assistant":
-                if len(content) > 1000:
-                    content = content[:1000] + "...(截断)"
-                lines.append(f"助手: {content}")
-            elif role == "tool":
-                preview = content[:200] + "..." if len(content) > 200 else content
-                lines.append(f"[工具结果]: {preview}")
-            else:
-                lines.append(f"[{role}]: {content}")
-        return "\n\n".join(lines)
 
     # ── SR 注入 ───────────────────────────────────────────
 

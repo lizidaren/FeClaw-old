@@ -11,9 +11,10 @@ import asyncio
 import json
 import logging
 import time
-from typing import List, Dict, Optional, Any
+from typing import List, Dict, Any
 
 from config import settings
+from services._format_conversation import format_conversation
 from services.session_memory_tools import (
     SESSION_MEMORY_TOOL_SCHEMAS,
     SESSION_MEMORY_FILE_PATH,
@@ -90,8 +91,6 @@ class SessionMemoryService:
 
     def __init__(self, agent_hash: str):
         self.agent_hash = agent_hash
-        self._reflection_lock = asyncio.Lock()
-        self.pending_correction: Optional[Dict] = None  # {short_desc, topic, msg_count, consumed}
 
     # ── 阈值判断 ──────────────────────────────────────────
 
@@ -194,9 +193,6 @@ class SessionMemoryService:
             logger.error("[SessionMemory] Extraction failed in %.1fs: %s", elapsed, e, exc_info=True)
             return False
 
-        if success:
-            asyncio.create_task(self._run_reflection(messages))
-
         return success
 
     async def _extract_impl(self, messages: List[Dict], t0: float) -> bool:
@@ -208,7 +204,7 @@ class SessionMemoryService:
 
         # 2. 构建对话文本（取最后 10 条消息）
         recent_messages = messages[-10:] if len(messages) > 10 else messages
-        conversation_text = self._format_conversation(recent_messages)
+        conversation_text = format_conversation(recent_messages, user_label="用户", assistant_label="助手")
 
         # 3. 构建完整消息
         system_prompt = EXTRACTION_SYSTEM_PROMPT
@@ -294,100 +290,6 @@ class SessionMemoryService:
         elapsed = time.time() - t0
         logger.warning("[SessionMemory] Extraction did not complete successfully in %.1fs", elapsed)
         return False
-
-    @staticmethod
-    def _format_conversation(messages: List[Dict]) -> str:
-        """将消息列表格式化为可读对话文本"""
-        lines = []
-        for msg in messages:
-            role = msg.get("role", "unknown")
-            content = msg.get("content", "")
-            if not isinstance(content, str):
-                # 多模态消息，提取文本部分
-                if isinstance(content, list):
-                    text_parts = [
-                        item.get("text", "") for item in content
-                        if isinstance(item, dict) and item.get("type") == "text"
-                    ]
-                    content = " ".join(text_parts)
-                else:
-                    content = str(content)
-
-            if role == "user":
-                lines.append(f"用户: {content}")
-            elif role == "assistant":
-                # 截断过长的助手消息
-                if len(content) > 1000:
-                    content = content[:1000] + "...(截断)"
-                lines.append(f"助手: {content}")
-            elif role == "tool":
-                # 跳过工具结果，减少 prompt 开销
-                preview = content[:200] + "..." if len(content) > 200 else content
-                lines.append(f"[工具结果]: {preview}")
-            else:
-                lines.append(f"[{role}]: {content}")
-        return "\n\n".join(lines)
-
-    # ── Reflection 触发 ───────────────────────────────────
-
-    async def _run_reflection(self, messages: List[Dict]):
-        """在 Session Memory 提取成功后，异步触发 Reflection 事实核查"""
-        if self._reflection_lock.locked():
-            logger.debug("[SessionMemory] Reflection skipped: previous run still in progress")
-            return
-
-        async with self._reflection_lock:
-            try:
-                from services.reflection_service import ReflectionService
-
-                svc = ReflectionService(self.agent_hash)
-
-                # 传入旧 pending_correction 作为上下文
-                previous_correction = (
-                    self.pending_correction["short_desc"]
-                    if self.pending_correction else None
-                )
-                result = await svc.check_session_memory(messages, previous_correction)
-
-                current_count = len(messages)
-
-                # 覆盖策略：只有新结果消息更多才覆盖旧的 pending
-                if self.pending_correction and current_count <= self.pending_correction.get("msg_count", 0):
-                    logger.debug(
-                        "[SessionMemory] Reflection result discarded: "
-                        "current msg_count=%d <= pending msg_count=%d",
-                        current_count, self.pending_correction["msg_count"]
-                    )
-                    return
-
-                # 日志完整结果（调试用）
-                logger.info(
-                    "[SessionMemory] Reflection result: %s",
-                    json.dumps({k: v for k, v in result.items() if k != "detail"}, ensure_ascii=False)
-                )
-
-                if result.get("has_errors"):
-                    self.pending_correction = {
-                        "short_desc": result["short_desc"],
-                        "topic": result["topic"],
-                        "msg_count": current_count,
-                        "consumed": False,
-                    }
-                    logger.info(
-                        "[SessionMemory] Reflection found error: topic=%s, short_desc=%s",
-                        result.get("topic"), result.get("short_desc")
-                    )
-                else:
-                    # 无错误 → 清除旧 pending（前一轮错误发现被推翻）
-                    if self.pending_correction:
-                        logger.info(
-                            "[SessionMemory] Reflection cleared previous pending_correction (topic=%s)",
-                            self.pending_correction.get("topic")
-                        )
-                    self.pending_correction = None
-
-            except Exception as e:
-                logger.error("[SessionMemory] Reflection error: %s", e, exc_info=True)
 
     # ── 蒸馏到长期记忆 ────────────────────────────────────
 
