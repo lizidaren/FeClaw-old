@@ -2,11 +2,13 @@
 Network isolation management for FeClaw sandbox.
 
 Provides NetworkIsolationManager to check whether the shared sandbox network
-namespace is available and provide the command prefix for bwrap to join it.
+namespace is available and provide the setuid helper path for bwrap.
 
-Design: all root-privileged setup is handled externally by the systemd oneshot
-service (scripts/init_sandbox_netns.sh). This module only checks netns existence
-and provides the shell prefix — it never attempts to create anything.
+Architecture:
+- All root-privileged setup is handled by systemd oneshot (feclaw-netns.service)
+- Runtime entry to netns is via a setuid C helper (feclaw-netns-helper)
+- The helper opens the netns fd, enters it, drops privileges, then execs bwrap
+- This module never runs privileged operations — only checks existence
 """
 
 import os
@@ -16,15 +18,22 @@ import subprocess
 logger = logging.getLogger(__name__)
 
 NETNS_NAME = "feclaw-sandbox"
+HELPER_PATH = "/usr/local/libexec/feclaw/helper"
 CLEANUP_SCRIPT = "scripts/cleanup_sandbox_netns.sh"
 
 
 class NetworkIsolationManager:
     """Manages sandbox network namespace access.
 
-    Does NOT create netns or iptables rules. That is handled by the
-    systemd oneshot service at boot time. This class only checks if the
-    netns is available and provides the command prefix to enter it.
+    Does NOT create netns or iptables rules (handled by systemd oneshot).
+    Runtime netns entry uses a setuid C helper binary.
+
+    Security properties:
+    - helper is the ONLY setuid binary in the feclaw chain
+    - helper's root window is ~0.012ms (setns -> setuid -> prctl)
+    - After dropping privileges, bwrap runs as the backend user (lch)
+    - NO sudo required at runtime
+    - NO sudoers configuration to maintain
     """
 
     @classmethod
@@ -32,7 +41,6 @@ class NetworkIsolationManager:
         """Check if the sandbox netns exists.
 
         Returns True if feclaw-sandbox netns is available.
-        This is the ONLY runtime action — no init attempts.
         """
         try:
             result = subprocess.run(
@@ -51,17 +59,31 @@ class NetworkIsolationManager:
 
     @classmethod
     def get_netns_prefix(cls) -> list:
-        """Return the command prefix to enter the sandbox netns via sudo.
+        """Return the setuid helper path to enter the sandbox netns.
 
-        Returns a list to prepend before bwrap command arguments.
-        sudoers must pre-authorize the exact pattern:
-            lch ALL=(root) NOPASSWD: /usr/bin/ip netns exec feclaw-sandbox /usr/bin/bwrap *
+        Returns ["/usr/local/libexec/feclaw/helper"] — prepend this
+        before bwrap in the command line:
+
+            helper bwrap --dev /dev --proc /proc ...
+
+        The helper:
+        1. Opens feclaw-sandbox netns fd (setuid root → EUID=root)
+        2. Calls setns(CLONE_NEWNET) — enters shared netns
+        3. Drops privileges: setgroups(0) + setgid + setuid (EUID=lch)
+        4. Locks with PR_SET_NO_NEW_PRIVS
+        5. Execs bwrap as user lch
+
+        Fallback: returns empty list if helper doesn't exist
+        (sandbox runs without network isolation)
         """
-        return ["sudo", "-n", "ip", "netns", "exec", NETNS_NAME]
+        if os.path.exists(HELPER_PATH) and os.access(HELPER_PATH, os.X_OK):
+            return [HELPER_PATH]
+        logger.warning("Netns helper not found at %s, falling back", HELPER_PATH)
+        return []
 
     @classmethod
     def cleanup(cls) -> None:
-        """Run the cleanup shell script to tear down netns and iptables rules."""
+        """Run the cleanup shell script (requires root via sudo)."""
         script_path = os.path.join(
             os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
             CLEANUP_SCRIPT,

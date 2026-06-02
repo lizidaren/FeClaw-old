@@ -118,6 +118,8 @@ echo "【Test 8: bwrap 内部测试】（模拟生产执行路径）"
 ip netns exec feclaw-sandbox bwrap --dev /dev --proc /proc --tmpfs /tmp \
   --ro-bind /usr /usr --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 \
   --ro-bind /etc/ssl /etc/ssl --ro-bind-try /etc/resolv.conf /etc/resolv.conf \
+  --ro-bind-try /usr/local /usr/local --ro-bind-try /usr/local/bin /usr/local/bin \
+  --ro-bind-try /etc/alternatives /etc/alternatives \
   --ro-bind-try /usr/share/zoneinfo /usr/share/zoneinfo \
   --setenv HOME /tmp --setenv PYTHONDONTWRITEBYTECODE 1 \
   python3 -c "
