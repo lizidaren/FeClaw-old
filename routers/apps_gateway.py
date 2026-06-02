@@ -88,6 +88,58 @@ class AiRequest(BaseModel):
     word: str = ""
 
 
+@router.get("/apps")
+@router.get("/apps/")
+async def list_apps_page(request: Request):
+    """App 列表页"""
+    agent_hash = _get_agent_hash(request)
+    if not agent_hash:
+        from fastapi.responses import HTMLResponse
+        html = "<html><body><h1>Apps</h1><p>请在 Agent 子域名下访问此页面。</p></body></html>"
+        return HTMLResponse(html)
+
+    apps = list_registered_apps(agent_hash)
+
+    # 构建简单的列表 HTML
+    cards_html = ""
+    for app_id in apps:
+        config = get_app_config(agent_hash, app_id)
+        desc = config.get("description", "") if config else ""
+        app_url = f"/apps/{app_id}/"
+        cards_html += f"""
+        <a href="{app_url}" class="app-card">
+            <h3>{app_id}</h3>
+            <p>{desc}</p>
+            <span class="url">{agent_hash}.feclaw.lizidaren.cn/apps/{app_id}/</span>
+        </a>"""
+
+    if not cards_html:
+        cards_html = '<p class="empty">暂无已注册的 App。</p>'
+
+    html = f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Apps - {agent_hash}</title>
+<style>
+*{{margin:0;padding:0;box-sizing:border-box}}
+body{{font-family:-apple-system,sans-serif;background:#f0f2f5;color:#1a1a2e;padding:24px;max-width:900px;margin:auto}}
+h1{{font-size:1.6rem;margin-bottom:8px}}
+.sub{{color:#666;margin-bottom:24px}}
+.app-card{{display:block;background:#fff;border-radius:12px;padding:20px;margin-bottom:12px;
+  text-decoration:none;color:inherit;transition:box-shadow .2s;border:1px solid #e5e7eb}}
+.app-card:hover{{box-shadow:0 4px 12px rgba(0,0,0,.1)}}
+.app-card h3{{font-size:1.2rem;margin-bottom:4px;color:#2563eb}}
+.app-card p{{color:#555;font-size:.9rem;margin-bottom:8px}}
+.app-card .url{{color:#888;font-size:.8rem;font-family:monospace}}
+.empty{{color:#999;text-align:center;padding:40px}}
+</style></head><body>
+<h1>📱 {agent_hash} Apps</h1>
+<p class="sub">Agent 自部署的 Web 应用</p>
+{cards_html}
+</body></html>"""
+    return HTMLResponse(html)
+
+
 @router.get("/apps/{app_id}")
 @router.get("/apps/{app_id}/")
 async def get_app_home(app_id: str, request: Request):
