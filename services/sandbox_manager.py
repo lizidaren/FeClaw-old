@@ -37,6 +37,7 @@ from .sandbox.base import (
     VFSBootstrap,
     _check_fuse_cached,
 )
+from .network_isolation import NetworkIsolationManager
 
 logger = logging.getLogger(__name__)
 
@@ -417,9 +418,13 @@ class SandboxManager:
             pass
 
     def _build_bwrap_bash_command(self, script_path: str, timeout: int) -> List[str]:
-        """构建用于执行 bash 脚本的 bubblewrap 命令"""
+        """构建用于执行 bash 脚本的 bubblewrap 命令（含 netns 网络隔离）"""
         opts = self._build_bwrap_base_opts(script_path)
-        return opts + ["/bin/bash", script_path]
+
+        if NetworkIsolationManager.check():
+            return NetworkIsolationManager.get_netns_prefix() + opts + ["/bin/bash", script_path]
+        else:
+            return opts + ["/bin/bash", script_path]
 
     # ========================================================================
     # 友好错误转译
@@ -508,6 +513,8 @@ class SandboxManager:
     def _execute_with_bwrap(self, code: str, timeout: int,
                             sandbox_id: str) -> ExecResult:
         """通过 bubblewrap 安全执行"""
+        if not NetworkIsolationManager.check():
+            logger.warning("Netns not available, falling back to --share-net")
         try:
             # 写入临时脚本
             script_path = f"/tmp/sandbox_exec_{sandbox_id}.py"
@@ -606,7 +613,7 @@ class SandboxManager:
 
         opts = [
             "bwrap", "--unshare-pid", "--unshare-ipc", "--unshare-uts",
-            "--unshare-cgroup", "--share-net",
+            "--unshare-cgroup",
             "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
             # 系统二进制（标准路径，非递归 bind-mount 覆盖不到子挂载点如 /usr/local）
             "--ro-bind", "/usr", "/usr",
@@ -657,10 +664,16 @@ class SandboxManager:
         return opts
 
     def _build_bwrap_command(self, script_path: str, timeout: int) -> List[str]:
-        """构建 bubblewrap 隔离命令"""
+        """构建 bubblewrap 隔离命令（含 netns 网络隔离）"""
         python_bin = os.path.realpath(shutil.which("python3") or "/usr/local/bin/python3.12")
         opts = self._build_bwrap_base_opts(script_path)
-        return opts + [python_bin, script_path]
+
+        if NetworkIsolationManager.check():
+            # 加入共享 sandbox netns：sudo ip netns exec feclaw-sandbox bwrap ...
+            return NetworkIsolationManager.get_netns_prefix() + opts + [python_bin, script_path]
+        else:
+            # 回退：netns 不可用时，bwrap 默认继承宿主机 netns (--share-net)
+            return opts + [python_bin, script_path]
 
     def _make_preexec_fn(self):
         """创建 preexec_fn：资源限制 + no_new_privs + cap_eff_drop + seccomp"""
