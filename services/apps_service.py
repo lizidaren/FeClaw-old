@@ -12,6 +12,9 @@ Agent 通过 route_register 注册路由端点，将 Web 应用部署到 `https:
 import json
 import logging
 import os
+import time
+import asyncio
+from collections import defaultdict
 from typing import Optional, Dict, Any, List
 
 from services.virtual_filesystem import VirtualFileSystem
@@ -30,6 +33,22 @@ MAX_FILE_SIZE = 10 * 1024 * 1024  # 10MB
 # ── 路由注册（内存索引，重启后由 route_register 重建）──
 
 _registered_apps: Dict[str, Dict] = {}  # {agent_hash: {app_id: config}}
+_registered_apps_lock = asyncio.Lock()
+
+# ── 简单令牌桶限速 ──────────────────────────────────────
+
+_rate_limit_buckets: Dict[str, list] = defaultdict(list)
+
+
+def check_rate_limit(agent_hash: str, max_reqs: int = 30, window: int = 60) -> bool:
+    """每 agent 每窗口最多 max_reqs 次请求"""
+    now = time.time()
+    bucket = _rate_limit_buckets[agent_hash]
+    bucket[:] = [t for t in bucket if now - t < window]
+    if len(bucket) >= max_reqs:
+        return False
+    bucket.append(now)
+    return True
 
 
 # ── 核心函数 ────────────────────────────────────────────
@@ -60,26 +79,57 @@ def get_app_config(agent_hash: str, app_id: str) -> Optional[Dict]:
     return None
 
 
-def register_app(agent_hash: str, app_id: str) -> Optional[Dict]:
-    """注册 App"""
-    apps = _registered_apps.setdefault(agent_hash, {})
-    if len(apps) >= MAX_APPS_PER_AGENT:
-        return None
+async def register_app(agent_hash: str, app_id: str) -> Optional[Dict]:
+    """注册 App（异步，带锁）"""
+    async with _registered_apps_lock:
+        apps = _registered_apps.setdefault(agent_hash, {})
+        if len(apps) >= MAX_APPS_PER_AGENT:
+            return None
 
     config = get_app_config(agent_hash, app_id)
     if not config:
         return None
 
-    _registered_apps[agent_hash][app_id] = config
+    async with _registered_apps_lock:
+        _registered_apps[agent_hash][app_id] = config
     return config
 
 
-def unregister_app(agent_hash: str, app_id: str) -> bool:
-    """注销 App"""
-    apps = _registered_apps.get(agent_hash)
-    if apps and app_id in apps:
-        del apps[app_id]
-        return True
+def register_app_sync(agent_hash: str, app_id: str) -> Optional[Dict]:
+    """同步注册 App（供工具调用）"""
+    import asyncio
+    try:
+        loop = asyncio.get_event_loop()
+        if loop.is_running():
+            return asyncio.run_coroutine_threadsafe(
+                register_app(agent_hash, app_id), loop
+            ).result()
+    except RuntimeError:
+        pass
+    return None
+
+
+async def unregister_app(agent_hash: str, app_id: str) -> bool:
+    """注销 App（异步，带锁）"""
+    async with _registered_apps_lock:
+        apps = _registered_apps.get(agent_hash)
+        if apps and app_id in apps:
+            del apps[app_id]
+            return True
+    return False
+
+
+def unregister_app_sync(agent_hash: str, app_id: str) -> bool:
+    """同步注销 App（供工具调用）"""
+    import asyncio
+    try:
+        loop = asyncio.get_event_loop()
+        if loop.is_running():
+            return asyncio.run_coroutine_threadsafe(
+                unregister_app(agent_hash, app_id), loop
+            ).result()
+    except RuntimeError:
+        pass
     return False
 
 
@@ -152,37 +202,43 @@ async def handle_ai(agent_hash: str, app_id: str, body: Dict, route_config: Dict
     ]
 
     max_rounds = max_turns
-    for round_num in range(max_rounds):
-        response = await llm_service.chat_with_tools(
-            messages=messages,
-            tools=get_tool_schemas(),
-            request_type=f"app_{app_id}",
-            tool_filter=route_tool_filter,
-        )
+    try:
+        async with asyncio.timeout(timeout):
+            for round_num in range(max_rounds):
+                response = await llm_service.chat_with_tools(
+                    messages=messages,
+                    tools=get_tool_schemas(),
+                    request_type=f"app_{app_id}",
+                    tool_filter=route_tool_filter,
+                )
 
-        tool_calls = response.get("tool_calls")
-        content = response.get("content", "")
+                tool_calls = response.get("tool_calls")
+                content = response.get("content", "")
 
-        if not tool_calls:
-            break
+                if not tool_calls:
+                    break
 
-        # 执行工具
-        for tc in tool_calls:
-            func_name = tc["function"]["name"]
-            try:
-                args = json.loads(tc["function"]["arguments"])
-            except (json.JSONDecodeError, KeyError):
-                args = {}
+                # 执行工具
+                for tc in tool_calls:
+                    func_name = tc["function"]["name"]
+                    try:
+                        args = json.loads(tc["function"]["arguments"])
+                    except (json.JSONDecodeError, KeyError):
+                        args = {}
 
-            from services.search_service import SearchService
-            if func_name == "web_search":
-                query = args.get("query", prompt)
-                result = await SearchService().search_qwen(query)
-            else:
-                result = f"Error: 不允许使用 {func_name}"
+                    from services.search_service import SearchService
+                    if func_name == "web_search":
+                        query = args.get("query", prompt)
+                        result = await SearchService().search_qwen(query)
+                    else:
+                        result = f"Error: 不允许使用 {func_name}"
 
-            messages.append({"role": "assistant", "content": None, "tool_calls": [tc]})
-            messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": str(result)[:3000]})
+                    messages.append({"role": "assistant", "content": None, "tool_calls": [tc]})
+                    messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": str(result)[:3000]})
+
+    except asyncio.TimeoutError:
+        logger.warning("[Apps] AI handler timeout: app=%s", app_id)
+        return {"error": "AI endpoint timeout", "timeout": timeout}, 504
 
     # 尝试解析 JSON
     result_dict = {}

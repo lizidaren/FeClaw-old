@@ -49,7 +49,7 @@ async def api_register_app(body: RegisterRequest, request: Request):
         raise HTTPException(status_code=400, detail="Invalid agent hash")
 
     from services.apps_service import register_app
-    result = register_app(agent_hash, body.app_id)
+    result = await register_app(agent_hash, body.app_id)  # async now
     if not result:
         raise HTTPException(status_code=400, detail=f"Failed to register app: {body.app_id}")
 
@@ -64,7 +64,7 @@ async def api_unregister_app(app_id: str, request: Request):
         raise HTTPException(status_code=400, detail="Invalid agent hash")
 
     from services.apps_service import unregister_app
-    if unregister_app(agent_hash, app_id):
+    if await unregister_app(agent_hash, app_id):  # async now
         return {"status": "unregistered", "app_id": app_id}
     raise HTTPException(status_code=404, detail=f"App not found: {app_id}")
 
@@ -215,6 +215,12 @@ async def _route_request(app_id: str, path: str, request: Request, body: Optiona
 
     # 分派到对应处理器
     route_type = matched_route.get("type", "static")
+
+    # AI 和 code 端点限速
+    if route_type in ("ai", "code"):
+        from services.apps_service import check_rate_limit
+        if not check_rate_limit(agent_hash):
+            raise HTTPException(status_code=429, detail="Rate limit exceeded (30 req/min)")
 
     if route_type == "static":
         file_path = matched_route.get("file", "index.html")

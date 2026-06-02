@@ -27,8 +27,8 @@ class RouteToolsMixin(AgentToolsServiceBase):
         Returns:
             注册结果的文字描述
         """
-        from services.apps_service import register_app
-        result = register_app(self.agent_hash, app_id)
+        from services.apps_service import register_app_sync
+        result = register_app_sync(self.agent_hash, app_id)
         if result:
             return f"✅ App '{app_id}' 已注册。可访问 https://{self.agent_hash}.feclaw.lizidaren.cn/apps/{app_id}/"
         return f"❌ 注册失败：{app_id}（未找到 routes.json 或已达上限）"
@@ -44,8 +44,8 @@ class RouteToolsMixin(AgentToolsServiceBase):
         Returns:
             注销结果的文字描述
         """
-        from services.apps_service import unregister_app
-        if unregister_app(self.agent_hash, app_id):
+        from services.apps_service import unregister_app_sync
+        if unregister_app_sync(self.agent_hash, app_id):
             return f"✅ App '{app_id}' 已注销。文件保留在 /workspace/apps/{app_id}/"
         return f"❌ 未找到 App '{app_id}'"
 
