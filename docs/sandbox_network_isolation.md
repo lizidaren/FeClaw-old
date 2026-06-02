@@ -93,43 +93,73 @@ FeClaw 的 `SandboxManager` 使用 bwrap 执行不可信代码（App 系统的 c
 
 ### 3.2 组件
 
-| 组件 | 职责 |
-|:----|:-----|
-| `NetworkIsolationManager` | netns 生命周期管理、veth 创建、iptables 配置 |
-| `SandboxManager`（修改） | bwrap 加入共享 netns，替换 `--share-net` |
-| `gateway` 启动脚本 | 初始化 netns（系统启动/FecLaw 启动时） |
+| 组件 | 职责 | 权限 |
+|:----|:-----|:----|
+| `init_sandbox_netns.sh`（oneshot） | 创建 netns、veth、iptables | root（systemd 启动时执行一次） |
+| `NetworkIsolationManager` | 检查 netns 可用性、提供 `sudo -n + netns` 前缀 | 无特权（仅检查与返回命令前缀） |
+| `SandboxManager`（修改） | 通过 `sudo -n` 加入共享 netns | 用户态（sudoers 精确限制） |
+| `sudoers` 策略文件 | 限制后端仅可 `ip netns exec feclaw-sandbox bwrap` | 无需修改后端 |
 
-### 3.3 数据流
+### 3.3 权限分离架构
 
-```
-FeClaw 启动
-    ↓
-NetworkIsolationManager.init()
-    ├── 创建 netns feclaw-sandbox（如已有则跳过）
-    ├── 创建 veth pair (feclaw-host <-> feclaw-sbx)
-    ├── feclaw-sbx 移入 feclaw-sandbox netns
-    ├── 配置 IP: 10.200.0.1 (host端) / 10.200.0.2 (sandbox端)
-    ├── 设置默认路由：sandbox netns 默认网关 → 10.200.0.1
-    ├── 启用 ip_forward
-    ├── iptables -t nat MASQUERADE（公网 SNAT）
-    ├── iptables FORWARD DROP 私网地址段
-    └── 记录已存在，标记状态可用
+后端（用户 `lch`）**永不以 root 运行**。特权操作通过两个机制隔离：
 
-SandboxManager._execute_with_bwrap()
-    ↓
-    ├── 调用 NetworkIsolationManager.get_netns_fd()
-    ├── 构建 bwrap 命令（不传 --unshare-net，继承共享 netns）
-    └── 沙箱进程在 feclaw-sandbox 中运行
+**启动时（root）**：systemd oneshot 单元 `feclaw-netns.service`，启动时执行一次：
 
-    沙箱代码调用 socket.connect()
-    ↓
-    ┌── 目标 ∈ 私网 ──→ iptables DROP ──→ connection refused
-    └── 目标 ∈ 公网 ──→ MASQUERADE ──→ eth0 正常通信
+```ini
+[Unit]
+Description=FeClaw sandbox network namespace setup
+Before=feclaw-backend.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/init-sandbox-netns.sh
+RemainAfterExit=yes
 ```
 
----
+**运行时（普通用户）**：通过 `/etc/sudoers.d/feclaw-sandbox` 精确放行一条命令模式：
 
-## 4. 网络隔离实现
+```
+# /etc/sudoers.d/feclaw-sandbox
+# 仅允许后端以 root 执行 ip netns exec feclaw-sandbox bwrap ...
+lch ALL=(root) NOPASSWD: /usr/bin/ip netns exec feclaw-sandbox /usr/bin/bwrap *
+```
+
+SandboxManager 调用时：
+```python
+# 仅此一条 sudo 调用，命令路径写死
+cmd = ["sudo", "-n", "ip", "netns", "exec", "feclaw-sandbox",
+       "bwrap"] + opts + [python_bin, script_path]
+subprocess.run(cmd, ...)
+```
+
+**安全边界分析**：
+
+| 攻击者位置 | 尝试行为 | 能否突破 |
+|:----------|:--------|:--------|
+| 沙箱代码 | 执行 `sudo` | ❌ bwrap seccomp 拦截 execve 非白名单命令 |
+| 沙箱代码 | 直接调用 `ip` 命令 | ❌ PATH 受限，bwrap 无 `/usr/sbin/ip` |
+| 沙箱代码 | 写 `/etc/sudoers` | ❌ 只读绑定 + seccomp `unlinkat` 拦截 |
+| 后端被控 | 滥发任意 `sudo` 命令 | 🟡 `sudoers` 精确限制仅匹配 `/usr/bin/ip netns exec feclaw-sandbox /usr/bin/bwrap *`，其他命令拒绝 |
+| 后端被控 | 构造 `bwrap` 参数逃逸 | 🟡 理论上可通过 bwrap 复杂参数绕过路径限制，但仍受 bwrap 自身 seccomp 约束 |
+| root | 任何操作 | ✅ 已信任（超出威胁模型） |
+
+### 3.4 数据流
+
+```
+开机 systemd oneshot (root)
+  └── 执行 init_sandbox_netns.sh
+        ├── 创建 netns + veth + iptables + DNS + 禁用 IPv6
+        └── 退出（root 任务结束）
+
+SandboxManager._execute_with_bwrap() (用户 lch)
+  └── sudo -n ip netns exec feclaw-sandbox bwrap ...
+        ├── 加入共享 netns（不传 --unshare-net，继承父进程 netns）
+        ├── 沙箱位于 feclaw-sandbox，有 veth (10.200.0.2)
+        └── 沙箱调用 socket.connect()
+              ├── 目标 ∈ 私网 ──→ iptables DROP ──→ connection refused
+              └── 目标 ∈ 公网 ──→ MASQUERADE ──→ eth0 正常通信
+```
 
 ### 4.1 netns + veth 创建
 
@@ -166,6 +196,8 @@ fi
 
 # ── 2. 规则：入站过滤（防源 IP 伪造）──
 iptables -A "$CHAIN" ! -s "$SANDBOX_NET" -j DROP
+# ── 2.5 INPUT 链过滤（防沙箱 → 宿主机服务）──
+iptables -A INPUT -i "$HOST_VETH" -j DROP
 
 # ── 3. 规则：拦截私网地址段 ──
 for NET in "${PRIVATE_NETS[@]}"; do
@@ -241,12 +273,14 @@ def _build_bwrap_command(self, script_path, timeout):
     ]
     
     # 用 ip netns exec 将整条命令放入共享 netns
-    cmd = ["ip", "netns", "exec", NETNS_NAME] + opts + [python_bin, script_path]
+    cmd = ["sudo", "-n", "ip", "netns", "exec", NETNS_NAME] + opts + [python_bin, script_path]
     return cmd
+> ⚠️ `ip netns exec` 需要 `CAP_NET_ADMIN`。后端不持有 root 权限，
+> 运行时通过 `sudo -n`（sudoers 精确只放行这一条命令模式）。
 ```
 
 **执行顺序验证**：
-1. `ip netns exec feclaw-sandbox ...` 将 bwrap 父进程移入共享 netns
+1. `sudo -n ip netns exec feclaw-sandbox ...` 将 bwrap 父进程移入共享 netns
 2. bwrap 调用 `unshare(CLONE_NEWNS | CLONE_NEWPID | CLONE_NEWIPC | CLONE_NEWUTS | CLONE_NEWCGROUP)` — **但不包括 CLONE_NEWNET**
 3. bwrap 子进程继承父进程的 netns = `feclaw-sandbox`
 4. 子进程可以看到 `10.200.0.2`（veth 端）、默认路由、`lo`（已 up）
@@ -305,28 +339,13 @@ class NetworkIsolationManager:
         async with cls._init_lock:
             if cls._initialized and not force_recreate:
                 return True
-            cls._initialized = await cls._run_init_script(force_recreate)
+            pass  # initialization done by systemd oneshot
             return cls._initialized
     
     @classmethod
-    async def _run_init_script(cls, force: bool) -> bool:
-        """执行 shell 初始化脚本"""
-        script = _build_init_script(force)
-        proc = await asyncio.create_subprocess_exec(
-            "bash", "-c", script,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE
-        )
-        stdout, stderr = await proc.communicate()
-        if proc.returncode != 0:
-            logger.error("Netns init failed: %s", stderr.decode())
-            return False
-        logger.info("Sandbox netns initialized: %s", stdout.decode().strip())
-        return True
-    
-    @classmethod
     def get_netns_prefix(cls) -> list:
-        """返回 bwrap/nsenter 前缀命令"""
-        return ["ip", "netns", "exec", NETNS_NAME]
+        """返回 sudo + netns 前缀命令"""
+        return ["sudo", "-n", "ip", "netns", "exec", NETNS_NAME]
     
     @classmethod
     def is_available(cls) -> bool:
@@ -352,9 +371,14 @@ class NetworkIsolationManager:
         )
         for net in PRIVATE_NETS:
             subprocess.run(
-                ["iptables", "-D", "FORWARD", "-i", HOST_VETH, "-d", net, "-j", "DROP"],
+                ["iptables", "-D", "FECLAW-SBX-FWD", "-d", net, "-j", "DROP"],
                 capture_output=True
             )
+        subprocess.run(
+            ["iptables", "-D", "FORWARD", "-i", HOST_VETH, "-j", "FECLAW-SBX-FWD"],
+            capture_output=True)
+        subprocess.run(["iptables", "-D", "INPUT", "-i", HOST_VETH, "-j", "DROP"], capture_output=True)
+        subprocess.run(["iptables", "-X", "FECLAW-SBX-FWD"], capture_output=True)
         # 删除 netns
         subprocess.run(["ip", "netns", "delete", NETNS_NAME], capture_output=True)
         # 删除 veth
@@ -389,7 +413,7 @@ return cmd
 async def _execute_with_bwrap(self, code, timeout, sandbox_id):
     # 新增：懒初始化 netns（幂等）
     if not NetworkIsolationManager._initialized:
-        await NetworkIsolationManager.init()
+        pass  # systemd oneshot handles init
     # ... 现有逻辑 ...
 ```
 
@@ -415,7 +439,7 @@ from services.network_isolation import NetworkIsolationManager
 async def startup():
     # ... 现有初始化逻辑 ...
     try:
-        await NetworkIsolationManager.init()
+        pass  # oneshot already done
     except Exception as e:
         logger.warning("Network isolation init failed (non-fatal): %s", e)
 ```
@@ -602,7 +626,7 @@ MASQUERADE  all  --  10.200.0.0/24  anywhere    !out=fl-host
 | ID | 问题 | 当前状态 | 处理方式 |
 |:--|:-----|:--------|:--------|
 | H1 | DNS 未指定 | ✅ 已解决 | `/etc/netns/feclaw-sandbox/resolv.conf` 公共 DNS（4.3 节） |
-| H2 | 全部操作需 root | 🟡 记录 | 需 systemd oneshot 或 setuid helper，暂记入 Phase 0 |
+| H2 | 全部操作需 root | ✅ 已解决 | systemd oneshot（初始化）+ sudoers 精确放行（运行时），见 3.3 节 |
 | H3 | bwrap 用户 ns + netns 交互未测试 | 🟡 记录 | Phase 3 测试项 |
 | H4 | WSL2 netns 已知 bug | 🟡 记录 | 附录 B 已标注风险 |
-| H5 | TOCTOU 竞态 | ✅ 已解决 | 用 `2>/dev/null || :` 幂等处理而非条件判断 |
+| H5 | TOCTOU 竞态 | 🟡 已缓解 | 用 `2>/dev/null || :` 幂等处理而非条件判断 |
