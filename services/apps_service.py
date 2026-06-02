@@ -143,8 +143,11 @@ def list_registered_apps(agent_hash: str) -> List[str]:
 
 async def handle_static(agent_hash: str, app_id: str, file_path: str, config: Dict) -> tuple:
     """处理 static 类型请求：返回文件内容"""
-    # 安全检查：防止 path traversal
+    # 安全检查：防止 path traversal（双重校验）
     if ".." in file_path:
+        return {"error": "Invalid path"}, 400
+    normalized = os.path.normpath(file_path)
+    if normalized.startswith("..") or normalized != file_path.strip("/"):
         return {"error": "Invalid path"}, 400
 
     full_path = f"{APPS_DIR}/{app_id}/{file_path}"
@@ -266,7 +269,11 @@ async def handle_code(agent_hash: str, app_id: str, body: Dict, route_config: Di
     script_content = vfs.cat(script_path)
 
     if script_content.startswith("Error:"):
-        return {"error": f"Script not found: {script}"}, 404
+        # 尝试从公共模板读取
+        public_path = f"{PUBLIC_TEMPLATES_DIR}/{app_id}/{script}"
+        script_content = vfs.cat(public_path)
+        if script_content.startswith("Error:"):
+            return {"error": f"Script not found: {script}"}, 404
 
     from services.sandbox_manager import SandboxManager
     sandbox = SandboxManager()

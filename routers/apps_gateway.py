@@ -11,6 +11,7 @@ Apps Gateway — Agent App 路由网关
 
 import json
 import logging
+import re
 from typing import Optional, Dict
 from fastapi import APIRouter, Request, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, Response
@@ -19,12 +20,22 @@ from pydantic import BaseModel
 from routers.feclaw_domain import extract_hash_from_host, get_user_for_page
 from services.apps_service import (
     handle_static, handle_ai, handle_code,
-    get_app_config, list_registered_apps,
+    get_app_config, list_registered_apps, check_rate_limit,
 )
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Apps 网关"])
+
+# app_id 和 agent_hash 校验正则
+_VALID_ID_RE = re.compile(r'^[a-z0-9][a-z0-9-]{0,31}$')  # 1-32 字符，字母数字+连字符
+
+MAX_BODY_SIZE = 1 * 1024 * 1024  # 1MB
+
+
+def _validate_id(id_str: str, field: str = "app_id") -> bool:
+    """校验 app_id / path 的合法性"""
+    return bool(_VALID_ID_RE.match(id_str))
 
 
 def _get_agent_hash(request: Request) -> Optional[str]:
@@ -45,8 +56,10 @@ class RegisterRequest(BaseModel):
 async def api_register_app(body: RegisterRequest, request: Request):
     """注册 App（Route Register Tool 的后端接口）"""
     agent_hash = _get_agent_hash(request)
-    if not agent_hash:
+    if not agent_hash or not _validate_id(agent_hash, "agent_hash"):
         raise HTTPException(status_code=400, detail="Invalid agent hash")
+    if not _validate_id(body.app_id):
+        raise HTTPException(status_code=400, detail="Invalid app_id (1-32 chars, letters/digits/hyphens)")
 
     from services.apps_service import register_app
     result = await register_app(agent_hash, body.app_id)  # async now
@@ -60,8 +73,10 @@ async def api_register_app(body: RegisterRequest, request: Request):
 async def api_unregister_app(app_id: str, request: Request):
     """注销 App"""
     agent_hash = _get_agent_hash(request)
-    if not agent_hash:
+    if not agent_hash or not _validate_id(agent_hash, "agent_hash"):
         raise HTTPException(status_code=400, detail="Invalid agent hash")
+    if not _validate_id(app_id):
+        raise HTTPException(status_code=400, detail="Invalid app_id")
 
     from services.apps_service import unregister_app
     if await unregister_app(agent_hash, app_id):  # async now
@@ -73,19 +88,13 @@ async def api_unregister_app(app_id: str, request: Request):
 async def api_list_apps(request: Request):
     """列出已注册的 App"""
     agent_hash = _get_agent_hash(request)
-    if not agent_hash:
+    if not agent_hash or not _validate_id(agent_hash, "agent_hash"):
         raise HTTPException(status_code=400, detail="Invalid agent hash")
 
     return {"apps": list_registered_apps(agent_hash)}
 
 
 # ── 公开 App 访问路由 ─────────────────────────────────
-
-
-class AiRequest(BaseModel):
-    """AI 端点请求"""
-    query: str = ""
-    word: str = ""
 
 
 @router.get("/apps")
@@ -137,7 +146,7 @@ h1{{font-size:1.6rem;margin-bottom:8px}}
 <p class="sub">Agent 自部署的 Web 应用</p>
 {cards_html}
 </body></html>"""
-    return HTMLResponse(html)
+    return HTMLResponse(content=html, media_type="text/html; charset=utf-8")
 
 
 @router.get("/apps/{app_id}")
@@ -158,17 +167,18 @@ async def post_app_api(
     app_id: str,
     path: str,
     request: Request,
-    body: Optional[Dict] = None,
 ):
     """App API 端点（POST）"""
-    return await _route_request(app_id, f"api/{path}", request, body)
+    return await _route_request(app_id, f"api/{path}", request, None)
 
 
 async def _route_request(app_id: str, path: str, request: Request, body: Optional[Dict]) -> Response:
     """路由请求到对应的处理函数"""
     agent_hash = _get_agent_hash(request)
-    if not agent_hash:
+    if not agent_hash or not _validate_id(agent_hash, "agent_hash"):
         raise HTTPException(status_code=400, detail="Invalid agent hash")
+    if not _validate_id(app_id):
+        raise HTTPException(status_code=400, detail="Invalid app_id")
 
     config = get_app_config(agent_hash, app_id)
     if not config:
@@ -231,8 +241,11 @@ async def _route_request(app_id: str, path: str, request: Request, body: Optiona
 
     elif route_type == "ai":
         if body is None:
+            raw = await request.body()
+            if len(raw) > MAX_BODY_SIZE:
+                raise HTTPException(status_code=413, detail="Request body too large (max 1MB)")
             try:
-                body = await request.json()
+                body = json.loads(raw) if raw else {}
             except Exception:
                 body = {}
         result, status_code = await handle_ai(agent_hash, app_id, body, matched_route)
@@ -240,8 +253,11 @@ async def _route_request(app_id: str, path: str, request: Request, body: Optiona
 
     elif route_type == "code":
         if body is None:
+            raw = await request.body()
+            if len(raw) > MAX_BODY_SIZE:
+                raise HTTPException(status_code=413, detail="Request body too large (max 1MB)")
             try:
-                body = await request.json()
+                body = json.loads(raw) if raw else {}
             except Exception:
                 body = {}
         result, status_code = await handle_code(agent_hash, app_id, body, matched_route)
