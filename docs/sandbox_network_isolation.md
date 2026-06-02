@@ -46,13 +46,15 @@ netns 操作的要求：CAP_NET_ADMIN（== root）
 | 属性 | 实现 |
 |:----|:-----|
 | 运行时零 sudo | setuid helper 被内核直接提权，不经过 sudo |
-| root 窗口 ~0.012ms | `setns → setuid → prctl` 三行 C 代码 |
+| root 窗口 ~0.012ms | `setns → prctl → setsgroups → setuid` 四行，含 seccomp |
+| seccomp 在丢权前安装 | `prctl(NO_NEW_PRIVS) → prctl(SECCOMP) → setuid(lch)`，锁定更早 |
+| 禁止危险 syscall | seccomp 黑名单：ptrace(101)、bpf(321)、kexec_load(246)、process_vm_writev(311) |
 | 无 supplementary group 泄漏 | `setgroups(0, NULL)` 清除 docker/adm 等组 |
 | 无 LD_PRELOAD 劫持 | `-static` 编译，零 .so 依赖 |
 | 无文件系统泄漏 | mount ns 里只绑必要路径，没有 `~/.local/`、`~/Projects/` 等 |
 | 无内网访问 | iptables 自定义链阻断所有私有地址段 |
 | 无 IPv6 绕过 | netns 内 `sysctl disable_ipv6=1` |
-| bwrap 自身受限 | seccomp BPF + user namespace + mount namespace |
+| bwrap 自身受限 | helper 的 seccomp 不可卸载，不可绕过 |
 | 状态检查，不创建 | Python 端只 `ip netns list`，永不跑特权操作 |
 
 ---
@@ -67,11 +69,12 @@ netns 操作的要求：CAP_NET_ADMIN（== root）
 ```
 1. open("/var/run/netns/feclaw-sandbox")    ← EUID=root
 2. setns(fd, CLONE_NEWNET)                   ← 进入共享 netns
-3. setgroups(0, NULL)                         ← 清除 supplementary groups
-4. setgid(getgid())                            ← EGID = RGID
-5. setuid(getuid())                            ← EUID = RUID (lch)
-6. prctl(PR_SET_NO_NEW_PRIVS, 1)              ← 锁死，无法提权
-7. execvp(argv[1], &argv[1])                  ← 以 lch 运行 bwrap
+3. prctl(PR_SET_NO_NEW_PRIVS)                ← 锁死，无法提权（前置！）
+4. prctl(SECCOMP, BPF_BLACKLIST)             ← 装 seccomp（NO_NEW_PRIVS 后非 root 可装）
+5. setgroups(0, NULL)                         ← 清除 supplementary groups
+6. setgid(getgid())                            ← EGID = RGID
+7. setuid(getuid())                            ← EUID = RUID (lch)
+8. execvp(argv[1], &argv[1])                  ← 以 lch 运行 bwrap，已受 seccomp 约束
 ```
 
 ### 2.2 编译安装
@@ -88,7 +91,9 @@ sudo chmod u+s /usr/local/libexec/feclaw/helper
 |:---------|:-------|
 | 覆盖 helper binary | ❌ `/usr/local/` 是 root 所有，lch 写不进去 |
 | LD_PRELOAD | ❌ 静态编译，无 .so |
-| ptrace/signal | ❌ `/proc/PID/mem` 受 ptrace 保护，阻止对 setuid 进程的注入 |
+| ptrace/signal | ❌ `/proc/PID/mem` 受 ptrace 保护 + seccomp 禁止 ptrace(101) |
+| bpf 注入 | ❌ seccomp 禁止 bpf(321) — eBPF 程序无法加载 |
+| 跨进程内存写 | ❌ seccomp 禁止 process_vm_writev(311) |
 | SIGSTOP 冻结 | 🟡 可造成 DoS，不可提权 |
 | 溢出入侵 | ❌ 20 行 C，无复杂逻辑，无动态内存分配 |
 
@@ -245,12 +250,14 @@ sudo /usr/local/libexec/feclaw/cleanup_sandbox_netns.sh
 | C8 | `setgroups()` 未调用 | ✅ | helper 里 `setgroups(0, NULL)` |
 | C9 | helper binary 不存在 | ✅ | `deploy/helper/helper.c` |
 | C10 | Python 端跑特权操作 | ✅ | 仅 `ip netns list` 检查 |
+| C11 | 无 seccomp 前置 | ✅ | helper 在 setuid 前装 BPF 黑名单 |
+| C12 | bwrap 崩后无色 | ✅ | seccomp 在 helper 阶段已装，exec 后继承 |
 
 ### 高风险（🟡 跟踪）
 
 | ID | 问题 | 缓解 |
 |:--|:-----|:------|
-| H1 | ptrace SIGSTOP 可造成 DoS | 不影响提权 |
+| H1 | ptrace SIGSTOP 可造成 DoS | 不影响提权；seccomp 禁止 ptrace，但 SIGSTOP 仍可造成 DoS |
 | H2 | 跨 Agent 沙箱可互访（共享 netns） | 已记录威胁模型，单用户可接受 |
 | H2 | WSL2 sleep 后 `ip_forward` 重置 | oneshot 在 boot 重建 |
 | H3 | iptables LOG 日志未消费 | 未来加监控 |
