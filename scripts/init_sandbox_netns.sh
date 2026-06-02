@@ -86,9 +86,12 @@ ip netns exec "$NETNS_NAME" sysctl -w net.ipv6.conf.all.disable_ipv6=1 >/dev/nul
 # ── 17. Configure DNS for sandbox netns ──
 mkdir -p /etc/netns/"$NETNS_NAME"
 cat > /etc/netns/"$NETNS_NAME"/resolv.conf << 'EOF'
+nameserver 119.29.29.29
+nameserver 223.5.5.5
 nameserver 8.8.8.8
-nameserver 1.1.1.1
 options timeout:1 attempts:2
 EOF
 
 echo "✅ Sandbox netns initialized: $NETNS_NAME"
+echo "   DNS: 119.29.29.29 (DNSPod) / 223.5.5.5 (AliDNS)"
+echo "   Blocked ranges: private nets (RFC 1918 + CGNAT) + INPUT host"

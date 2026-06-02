@@ -295,8 +295,9 @@ def _build_bwrap_command(self, script_path, timeout):
 # 在 sandbox netns 中写 resolv.conf
 mkdir -p /etc/netns/feclaw-sandbox/
 cat > /etc/netns/feclaw-sandbox/resolv.conf << 'EOF'
+nameserver 119.29.29.29
+nameserver 223.5.5.5
 nameserver 8.8.8.8
-nameserver 1.1.1.1
 options timeout:1 attempts:2
 EOF
 ```
