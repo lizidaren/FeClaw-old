@@ -276,23 +276,23 @@ async def handle_code(agent_hash: str, app_id: str, body: Dict, route_config: Di
             return {"error": f"Script not found: {script}"}, 404
 
     from services.sandbox_manager import SandboxManager
-    sandbox = SandboxManager()
-    code = script_content
+    sandbox = SandboxManager(vfs, f"app_{agent_hash}")
 
-    # 传入请求参数作为环境变量
-    envs = {"QUERY_JSON": json.dumps(body, ensure_ascii=False)}
+    # 注入 QUERY_JSON 环境变量到沙箱
+    query_json_raw = json.dumps(body, ensure_ascii=False)
+    code_with_env = (
+        "import os, json\n"
+        "os.environ['QUERY_JSON'] = " + repr(query_json_raw) + "\n\n"
+    ) + script_content
 
-    result = await sandbox.execute(
-        code=code,
-        language="python",
+    result = sandbox.exec_code(
+        code=code_with_env,
         timeout=route_config.get("timeout", MAX_CODE_TIMEOUT),
-        envs=envs,
-        user_id=f"app_{agent_hash}",
     )
 
-    stdout = result.get("stdout", "").strip()
-    stderr = result.get("stderr", "").strip()
-    exit_code = result.get("exit_code", -1)
+    stdout = (result.stdout or "").strip()
+    stderr = (result.stderr or "").strip()
+    exit_code = result.exit_code
 
     if exit_code != 0:
         logger.error("[Apps] code execution failed: app=%s script=%s exit_code=%d stderr=%s",
