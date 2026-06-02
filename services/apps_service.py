@@ -1,0 +1,246 @@
+"""
+App Service — Agent 自部署 Web 应用系统
+
+Agent 通过 route_register 注册路由端点，将 Web 应用部署到 `https://{agent_hash}.feclaw.lizidaren.cn/apps/{app_id}/`。
+
+三种路由类型：
+- static: 直接返回文件内容
+- ai: 创建隔离 SubAgent 处理请求，返回 JSON
+- code: bwrap 沙箱执行 Python 脚本，返回 stdout
+"""
+
+import json
+import logging
+import os
+from typing import Optional, Dict, Any, List
+
+from services.virtual_filesystem import VirtualFileSystem
+from services.tool_registry import get_tool_schemas
+
+logger = logging.getLogger(__name__)
+
+# ── 常量 ────────────────────────────────────────────────
+
+APPS_DIR = "/workspace/apps"
+PUBLIC_TEMPLATES_DIR = "/public/feclaw/templates"
+MAX_APPS_PER_AGENT = 10
+MAX_CODE_TIMEOUT = 30
+MAX_FILE_SIZE = 10 * 1024 * 1024  # 10MB
+
+# ── 路由注册（内存索引，重启后由 route_register 重建）──
+
+_registered_apps: Dict[str, Dict] = {}  # {agent_hash: {app_id: config}}
+
+
+# ── 核心函数 ────────────────────────────────────────────
+
+
+def _get_vfs(agent_hash: str) -> VirtualFileSystem:
+    return VirtualFileSystem(agent_hash=agent_hash)
+
+
+def get_app_config(agent_hash: str, app_id: str) -> Optional[Dict]:
+    """加载 App 配置"""
+    # 1. 先查注册的内存索引
+    agent_apps = _registered_apps.get(agent_hash, {})
+    if app_id in agent_apps:
+        return agent_apps[app_id]
+
+    # 2. 查 VFS 工作区
+    vfs = _get_vfs(agent_hash)
+    config = vfs.cat(f"{APPS_DIR}/{app_id}/routes.json")
+    if config and not config.startswith("Error:"):
+        try:
+            parsed = json.loads(config)
+            _registered_apps.setdefault(agent_hash, {})[app_id] = parsed
+            return parsed
+        except json.JSONDecodeError:
+            return None
+
+    return None
+
+
+def register_app(agent_hash: str, app_id: str) -> Optional[Dict]:
+    """注册 App"""
+    apps = _registered_apps.setdefault(agent_hash, {})
+    if len(apps) >= MAX_APPS_PER_AGENT:
+        return None
+
+    config = get_app_config(agent_hash, app_id)
+    if not config:
+        return None
+
+    _registered_apps[agent_hash][app_id] = config
+    return config
+
+
+def unregister_app(agent_hash: str, app_id: str) -> bool:
+    """注销 App"""
+    apps = _registered_apps.get(agent_hash)
+    if apps and app_id in apps:
+        del apps[app_id]
+        return True
+    return False
+
+
+def list_registered_apps(agent_hash: str) -> List[str]:
+    """列出已注册的 App ID"""
+    return list(_registered_apps.get(agent_hash, {}).keys())
+
+
+# ── 路由处理 ────────────────────────────────────────────
+
+
+async def handle_static(agent_hash: str, app_id: str, file_path: str, config: Dict) -> tuple:
+    """处理 static 类型请求：返回文件内容"""
+    # 安全检查：防止 path traversal
+    if ".." in file_path:
+        return {"error": "Invalid path"}, 400
+
+    full_path = f"{APPS_DIR}/{app_id}/{file_path}"
+    vfs = _get_vfs(agent_hash)
+    content = vfs.cat(full_path)
+
+    if content.startswith("Error:"):
+        # 尝试从公共模板读取
+        public_path = f"{PUBLIC_TEMPLATES_DIR}/{app_id}/{file_path}"
+        content = vfs.cat(public_path)
+        if content.startswith("Error:"):
+            return {"error": "File not found"}, 404
+
+    # 判断 Content-Type
+    ext = os.path.splitext(file_path)[1].lower()
+    content_types = {
+        ".html": "text/html; charset=utf-8",
+        ".css": "text/css; charset=utf-8",
+        ".js": "application/javascript; charset=utf-8",
+        ".json": "application/json",
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".gif": "image/gif",
+        ".svg": "image/svg+xml",
+        ".ico": "image/x-icon",
+    }
+    content_type = content_types.get(ext, "application/octet-stream")
+
+    return content, 200, content_type
+
+
+async def handle_ai(agent_hash: str, app_id: str, body: Dict, route_config: Dict) -> tuple:
+    """处理 ai 类型请求：创建 SubAgent 返回 JSON"""
+    subagent_cfg = route_config.get("subagent", {})
+    system_prompt = subagent_cfg.get("system_prompt", "")
+    tools = subagent_cfg.get("tools", ["web_search"])
+    tool_filter_cfg = subagent_cfg.get("tool_filter", {})
+    max_turns = subagent_cfg.get("max_turns", 3)
+    timeout = subagent_cfg.get("timeout", 30)
+
+    # 构建 tool_filter
+    allowed = tool_filter_cfg.get("allow", tools)
+
+    def route_tool_filter(name: str, args: dict) -> bool:
+        return name in allowed
+
+    # 调用 LLM
+    from services.llm_service import llm_service
+    prompt = body.get("query", "") or body.get("word", "") or json.dumps(body, ensure_ascii=False)
+
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": prompt},
+    ]
+
+    max_rounds = max_turns
+    for round_num in range(max_rounds):
+        response = await llm_service.chat_with_tools(
+            messages=messages,
+            tools=get_tool_schemas(),
+            request_type=f"app_{app_id}",
+            tool_filter=route_tool_filter,
+        )
+
+        tool_calls = response.get("tool_calls")
+        content = response.get("content", "")
+
+        if not tool_calls:
+            break
+
+        # 执行工具
+        for tc in tool_calls:
+            func_name = tc["function"]["name"]
+            try:
+                args = json.loads(tc["function"]["arguments"])
+            except (json.JSONDecodeError, KeyError):
+                args = {}
+
+            from services.search_service import SearchService
+            if func_name == "web_search":
+                query = args.get("query", prompt)
+                result = await SearchService().search_qwen(query)
+            else:
+                result = f"Error: 不允许使用 {func_name}"
+
+            messages.append({"role": "assistant", "content": None, "tool_calls": [tc]})
+            messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": str(result)[:3000]})
+
+    # 尝试解析 JSON
+    result_dict = {}
+    if content:
+        content = content.strip()
+        if content.startswith("{"):
+            try:
+                result_dict = json.loads(content)
+            except json.JSONDecodeError:
+                result_dict = {"result": content}
+        else:
+            result_dict = {"result": content}
+
+    return result_dict, 200
+
+
+async def handle_code(agent_hash: str, app_id: str, body: Dict, route_config: Dict) -> tuple:
+    """处理 code 类型请求：bwrap 沙箱执行 Python 脚本"""
+    script = route_config.get("script", "")
+    if not script:
+        return {"error": "No script configured"}, 400
+
+    vfs = _get_vfs(agent_hash)
+    script_path = f"{APPS_DIR}/{app_id}/{script}"
+    script_content = vfs.cat(script_path)
+
+    if script_content.startswith("Error:"):
+        return {"error": f"Script not found: {script}"}, 404
+
+    from services.sandbox_manager import SandboxManager
+    sandbox = SandboxManager()
+    code = script_content
+
+    # 传入请求参数作为环境变量
+    envs = {"QUERY_JSON": json.dumps(body, ensure_ascii=False)}
+
+    result = await sandbox.execute(
+        code=code,
+        language="python",
+        timeout=route_config.get("timeout", MAX_CODE_TIMEOUT),
+        envs=envs,
+        user_id=f"app_{agent_hash}",
+    )
+
+    stdout = result.get("stdout", "").strip()
+    stderr = result.get("stderr", "").strip()
+    exit_code = result.get("exit_code", -1)
+
+    if exit_code != 0:
+        logger.error("[Apps] code execution failed: app=%s script=%s exit_code=%d stderr=%s",
+                     app_id, script, exit_code, stderr[:200])
+        return {"error": f"Script failed (exit {exit_code})", "stderr": stderr[:500]}, 500
+
+    # 尝试解析 JSON 输出
+    if stdout:
+        try:
+            return json.loads(stdout), 200
+        except json.JSONDecodeError:
+            return {"result": stdout}, 200
+
+    return {"result": stdout}, 200

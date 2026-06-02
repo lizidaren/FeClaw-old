@@ -42,7 +42,7 @@ import uvicorn
 from config import settings
 from models.database import init_db, SessionLocal, User, engine
 from utils.auth import generate_salt, hash_password
-from routers import static_site, static_site_public, workspace, wechat, oauth, console, health, subagent_presets, vfs_image_dedup, sandbox, share, vfs_view
+from routers import static_site, static_site_public, workspace, wechat, oauth, console, health, subagent_presets, vfs_image_dedup, sandbox, share, vfs_view, apps_gateway
 from routers.feclaw_domain import router as feclaw_domain_router
 from routers.feclaw_chat import router as feclaw_chat_router
 from routers.agent_config_ui import router as agent_config_ui_router
@@ -237,6 +237,7 @@ async def health_check() -> dict:
 app.mount("/static", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static")), name="static")
 
 # 注册路由
+app.include_router(apps_gateway.router)  # App 路由网关（必须在 feclaw_domain 之前）
 app.include_router(feclaw_domain_router)  # FeClaw 域名专用路由
 app.include_router(feclaw_chat_router)  # FeClaw 聊天 API
 app.include_router(workspace.router)  # 工作区管理

@@ -8,6 +8,7 @@ from services.share_service import decode_share_token
 from models.database import get_db
 from config import settings
 import os, logging
+from urllib.parse import quote
 
 logger = logging.getLogger(__name__)
 
@@ -192,8 +193,9 @@ document.getElementById('c').innerHTML = html;
                            ".png": "image/png", ".jpg": "image/jpeg",
                            ".json": "application/json", ".py": "text/plain; charset=utf-8"}
                 ct = mime_map.get(ext, "application/octet-stream")
+                _fname = os.path.basename(vfs_path)
                 return Response(content=content, media_type=ct,
-                              headers={"Content-Disposition": f'inline; filename="{os.path.basename(vfs_path)}"'})
+                              headers={"Content-Disposition": f"inline; filename*=UTF-8''{quote(_fname)}"})
         except Exception:
             continue
 
@@ -290,8 +292,9 @@ document.getElementById('c').innerHTML = html;
                            ".png": "image/png", ".jpg": "image/jpeg",
                            ".json": "application/json", ".py": "text/plain; charset=utf-8"}
                 content_type = mime_map.get(ext, "application/octet-stream")
+                _fname = os.path.basename(vfs_path)
                 return Response(content=content, media_type=content_type,
-                              headers={"Content-Disposition": f'inline; filename="{os.path.basename(vfs_path)}"'})
+                              headers={"Content-Disposition": f"inline; filename*=UTF-8''{quote(_fname)}"})
     except Exception as e:
         logger.warning(f"[Share] COS fetch failed: {e}")
 
