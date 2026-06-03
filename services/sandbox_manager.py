@@ -33,7 +33,7 @@ from .sandbox.concurrency import (
 )
 from .sandbox.base import (
     _SECCOMP_BPF,
-    _SECCOMP_SETUP_CODE,
+    SECCOMP_SETUP_CODE_SHORT,
     VFSBootstrap,
     _check_fuse_cached,
 )
@@ -114,6 +114,9 @@ class SandboxManager:
         # 检查 bwrap 是否可用
         self._bwrap_available = shutil.which("bwrap") is not None
 
+        # seccomp BPF 文件（供 /seccomp-enforcer 在 bwrap 沙箱内读取）
+        self._init_seccomp_bpf_file()
+
     # ========================================================================
     # 主执行接口
     # ========================================================================
@@ -170,9 +173,12 @@ class SandboxManager:
             sandbox_token = register_sandbox_token(self.agent_hash or "")
 
             # 6. 构建 VFS bootstrap 注入代码（FUSE 已挂载且可用时跳过）
+            #    注意：seccomp BPF 白名单在 Python bootstrap 内安装
+            #    （bwrap 的 NO_NEW_PRIVS 与 unshare(CLONE_NEWUSER) 不兼容，
+            #     seccomp 必须在 bwrap 完成 user ns 创建后安装）
             if self._is_fuse_ready():
                 # FUSE 模式：沙箱直接通过 bind mount 看到 /workspace，无需 monkey-patch
-                full_code = _SECCOMP_SETUP_CODE + "\n\n# === User Code ===\n" + code
+                full_code = SECCOMP_SETUP_CODE_SHORT + "\n\n# === User Code ===\n" + code
             else:
                 # 回退模式：注入 VFSBootstrap monkey-patch
                 bootstrap = VFSBootstrap.build(
@@ -181,7 +187,7 @@ class SandboxManager:
                     max_file_size=settings.SANDBOX_MAX_FILE_SIZE,
                     sandbox_token=sandbox_token
                 )
-                full_code = bootstrap + "\n\n" + _SECCOMP_SETUP_CODE + "\n\n# === User Code ===\n" + code
+                full_code = bootstrap + "\n\n" + SECCOMP_SETUP_CODE_SHORT + "\n\n# === User Code ===\n" + code
 
             # 6. 检查文件冲突锁
             locked_violations = self._check_file_locks(refs, sandbox_id, lock_behavior)
@@ -418,13 +424,16 @@ class SandboxManager:
             pass
 
     def _build_bwrap_bash_command(self, script_path: str, timeout: int) -> List[str]:
-        """构建用于执行 bash 脚本的 bubblewrap 命令（含 netns 网络隔离）"""
+        """构建用于执行 bash 脚本的 bubblewrap 命令（含 netns + seccomp enforcer）"""
         opts = self._build_bwrap_base_opts(script_path)
 
+        # 入口：/seccomp-enforcer → 装 seccomp 白名单 → exec bash
+        entry = ["/seccomp-enforcer", "/bin/bash", script_path]
+
         if NetworkIsolationManager.check():
-            return NetworkIsolationManager.get_netns_prefix() + opts + ["/bin/bash", script_path]
+            return NetworkIsolationManager.get_netns_prefix() + opts + entry
         else:
-            return opts + ["/bin/bash", script_path]
+            return opts + entry
 
     # ========================================================================
     # 友好错误转译
@@ -525,7 +534,7 @@ class SandboxManager:
             # 构建 bwrap 命令
             bwrap_cmd = self._build_bwrap_command(script_path, timeout)
 
-            # 执行
+            # 执行（helper 负责 netns + rlimits，seccomp 由 Python bootstrap 安装）
             result = subprocess.run(
                 bwrap_cmd,
                 capture_output=True,
@@ -589,6 +598,17 @@ class SandboxManager:
                 stdout="", stderr=f"Error: {e}",
                 exit_code=1, sandbox_id=sandbox_id
             )
+
+    # seccomp BPF 文件（供 bwrap 内的 /seccomp-enforcer 读取）
+    BWRAP_BPF_PATH = "/tmp/seccomp_bpf.bin"
+    SECCOMP_ENFORCER_PATH = "/usr/local/libexec/feclaw/seccomp-enforcer"
+
+    def _init_seccomp_bpf_file(self):
+        """确保 seccomp BPF 文件存在"""
+        if not os.path.exists(self.BWRAP_BPF_PATH):
+            os.makedirs(os.path.dirname(self.BWRAP_BPF_PATH), exist_ok=True)
+            with open(self.BWRAP_BPF_PATH, "wb") as f:
+                f.write(_SECCOMP_BPF)
 
     # ========================================================================
     # bubblewrap 命令构建
@@ -660,6 +680,14 @@ class SandboxManager:
             if os.path.isdir(public_src):
                 opts += ["--ro-bind", public_src, "/public"]
 
+        # seccomp 强制执行器 + BPF 白名单（绑进沙箱，/seccomp-enforcer 读取）
+        enforcer_path = self.SECCOMP_ENFORCER_PATH
+        if os.path.exists(enforcer_path):
+            opts += [
+                "--ro-bind", enforcer_path, "/seccomp-enforcer",
+                "--ro-bind", self.BWRAP_BPF_PATH, "/seccomp.bpf",
+            ]
+
         # 环境变量设置
         opts += [
             "--setenv", "PATH", host_path,
@@ -672,16 +700,17 @@ class SandboxManager:
         return opts
 
     def _build_bwrap_command(self, script_path: str, timeout: int) -> List[str]:
-        """构建 bubblewrap 隔离命令（含 netns 网络隔离）"""
+        """构建 bubblewrap 隔离命令（含 netns 网络隔离 + seccomp enforcer）"""
         python_bin = os.path.realpath(shutil.which("python3") or "/usr/local/bin/python3.12")
         opts = self._build_bwrap_base_opts(script_path)
 
+        # 入口：/seccomp-enforcer → 装 seccomp 白名单 → exec python
+        entry = ["/seccomp-enforcer", python_bin, script_path]
+
         if NetworkIsolationManager.check():
-            # 加入共享 sandbox netns：setuid helper → setns → privilege drop → bwrap
-            return NetworkIsolationManager.get_netns_prefix() + opts + [python_bin, script_path]
+            return NetworkIsolationManager.get_netns_prefix() + opts + entry
         else:
-            # 回退：netns 不可用时，bwrap 默认继承宿主机 netns (--share-net)
-            return opts + [python_bin, script_path]
+            return opts + entry
 
     def _make_preexec_fn(self):
         """创建 preexec_fn：资源限制 + no_new_privs + cap_eff_drop + seccomp"""

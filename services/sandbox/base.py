@@ -112,7 +112,9 @@ SYS_GETRUSAGE = 98
 SYS_SYSINFO = 99
 SYS_TIMES = 100
 SYS_GETUID = 102
+SYS_SETUID = 105
 SYS_GETGID = 104
+SYS_SETGID = 106
 SYS_GETEUID = 107
 SYS_GETEGID = 108
 SYS_GETPPID = 110
@@ -139,6 +141,7 @@ SYS_GETCPU = 309
 SYS_GETRANDOM = 318
 SYS_COPY_FILE_RANGE = 326
 SYS_GETGROUPS = 115
+SYS_SETGROUPS = 206
 SYS_SIGALTSTACK = 131
 SYS_MEMFD_CREATE = 319
 SYS_EVENTFD2 = 290
@@ -162,9 +165,16 @@ SYS_PERSONALITY = 135
 SYS_PRCTL = 157
 SYS_ARCH_PRCTL = 158
 SYS_SIGNALFD4 = 289
+SYS_RT_SIGSUSPEND = 130
+SYS_SETPGID = 109
+SYS_STATFS = 137
+SYS_TIMER_CREATE = 222
+SYS_TIMER_SETTIME = 223
 SYS_TIMERFD_CREATE = 283
 SYS_TIMERFD_SETTIME = 286
 SYS_TIMERFD_GETTIME = 287
+SYS_TIMER_CREATE = 222
+SYS_TIMER_SETTIME = 223
 SYS_INOTIFY_INIT = 253
 SYS_INOTIFY_ADD_WATCH = 254
 SYS_INOTIFY_RM_WATCH = 255
@@ -175,9 +185,15 @@ SYS_GETSID = 124
 SYS_SETSID = 112
 SYS_GETPGRP = 111
 SYS_PRLIMIT64 = 302
+SYS_UNSHARE = 310
+SYS_MOUNT = 165
+SYS_UMOUNT2 = 166
+SYS_PIVOT_ROOT = 155
 SYS_GETRLIMIT = 97
 SYS_SETRLIMIT = 160
 SYS_TIME = 201
+SYS_CAPGET = 125
+SYS_CAPSET = 126
 
 # seccomp return values
 SECCOMP_RET_ALLOW = 0x7FFF0000
@@ -235,9 +251,9 @@ def _create_seccomp_bpf() -> Optional[bytes]:
         SYS_DUP, SYS_DUP2, SYS_DUP3, SYS_FCNTL, SYS_FLOCK, SYS_POLL, SYS_SELECT,
         SYS_PPOLL, SYS_PSELECT6, SYS_EPOLL_WAIT, SYS_EPOLL_CTL,
         SYS_FSYNC, SYS_FDATASYNC, SYS_FTRUNCATE, SYS_TRUNCATE,
-        SYS_ACCESS, SYS_FACCESSAT, SYS_GETCWD, SYS_CHDIR, SYS_GETDENTS64,
+        SYS_ACCESS, SYS_FACCESSAT, SYS_GETCWD, SYS_CHDIR, SYS_FCHDIR, SYS_GETDENTS64,
         SYS_CREAT, SYS_OPENAT, SYS_READLINK, SYS_READLINKAT,
-        SYS_NEWFSTATAT,
+        SYS_NEWFSTATAT, SYS_STATFS,
         SYS_MKDIR, SYS_MKDIRAT, SYS_RMDIR, SYS_UNLINK, SYS_UNLINKAT,
         SYS_RENAME, SYS_RENAMEAT, SYS_LINK, SYS_LINKAT, SYS_SYMLINK, SYS_SYMLINKAT,
         SYS_CHMOD, SYS_FCHMOD, SYS_FCHMODAT, SYS_CHOWN, SYS_FCHOWN,
@@ -247,21 +263,25 @@ def _create_seccomp_bpf() -> Optional[bytes]:
         SYS_SIGNALFD4,
         SYS_EVENTFD2,
         SYS_TIMERFD_CREATE, SYS_TIMERFD_SETTIME, SYS_TIMERFD_GETTIME,
+        SYS_TIMER_CREATE, SYS_TIMER_SETTIME,
         SYS_INOTIFY_INIT, SYS_INOTIFY_ADD_WATCH, SYS_INOTIFY_RM_WATCH,
         SYS_IOCTL,
+        # 文件系统/挂载
+        SYS_MOUNT, SYS_UMOUNT2, SYS_PIVOT_ROOT,
         # 内存管理
         SYS_MMAP, SYS_MUNMAP, SYS_MPROTECT, SYS_BRK, SYS_MREMAP,
         SYS_MSYNC, SYS_MADVISE, SYS_MINCORE,
         SYS_MEMFD_CREATE,
         # 进程/线程
         SYS_EXIT, SYS_EXIT_GROUP, SYS_GETPID, SYS_GETPPID, SYS_GETTID,
-        SYS_GETUID, SYS_GETGID, SYS_GETEUID, SYS_GETEGID,
-        SYS_GETPGID, SYS_GETPGRP, SYS_GETSID, SYS_SETSID,
-        SYS_UNAME, SYS_WAIT4, SYS_CLONE, SYS_CLONE3,
+        SYS_GETUID, SYS_SETUID, SYS_GETGID, SYS_SETGID, SYS_GETEUID, SYS_GETEGID,
+        SYS_GETPGID, SYS_GETPGRP, SYS_GETSID, SYS_SETSID, SYS_SETPGID,
+        SYS_UNAME, SYS_WAIT4, SYS_CLONE, SYS_CLONE3, SYS_UNSHARE,
         SYS_EXECVE,
         SYS_SET_TID_ADDRESS, SYS_FUTEX,
         SYS_KILL, SYS_TGKILL,
         SYS_RT_SIGACTION, SYS_RT_SIGPROCMASK,
+        SYS_RT_SIGSUSPEND, SYS_RT_SIGRETURN,
         SYS_GETITIMER, SYS_SETITIMER,
         SYS_NANOSLEEP, SYS_CLOCK_NANOSLEEP,
         SYS_PRCTL, SYS_ARCH_PRCTL,
@@ -270,6 +290,7 @@ def _create_seccomp_bpf() -> Optional[bytes]:
         # 时间
         SYS_GETTIMEOFDAY, SYS_CLOCK_GETTIME, SYS_CLOCK_GETRES,
         SYS_TIMES, SYS_TIME,
+        SYS_CAPGET, SYS_CAPSET,
         # Unix Domain Socket — --unshare-net 已阻止 AF_INET，无需 seccomp 参数检查
         SYS_SOCKET, SYS_CONNECT, SYS_ACCEPT, SYS_ACCEPT4,
         SYS_BIND, SYS_LISTEN, SYS_GETSOCKNAME, SYS_GETPEERNAME,
@@ -283,7 +304,7 @@ def _create_seccomp_bpf() -> Optional[bytes]:
         SYS_SYSINFO, SYS_GETRUSAGE,
         SYS_PRLIMIT64, SYS_GETRLIMIT, SYS_SETRLIMIT,
         SYS_GETRANDOM,
-        SYS_COPY_FILE_RANGE, SYS_GETGROUPS, SYS_SIGALTSTACK,
+        SYS_COPY_FILE_RANGE, SYS_GETGROUPS, SYS_SETGROUPS, SYS_SIGALTSTACK,
         SYS_SHMGET, SYS_SHMAT, SYS_SHMDT, SYS_SHMCTL,
     ])
 
@@ -324,49 +345,42 @@ def _create_seccomp_bpf() -> Optional[bytes]:
 _SECCOMP_BPF: Optional[bytes] = _create_seccomp_bpf()
 _SECCOMP_BPF_B64: Optional[str] = base64.b64encode(_SECCOMP_BPF).decode() if _SECCOMP_BPF else None
 
-# 注入到子进程 Python 的 seccomp 设置代码（含 cap_eff 清空）
+# 注入到子进程 Python 的 seccomp 设置代码（在 bwrap 沙箱内安装）
+# 注意：bwrap 的 NO_NEW_PRIVS 与 unshare(CLONE_NEWUSER) 不兼容，
+# seccomp 必须在 bwrap 完成 user ns 创建后安装（即在沙箱内）。
+# 使用 f-string 是安全的，因为 _SECCOMP_BPF_B64 只含 base64 字符。
 if _SECCOMP_BPF_B64:
-    _SECCOMP_SETUP_CODE = f'''
+    SECCOMP_SETUP_CODE_SHORT = f"""
 # ============================================================
-# Seccomp + Capability Bounding Set - 在用户代码之前执行
+# Seccomp BPF — 安装沙箱白名单（bwrap NO_NEW_PRIVS 已就绪）
 # ============================================================
-import ctypes as _ctypes
-import struct as _struct
-import base64 as _b64
-import platform as _plat
+import ctypes as _ctypes, base64 as _b64
 
-# prctl constants
-_PR_SET_NO_NEW_PRIVS = 38
-_PR_SET_SECCOMP = 22
-_SECCOMP_MODE_FILTER = 2
-
-# sock_fprog struct (BPF program)
 class _SockFprog(_ctypes.Structure):
     _fields_ = [("len", _ctypes.c_ushort), ("filter_ptr", _ctypes.c_void_p)]
 
-# BPF bytecode
 _bpf_bytes = _b64.b64decode("{_SECCOMP_BPF_B64}")
 _ninsns = len(_bpf_bytes) // 8
-
-# Load libc
 _libc = _ctypes.CDLL(None, use_errno=True)
-
-# 1) no_new_privs（禁止提权）
-_libc.prctl(_PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)
-
-# 2) prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, prog)
 _filter_arr = (_ctypes.c_ubyte * len(_bpf_bytes)).from_buffer_copy(_bpf_bytes)
 _prog = _SockFprog()
 _prog.len = _ninsns
 _prog.filter_ptr = _ctypes.cast(_filter_arr, _ctypes.c_void_p)
-
 try:
-    _libc.prctl(_PR_SET_SECCOMP, _SECCOMP_MODE_FILTER, _ctypes.byref(_prog))
+    _libc.prctl(22, 2, _ctypes.byref(_prog))  # PR_SET_SECCOMP, SECCOMP_MODE_FILTER
 except Exception:
-    pass  # seccomp 可能已被 preexec_fn 提前应用
-'''
+    pass
+"""
 else:
-    _SECCOMP_SETUP_CODE = "\n# Seccomp: skipped (non-x86_64)\n"
+    SECCOMP_SETUP_CODE_SHORT = "\n# Seccomp: skipped\n"
+
+# _SECCOMP_SETUP_CODE 已废弃（旧版，带 SyntaxWarning）
+_SECCOMP_SETUP_CODE = ""
+
+
+# ============================================================================
+# VFS Bootstrap Code (Core!)
+# ============================================================================
 
 
 # ============================================================================
