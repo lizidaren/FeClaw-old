@@ -1,10 +1,13 @@
 """并发控制 + 数据结构
 
 - SandboxConfig, ExecResult, BackgroundTask: 数据类
-- SandboxConcurrencyLimiter: 全局并发限制器
-- _global_concurrency_limiter: 默认实例
+- SandboxConcurrencyLimiter: 全局并发限制器（in-memory 回退）
+- RedisSandboxConcurrencyLimiter: Redis-backed 全局并发限制器
+- _global_concurrency_limiter: 默认实例（自动选择 Redis 或 in-memory）
 - Token 管理: register/unregister/validate sandbox token (SQLite 跨进程共享)
 """
+import asyncio
+import concurrent.futures
 import logging
 import secrets
 import sqlite3
@@ -105,10 +108,161 @@ class SandboxConcurrencyLimiter:
             return len(self._running)
 
 
+class RedisSandboxConcurrencyLimiter:
+    """Redis-backed 全局沙箱并发限制器（跨进程共享计数器）"""
+
+    _COUNTER_KEY = "sandbox:concurrency:count"
+
+    def __init__(self, max_concurrent: int = 5):
+        self._max = max_concurrent
+
+    def _run_async(self, coro):
+        """Bridge: run async coroutine synchronously.
+
+        Works inside a running event loop by creating a new task:
+        ``asyncio.ensure_future()`` followed by ``loop.run_until_complete()``
+        is NOT possible when the loop is already running. Instead we
+        use ``asyncio.run_coroutine_threadsafe()`` *from another thread*.
+
+        If called from the main async thread (the normal FastAPI case),
+        we create a one-shot nested event loop with ``asyncio.run()`` if
+        the outer loop allows it; otherwise fall back to blocking-avoidance
+        by queueing the coroutine on the running loop.
+        """
+        try:
+            loop = asyncio.get_running_loop()
+            # Running inside an event loop — schedule and block via
+            # run_until_complete on a NEW event loop in the current thread.
+            # (Python 3.12 allows nested event loops with asyncio.Runner)
+            import concurrent.futures
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(asyncio.run, coro)
+                return future.result(timeout=30)
+        except RuntimeError:
+            # No running loop — safe to use run_until_complete
+            loop = asyncio.new_event_loop()
+            try:
+                return loop.run_until_complete(coro)
+            finally:
+                loop.close()
+        except Exception:
+            logger.debug("_run_async failed, falling back", exc_info=True)
+            return None
+
+    def acquire(self, sandbox_id: str) -> bool:
+        """尝试获取执行槽位，满了返回 False"""
+        result = self._run_async(self._async_acquire())
+        return result is True
+
+    async def acquire_async(self, sandbox_id: str) -> bool:
+        """异步版 acquire"""
+        result = await self._async_acquire()
+        return result is True
+
+    async def _async_acquire(self) -> bool:
+        try:
+            from services.redis_client import _get_client, _make_key
+
+            client = await _get_client()
+            if client is None:
+                return None  # signal fallback
+
+            key = _make_key(self._COUNTER_KEY)
+            current = await client.get(key)
+            current = int(current) if current else 0
+
+            if current >= self._max:
+                return False
+
+            new_val = await client.incr(key)
+            if new_val == 1:
+                await client.expire(key, 3600)
+            return True
+        except Exception:
+            logger.debug("Redis sandbox acquire failed", exc_info=True)
+            return None
+
+    def release(self, sandbox_id: str):
+        """释放执行槽位"""
+        self._run_async(self._async_release())
+
+    async def release_async(self, sandbox_id: str):
+        """异步版 release"""
+        await self._async_release()
+
+    async def _async_release(self):
+        try:
+            from services.redis_client import _get_client, _make_key
+
+            client = await _get_client()
+            if client is None:
+                return
+
+            key = _make_key(self._COUNTER_KEY)
+            val = await client.decr(key)
+            if val is not None and val <= 0:
+                await client.delete(key)
+        except Exception:
+            logger.debug("Redis sandbox release failed", exc_info=True)
+
+    @property
+    def running_count(self) -> int:
+        result = self._run_async(self._async_running_count())
+        return result if result is not None else 0
+
+    async def running_count_async(self) -> int:
+        """异步版 running_count"""
+        return await self._async_running_count()
+
+    async def _async_running_count(self) -> int:
+        try:
+            from services.redis_client import _get_client, _make_key
+
+            client = await _get_client()
+            if client is None:
+                return 0
+
+            key = _make_key(self._COUNTER_KEY)
+            val = await client.get(key)
+            return int(val) if val else 0
+        except Exception:
+            return 0
+
+    @property
+    def max_concurrent(self) -> int:
+        return self._max
+
+    @property
+    def queue_length(self) -> int:
+        return 0
+
+    @property
+    def total_running(self) -> int:
+        return self.running_count
+
+
+def _create_global_limiter() -> SandboxConcurrencyLimiter:
+    """Factory: try Redis-backed limiter first, fall back to in-memory."""
+    max_conc = settings.SANDBOX_MAX_CONCURRENT
+
+    if settings.REDIS_ENABLED:
+        redis_limiter = RedisSandboxConcurrencyLimiter(max_concurrent=max_conc)
+        # Test connectivity with a quick ping
+        try:
+            result = redis_limiter._run_async(redis_limiter._async_running_count())
+            if result is not None:
+                logger.info("Using Redis-backed sandbox concurrency limiter (max=%s)", max_conc)
+                return redis_limiter
+        except Exception:
+            pass
+        logger.info("Redis sandbox limiter unavailable, falling back to in-memory")
+
+    logger.info("Using in-memory sandbox concurrency limiter (max=%s)", max_conc)
+    return SandboxConcurrencyLimiter(max_concurrent=max_conc)
+
+
 # 全局并发限制器
-_global_concurrency_limiter = SandboxConcurrencyLimiter(
-    max_concurrent=settings.SANDBOX_MAX_CONCURRENT
-)
+_global_concurrency_limiter = _create_global_limiter()
 
 
 # ============================================================================

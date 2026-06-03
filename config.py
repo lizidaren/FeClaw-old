@@ -107,6 +107,17 @@ class Settings(BaseSettings):
     # Session Memory 配置
     SESSION_MEMORY_ENABLED: bool = True
 
+    # Redis 配置
+    REDIS_HOST: str = "localhost"
+    REDIS_PORT: int = 6379
+    REDIS_USERNAME: str = ""
+    REDIS_PASSWORD: str = ""
+    REDIS_DB: int = 0
+
+    @property
+    def REDIS_ENABLED(self) -> bool:
+        return bool(self.REDIS_PASSWORD) or bool(self.REDIS_USERNAME)
+
     # 缓存配置
     CACHE_TTL: int = 300  # 搜索结果缓存 TTL（秒）
     TOOL_TIMEOUT: int = 120  # 工具调用超时（秒）

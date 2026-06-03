@@ -29,26 +29,47 @@ class MemoryCache:
     - 最大 64MB（可配置）
     - 文件 >10MB 不缓存到内存（直接走磁盘缓存或 COS）
     - 线程安全 (threading.RLock)
+    - 可选 Redis 二级缓存（设置 redis_ttl > 0 启用）
     """
 
-    def __init__(self, max_size_mb: int = 64):
+    def __init__(self, max_size_mb: int = 64, redis_ttl: int = 0):
         self.max_bytes = max_size_mb * 1024 * 1024
         self._cache: Dict[str, MemCacheEntry] = {}
         self._current_bytes = 0
         self._lock = threading.RLock()
+        self.redis_ttl = redis_ttl
+
+    def _redis_run(self, coro):
+        """Run async Redis coroutine synchronously, return None on failure."""
+        import asyncio
+        try:
+            return asyncio.run(coro)
+        except RuntimeError:
+            return None
+        except Exception:
+            return None
 
     def get(self, key: str) -> Optional[bytes]:
-        """获取缓存内容（更新 LRU）"""
+        """获取缓存内容（更新 LRU）；Redis miss 时回退到内存"""
         with self._lock:
             entry = self._cache.get(key)
-            if entry is None:
-                return None
-            entry.last_access = time.time()
-            entry.access_count += 1
-            return entry.data
+            if entry is not None:
+                entry.last_access = time.time()
+                entry.access_count += 1
+                return entry.data
+
+        # 内存未命中，尝试 Redis
+        if self.redis_ttl > 0:
+            data = self._redis_redis_get(key)
+            if data:
+                # 回填到内存缓存
+                self.put(key, data)
+                return data
+
+        return None
 
     def put(self, key: str, data: bytes, mtime: float = None):
-        """写入缓存（自动淘汰）"""
+        """写入缓存（自动淘汰），同时写入 Redis（如果启用）"""
         if len(data) > 10 * 1024 * 1024:  # > 10MB，不缓存到内存
             return
 
@@ -72,6 +93,10 @@ class MemoryCache:
             self._cache[key] = entry
             self._current_bytes += len(data)
 
+        # 写入 Redis 二级缓存
+        if self.redis_ttl > 0:
+            self._redis_redis_set(key, data)
+
     def _evict_one(self) -> bool:
         """LRU 淘汰一个，返回是否成功淘汰"""
         if not self._cache:
@@ -82,14 +107,16 @@ class MemoryCache:
         return True
 
     def invalidate(self, key: str):
-        """失效缓存"""
+        """失效缓存（内存 + Redis）"""
         with self._lock:
             entry = self._cache.pop(key, None)
             if entry:
                 self._current_bytes -= entry.size
+        if self.redis_ttl > 0:
+            self._redis_redis_delete(key)
 
     def invalidate_prefix(self, prefix: str):
-        """失效匹配前缀的所有缓存"""
+        """失效匹配前缀的所有缓存（仅内存，Redis keys 不批量扫描）"""
         with self._lock:
             keys = [k for k in self._cache if k.startswith(prefix)]
             for k in keys:
@@ -104,6 +131,47 @@ class MemoryCache:
     def entry_count(self) -> int:
         with self._lock:
             return len(self._cache)
+
+    # ---- Redis helpers (private) ----
+
+    def _redis_redis_get(self, key: str) -> Optional[bytes]:
+        try:
+            return self._redis_run(self._async_redis_get(key))
+        except Exception:
+            return None
+
+    async def _async_redis_get(self, key: str) -> Optional[bytes]:
+        from services.redis_client import _get_client, _make_key
+        client = await _get_client()
+        if client is None:
+            return None
+        return await client.get(_make_key(f"cache:{key}"))
+
+    def _redis_redis_set(self, key: str, data: bytes):
+        try:
+            self._redis_run(self._async_redis_set(key, data))
+        except Exception:
+            pass
+
+    async def _async_redis_set(self, key: str, data: bytes):
+        from services.redis_client import _get_client, _make_key
+        client = await _get_client()
+        if client is None:
+            return
+        await client.setex(_make_key(f"cache:{key}"), self.redis_ttl, data)
+
+    def _redis_redis_delete(self, key: str):
+        try:
+            self._redis_run(self._async_redis_delete(key))
+        except Exception:
+            pass
+
+    async def _async_redis_delete(self, key: str):
+        from services.redis_client import _get_client, _make_key
+        client = await _get_client()
+        if client is None:
+            return
+        await client.delete(_make_key(f"cache:{key}"))
 
 
 class DiskCache:
