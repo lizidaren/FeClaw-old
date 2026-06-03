@@ -1110,3 +1110,73 @@ def cleanup_stale_fuses(timeout: int = 1800) -> int:
 def get_active_fuse_count() -> int:
     """返回当前活跃的 sandbox FUSE 实例数"""
     return len(_SANDBOX_FUSE_REGISTRY)
+
+
+# ── FUSE 健康检查 watchdog（Level 2 自动恢复） ────────────────
+
+def fuse_is_alive(mount_dir: str) -> bool:
+    """Real health check — try to list the mount directory.
+
+    Returns False if:
+    - mount_dir doesn't exist
+    - mount_dir returns 'Transport endpoint is not connected' (zombie)
+    - any other OS error
+    """
+    if not os.path.exists(mount_dir):
+        return False
+    try:
+        os.listdir(mount_dir)
+        return True
+    except OSError:
+        return False
+
+
+def fuse_health_watchdog(mount_dir: str, vfs, cache_ttl: int = 60,
+                         cos_prefix: str = "feclaw/"):
+    """Background thread that checks FUSE health every 30 seconds.
+
+    If FUSE dies, clean up the zombie mount and restart the daemon.
+    This runs in a daemon thread so it won't block shutdown.
+    """
+    import threading
+    import subprocess
+    import time as _time
+
+    check_interval = 30
+
+    while True:
+        _time.sleep(check_interval)
+
+        if fuse_is_alive(mount_dir):
+            continue
+
+        logger.warning(
+            f"FUSE health check failed for {mount_dir} — "
+            f"attempting auto-recovery"
+        )
+
+        try:
+            # 强制卸载 zombie 挂载
+            subprocess.run(
+                ["fusermount3", "-u", mount_dir],
+                capture_output=True, timeout=10,
+            )
+            subprocess.run(
+                ["fusermount3", "-uz", mount_dir],
+                capture_output=True, timeout=10,
+            )
+        except Exception as e:
+            logger.error(f"FUSE watchdog cleanup error: {e}")
+
+        try:
+            # 重启 FUSE 守护进程（在独立 daemon 线程中运行）
+            restart_thread = threading.Thread(
+                target=start_fuse_background,
+                args=(vfs, mount_dir, cache_ttl, cos_prefix),
+                daemon=True,
+                name="fuse-daemon-restarted",
+            )
+            restart_thread.start()
+            logger.info(f"FUSE auto-recovery initiated for {mount_dir}")
+        except Exception as e:
+            logger.error(f"FUSE watchdog restart failed: {e}")

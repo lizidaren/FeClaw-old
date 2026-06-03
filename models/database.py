@@ -102,7 +102,7 @@ class WeChatMessage(Base):
     direction = Column(String(16), nullable=False)  # "sent" 或 "received"
     content = Column(Text, nullable=False)
     message_type = Column(String(32), nullable=True)
-    client_id = Column(String(64), nullable=True)
+    client_id = Column(Text, nullable=True)
     msg_id = Column(String(64), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 

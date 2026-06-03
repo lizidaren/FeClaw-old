@@ -170,6 +170,18 @@ async def lifespan(app: FastAPI):
                 )
                 fuse_mounted = True
                 logger.info(f"FUSE daemon started: {settings.FUSE_MOUNT_DIR}")
+
+                # Start FUSE health watchdog (Level 2 auto-recovery)
+                import threading
+                from services.vfs_fuse_daemon import fuse_health_watchdog
+                watchdog_thread = threading.Thread(
+                    target=fuse_health_watchdog,
+                    args=(settings.FUSE_MOUNT_DIR, vfs, settings.FUSE_CACHE_TTL),
+                    daemon=True,
+                    name="fuse-watchdog",
+                )
+                watchdog_thread.start()
+                logger.info("FUSE health watchdog started")
             except Exception as e:
                 logger.warning(f"FUSE daemon failed to start: {e}")
         elif settings.FUSE_AUTO_FALLBACK:
