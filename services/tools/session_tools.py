@@ -573,7 +573,7 @@ JSON："""
                     path = args.get("path", "")
                     if path:
                         try:
-                            tool_result = self.vfs.cat(path)[:2000]
+                            tool_result = (await self.vfs.async_cat(path))[:2000]
                             if tool_result.startswith("Error"):
                                 tool_result = f"读取失败: {tool_result}"
                         except Exception as e:
@@ -581,7 +581,7 @@ JSON："""
                 elif func_name == "file_list":
                     path = args.get("path", "")
                     try:
-                        items = self.vfs.ls(path)
+                        items = await self.vfs.async_ls(path)
                         tool_result = "\n".join(items[:20]) if items else "(空)"
                     except Exception as e:
                         tool_result = f"列出目录失败: {e}"

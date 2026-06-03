@@ -6,6 +6,7 @@ Agent 工具服务 - Bash/Python 执行工具
 import re
 import os
 import shlex
+import asyncio
 import logging
 from typing import List, Dict, Any, Optional
 
@@ -26,7 +27,7 @@ class BashToolsMixin(AgentToolsServiceBase):
     # ========== Bash 工具 ==========
 
     @tool(description='执行 bash 命令。支持：mkdir, ls, cat, grep, find, head, tail, wc, echo, pwd, cd, cp, mv, rm, python3（在沙箱中执行Python代码，支持 python3 -c "code" 单行执行和 python3 script.py 脚本执行，可访问 /workspace/ 目录下的文件）', category="code")
-    def bash(self, command: str) -> str:
+    async def bash(self, command: str) -> str:
         """执行 bash 命令（委托给 VirtualFileSystem 或 Python 沙箱）"""
         stripped = command.strip()
 
@@ -45,16 +46,16 @@ class BashToolsMixin(AgentToolsServiceBase):
 
         # 检测 Python 命令（直接开头）
         if stripped.startswith("python3 ") or stripped.startswith("python ") or stripped == "python3" or stripped == "python":
-            return self._exec_python(stripped)
+            return await self._exec_python(stripped)
 
         # 检测包含 python3/python 的复合命令
         if " python3 " in stripped or " python " in stripped or stripped.endswith(" python3") or stripped.endswith(" python"):
-            return self._exec_python_compound(stripped)
+            return await self._exec_python_compound(stripped)
 
         # FUSE 模式：用 sandbox 的真实 bash 执行
         from services.vfs_fuse_daemon import check_fuse_available
         if check_fuse_available() and self._has_active_sandbox():
-            return self._exec_bash_in_sandbox(stripped)
+            return await asyncio.to_thread(self._exec_bash_in_sandbox, stripped)
 
         # 有活跃 sandbox 且是文件操作时，失效 MetadataCache 确保缓存与 sandbox 一致
         if self._has_active_sandbox() and self._is_file_operation(stripped):
@@ -62,7 +63,7 @@ class BashToolsMixin(AgentToolsServiceBase):
             meta_cache = MetadataCache()
             meta_cache.invalidate_all()
 
-        return self._vfs.execute(command)
+        return await asyncio.to_thread(self._vfs.execute, command)
 
     def _has_active_sandbox(self) -> bool:
         """检查是否有活跃的 sandbox"""
@@ -76,7 +77,7 @@ class BashToolsMixin(AgentToolsServiceBase):
         first_word = parts[0] if parts else ""
         return first_word in file_ops and "/workspace" in command
 
-    def _exec_python_compound(self, command: str) -> str:
+    async def _exec_python_compound(self, command: str) -> str:
         """处理包含 Python 的复合命令（支持 && 分隔）
 
         cd 和非 python 命令用 VFS 执行，python 命令从 VFS 读取脚本内容后执行。
@@ -94,7 +95,7 @@ class BashToolsMixin(AgentToolsServiceBase):
                 vfs_commands.append(part)
 
         for cmd in vfs_commands:
-            self._vfs.execute(cmd)
+            await asyncio.to_thread(self._vfs.execute, cmd)
 
         if not python_cmd:
             return "(无 Python 命令)"
@@ -108,7 +109,7 @@ class BashToolsMixin(AgentToolsServiceBase):
             script_path = m.group(1).strip()
             if not script_path.startswith('/'):
                 script_path = "/workspace/" + script_path
-            content = self._vfs.cat(script_path)
+            content = await self._vfs.async_cat(script_path)
             if content.startswith("[Error") or not content:
                 return f"(文件不存在或读取失败: {script_path})\n{content}"
             result = self._sandbox.exec_code(content, timeout=300, cwd="/workspace")
@@ -129,7 +130,7 @@ class BashToolsMixin(AgentToolsServiceBase):
             self._sandbox._sync_local_to_vfs()
         return output if output else "(无输出)"
 
-    def _exec_python(self, command: str) -> str:
+    async def _exec_python(self, command: str) -> str:
         """执行 Python 命令（通过沙箱）
 
         支持:
@@ -152,7 +153,7 @@ class BashToolsMixin(AgentToolsServiceBase):
                 if not script_path.startswith('/'):
                     script_path = self._vfs._cwd.rstrip('/') + '/' + script_path
                 try:
-                    content = self._vfs.cat(script_path)
+                    content = await self._vfs.async_cat(script_path)
                     if content.startswith("[Error") or not content:
                         return f"(文件不存在或读取失败: {script_path})\n{content}"
                     result = self._sandbox.exec_code(content, timeout=300)

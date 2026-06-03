@@ -206,7 +206,8 @@ class AgentExecutor:
             model: 模型名称（默认 settings.AGENT_LLM_MODEL）
             reasoning_effort: 深度思考强度（默认 settings.AGENT_LLM_REASONING_EFFORT）
         """
-        MAX_TOOL_ROUNDS = 50
+        MAX_TOOL_ROUNDS = 25
+        TOOL_LOOP_TIMEOUT = 120  # 整体工具循环超时（秒）
         actual_provider = provider or settings.AGENT_LLM_PROVIDER
         actual_model = model or settings.AGENT_LLM_MODEL
         actual_reasoning = reasoning_effort if reasoning_effort is not None else settings.AGENT_LLM_REASONING_EFFORT
@@ -382,7 +383,13 @@ class AgentExecutor:
             actual_reasoning = "high"
             logger.info("[AgentExecutor] SmartRouter: thinking=high (SR override)")
 
+        _loop_start = time.time()
         for round_num in range(MAX_TOOL_ROUNDS):
+            # 整体超时检查
+            if time.time() - _loop_start > TOOL_LOOP_TIMEOUT:
+                yield Step(step_type="final", content="抱歉，工具执行超时，请简化请求后重试。")
+                return
+
             # 如果是第二轮及以后（即工具执行后），先输出分隔空行
             if round_num > 0:
                 yield Step(step_type="token", content="\n\n")

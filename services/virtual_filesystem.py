@@ -828,6 +828,33 @@ class VirtualFileSystem:
         except Exception as e:
             return f"Error: 读取失败: {e}"
 
+    # ========== Async wrappers (avoid blocking event loop on COS I/O) ==========
+
+    async def async_cat(self, *paths: str) -> str:
+        """异步版本的 cat — 在线程池执行，不阻塞事件循环"""
+        return await asyncio.to_thread(self.cat, *paths)
+
+    async def async_write(self, path: str, content: str) -> str:
+        """异步写入文件 (覆盖) — 在线程池执行 echo，不阻塞事件循环"""
+        return await asyncio.to_thread(self.echo, content, path, False)
+
+    async def async_ls(self, path: str = "", show_all: bool = False, long_format: bool = False,
+                       human: bool = False, recursive: bool = False, classify: bool = False,
+                       sort_by: str = "name", reverse: bool = False,
+                       directory_only: bool = False, show_inode: bool = False,
+                       oneline: bool = False) -> str:
+        """异步版本的 ls — 在线程池执行，不阻塞事件循环"""
+        return await asyncio.to_thread(
+            self.ls, path, show_all=show_all, long_format=long_format,
+            human=human, recursive=recursive, classify=classify,
+            sort_by=sort_by, reverse=reverse, directory_only=directory_only,
+            show_inode=show_inode, oneline=oneline,
+        )
+
+    async def async_read_file(self, path: str) -> str:
+        """异步读取单个文件 — 在线程池执行，不阻塞事件循环"""
+        return await asyncio.to_thread(self._read_file, path)
+
     def _vpath_to_config_key(self, vpath: str) -> str:
         """将 VFS 相对路径转为 DB config key
 

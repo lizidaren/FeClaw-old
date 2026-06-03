@@ -161,7 +161,7 @@ class AIToolsMixin(AgentToolsServiceBase):
     # ========== 模式切换 ==========
 
     @tool(description="切换 Agent 工作模式", category="agent")
-    def switch_mode(self, mode: str, reason: str = "") -> str:
+    async def switch_mode(self, mode: str, reason: str = "") -> str:
         """切换 Agent 工作模式"""
         valid_modes = ["learning", "code"]
         if mode not in valid_modes:
@@ -173,7 +173,7 @@ class AIToolsMixin(AgentToolsServiceBase):
         mode_content = f"mode: {mode}\nreason: {reason}\nupdated_at: {datetime.now().isoformat()}\n"
 
         try:
-            return self._vfs.echo(mode_content, "agent/mode.md", append=False)
+            return await self._vfs.async_write("agent/mode.md", mode_content)
         except Exception as e:
             return f"Error: 切换模式失败: {e}"
 

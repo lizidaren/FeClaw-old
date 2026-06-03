@@ -10,7 +10,7 @@ load_dotenv()
 from services.storage_service import StorageService
 
 TEMPLATES_DIR = "public/feclaw/templates"
-COS_PREFIX = "public/feclaw/templates"  # 公共路径
+COS_PREFIX = "feclaw/public/feclaw/templates"  # 公共路径（含 cos_prefix）
 
 def upload_template(app_id: str):
     """上传一个 App 模板到 COS"""

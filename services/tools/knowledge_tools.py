@@ -165,7 +165,7 @@ class KnowledgeToolsMixin(AgentToolsServiceBase):
         "调用此工具获取完整正文。参数 key 和 source 来自注入标注。",
         category="knowledge",
     )
-    def knowledge_get(self, key: str, source: str = "public") -> str:
+    async def knowledge_get(self, key: str, source: str = "public") -> str:
         """
         获取知识库条目的完整原文。
 
@@ -180,7 +180,7 @@ class KnowledgeToolsMixin(AgentToolsServiceBase):
                 vfs_path = vfs_path.split("::")[0]
             vfs_path = vfs_path.lstrip("/")
             try:
-                content = self.vfs.cat(vfs_path)
+                content = await self.vfs.async_cat(vfs_path)
                 if content and not content.startswith("Error"):
                     _name = vfs_path.rsplit("/", 1)[-1] if "/" in vfs_path else vfs_path
                     return ToolResult(content, summary=f"成功读取 {_name}")
