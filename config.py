@@ -149,7 +149,8 @@ class Settings(BaseSettings):
     FUSE_AUTO_FALLBACK: bool = True  # FUSE 不可用时自动回退到仿真模式
 
     class Config:
-        env_file = ".env"
+        env_file = '.env'
+        env_file_encoding = 'utf-8'
         case_sensitive = True
 
 

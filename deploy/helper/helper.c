@@ -127,7 +127,7 @@ int main(int argc, char *argv[]) {
     struct sock_filter seccomp_filter[] = {
         /* Check architecture (prevent int $0x80 32-bit ABI bypass) */
         BPF_STMT(BPF_LD | BPF_W | BPF_ABS, 4),                 /* load arch */
-        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 0, 1), /* if != x86_64: skip */
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 1, 0), /* if x86_64: skip KILL */
         BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL),           /* -> KILL */
 
         /* Load syscall number */

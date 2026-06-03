@@ -69,16 +69,29 @@ async def lifespan(app: FastAPI):
     from sqlalchemy import text
     with engine.connect() as conn:
         # 检查 users 表是否有 email 列
-        result = conn.execute(text("PRAGMA table_info(users)"))
-        columns = [row[1] for row in result.fetchall()]
+        from config import DATABASE_URL
+        if DATABASE_URL.startswith("mysql"):
+            result = conn.execute(text(
+                "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
+                "WHERE TABLE_NAME = 'users' AND TABLE_SCHEMA = DATABASE()"
+            ))
+        else:
+            result = conn.execute(text("PRAGMA table_info(users)"))
+        columns = [row[0] for row in result.fetchall()]
         if 'email' not in columns:
             conn.execute(text("ALTER TABLE users ADD COLUMN email VARCHAR(128)"))
             conn.commit()
             logger.info("Added email column to users table")
 
         # 数据库迁移：检查 agent_profiles 表是否有 sr_enabled 列
-        result = conn.execute(text("PRAGMA table_info(agent_profiles)"))
-        columns = [row[1] for row in result.fetchall()]
+        if DATABASE_URL.startswith("mysql"):
+            result = conn.execute(text(
+                "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
+                "WHERE TABLE_NAME = 'agent_profiles' AND TABLE_SCHEMA = DATABASE()"
+            ))
+        else:
+            result = conn.execute(text("PRAGMA table_info(agent_profiles)"))
+        columns = [row[0] for row in result.fetchall()]
         if 'sr_enabled' not in columns:
             conn.execute(text("ALTER TABLE agent_profiles ADD COLUMN sr_enabled BOOLEAN DEFAULT 0"))
             conn.commit()

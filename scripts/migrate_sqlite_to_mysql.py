@@ -156,12 +156,30 @@ try:
         columns = [c.name for c in table.columns]
         row_dicts = [{col: getattr(row, col) for col in columns} for row in rows]
 
-        # 写入 MySQL（每个连接单独 SET FK 检查，避免 session 作用域问题）
+        # 修复 NULL 值和截断超长数据：
+        # MySQL 的 NOT NULL/VARCHAR(n) 比 SQLite 严格，
+        # SQLite 不检查 NOT NULL 也不检查 VARCHAR 长度
+        for rd in row_dicts:
+            for col in table.columns:
+                val = rd.get(col.name)
+                if val is not None:
+                    # 截断：VARCHAR(n) 超长数据
+                    type_name = col.type.__class__.__name__
+                    if 'String' in type_name and hasattr(col.type, 'length'):
+                        max_len = col.type.length
+                        if isinstance(val, str) and max_len and len(val) > max_len:
+                            rd[col.name] = val[:max_len]
+                elif val is None and not col.nullable and col.default is None:
+                    # 补默认值：NOT NULL 列的 None
+                    if 'String' in type_name or 'Text' in type_name:
+                        rd[col.name] = ''
+                    elif 'Integer' in type_name:
+                        rd[col.name] = 0
+
+        # 写入 MySQL（使用 Table.insert() 而非 raw SQL，自动处理保留字）
         with mysql_engine.connect() as conn:
             conn.execute(text("SET FOREIGN_KEY_CHECKS = 0"))
-            col_names = ", ".join(columns)
-            placeholders = ", ".join([f":{c}" for c in columns])
-            stmt = text(f"INSERT INTO {table_name} ({col_names}) VALUES ({placeholders})")
+            stmt = table.insert()
             conn.execute(stmt, row_dicts)
             conn.execute(text("SET FOREIGN_KEY_CHECKS = 1"))
             conn.commit()

@@ -669,7 +669,7 @@ class SandboxManager:
         opts = self._build_bwrap_base_opts(script_path)
 
         if NetworkIsolationManager.check():
-            # 加入共享 sandbox netns：sudo ip netns exec feclaw-sandbox bwrap ...
+            # 加入共享 sandbox netns：setuid helper → setns → privilege drop → bwrap
             return NetworkIsolationManager.get_netns_prefix() + opts + [python_bin, script_path]
         else:
             # 回退：netns 不可用时，bwrap 默认继承宿主机 netns (--share-net)

@@ -69,9 +69,9 @@ class NetworkIsolationManager:
         The helper:
         1. Opens feclaw-sandbox netns fd (setuid root → EUID=root)
         2. Calls setns(CLONE_NEWNET) — enters shared netns
-        3. Drops privileges: setgroups(0) + setgid + setuid (EUID=lch)
-        4. Locks with PR_SET_NO_NEW_PRIVS
-        5. Execs bwrap as user lch
+        3. NO_NEW_PRIVS + seccomp BPF (7 dangerous syscalls blocked)
+        4. Drops privileges: setgroups(0) + setgid + setuid (EUID=lch)
+        5. Execs bwrap as user lch with seccomp active
 
         Fallback: returns empty list if helper doesn't exist
         (sandbox runs without network isolation)
