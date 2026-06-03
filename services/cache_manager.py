@@ -38,14 +38,20 @@ class MemoryCache:
         self._current_bytes = 0
         self._lock = threading.RLock()
         self.redis_ttl = redis_ttl
+        self._redis_loop = None
+        self._redis_thread = None
 
     def _redis_run(self, coro):
-        """Run async Redis coroutine synchronously, return None on failure."""
+        """Run async Redis coroutine synchronously via a shared background event loop."""
         import asyncio
         try:
-            return asyncio.run(coro)
-        except RuntimeError:
-            return None
+            if self._redis_loop is None:
+                self._redis_loop = asyncio.new_event_loop()
+                import threading
+                self._redis_thread = threading.Thread(target=self._redis_loop.run_forever, daemon=True)
+                self._redis_thread.start()
+            future = asyncio.run_coroutine_threadsafe(coro, self._redis_loop)
+            return future.result(timeout=10)
         except Exception:
             return None
 

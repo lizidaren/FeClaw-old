@@ -233,6 +233,14 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             logger.error(f"Failed to close WeChat HTTP session: {e}")
 
+        # 断开 Redis 连接
+        try:
+            from services.redis_client import disconnect
+            await disconnect()
+            logger.info("Redis disconnected")
+        except Exception as e:
+            logger.error(f"Redis disconnect failed: {e}")
+
 
 # 创建应用
 app = FastAPI(

@@ -125,32 +125,30 @@ async def delete(key: str) -> bool:
 
 
 async def incr(key: str, ttl: int = 0) -> Optional[int]:
-    """Increment a counter. If ttl>0, set expiry on first creation."""
+    """Increment a counter. If ttl>0, set expiry (non-atomic but acceptable)."""
     try:
         client = await _get_client()
         if client is None:
             return None
         full_key = _make_key(key)
         val = await client.incr(full_key)
-        if ttl > 0 and val == 1:
+        if ttl > 0:
             await client.expire(full_key, ttl)
-        return val
+        return int(val)
     except Exception:
         logger.debug("Redis INCR failed for key=%s", key, exc_info=True)
         return None
 
 
 async def decr(key: str) -> Optional[int]:
-    """Decrement a counter."""
+    """Decrement a counter (capped at 0, non-atomic but avoids SET race)."""
     try:
         client = await _get_client()
         if client is None:
             return None
-        val = await client.decr(_make_key(key))
-        if val < 0:
-            await client.set(_make_key(key), "0")
-            return 0
-        return val
+        full_key = _make_key(key)
+        val = await client.decr(full_key)
+        return max(0, int(val))
     except Exception:
         logger.debug("Redis DECR failed for key=%s", key, exc_info=True)
         return None

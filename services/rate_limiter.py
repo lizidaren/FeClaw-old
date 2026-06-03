@@ -144,11 +144,12 @@ class RedisTokenBucket:
             window_start = now - self._window
 
             await client.zremrangebyscore(key, 0, window_start)
-            await client.zadd(key, {f"{now}:{os.urandom(4).hex()}": now})
-            count = await client.zcard(key)
+            await client.zadd(key, {f"{now}:{os.urandom(4).hex()}": tokens})
+            entries = await client.zrange(key, 0, -1, withscores=True)
+            total = sum(int(s) for _, s in entries)
             await client.expire(key, 2)
 
-            return count <= self.rate
+            return total <= self.rate
         except Exception:
             logger.debug("Redis rate-limit check failed, allowing", exc_info=True)
             return True

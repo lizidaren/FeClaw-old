@@ -168,15 +168,13 @@ class RedisSandboxConcurrencyLimiter:
                 return None  # signal fallback
 
             key = _make_key(self._COUNTER_KEY)
-            current = await client.get(key)
-            current = int(current) if current else 0
-
-            if current >= self._max:
-                return False
-
+            # INCR-first: avoid TOCTOU race between GET+check+INCR
             new_val = await client.incr(key)
             if new_val == 1:
                 await client.expire(key, 3600)
+            if new_val > self._max:
+                await client.decr(key)
+                return False
             return True
         except Exception:
             logger.debug("Redis sandbox acquire failed", exc_info=True)
