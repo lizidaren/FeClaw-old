@@ -345,32 +345,16 @@ class _SockFprog(_ctypes.Structure):
     _fields_ = [("len", _ctypes.c_ushort), ("filter_ptr", _ctypes.c_void_p)]
 
 # BPF bytecode
-_bpf_b64 = """\\{_SECCOMP_BPF_B64}"""
-_bpf_bytes = _b64.b64decode(_bpf_b64)
+_bpf_bytes = _b64.b64decode("{_SECCOMP_BPF_B64}")
 _ninsns = len(_bpf_bytes) // 8
 
 # Load libc
 _libc = _ctypes.CDLL(None, use_errno=True)
 
-# 1) no_new_privs
+# 1) no_new_privs（禁止提权）
 _libc.prctl(_PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)
 
-# 2) clear cap_eff bounding set (安全加固)
-try:
-    import ctypes.util as _ctu
-    _libcap = _ctypes.CDLL(_ctu.find_library("cap") or "libcap.so.2", use_errno=True)
-    _cap_t = _ctypes.c_void_p
-    _libcap.cap_get_proc.restype = _cap_t
-    _libcap.cap_clear_flag.restype = _ctypes.c_int
-    _libcap.cap_set_proc.restype = _ctypes.c_int
-    _cap = _libcap.cap_get_proc()
-    if _cap:
-        _libcap.cap_clear_flag(_cap, 2)  # CAP_EFFECTIVE=2
-        _libcap.cap_set_proc(_cap)
-except Exception as e:
-    logger.warning(f"[Sandbox] Seccomp capability drop failed: {{e}}")
-
-# 3) prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, prog)
+# 2) prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, prog)
 _filter_arr = (_ctypes.c_ubyte * len(_bpf_bytes)).from_buffer_copy(_bpf_bytes)
 _prog = _SockFprog()
 _prog.len = _ninsns
@@ -795,8 +779,7 @@ def _vfs_walk(top, topdown=True, onerror=None, followlinks=False):
                     nondirs.append(name)
             except OSError:
                 nondirs.append(name)
-            except Exception as e:
-                logger.debug(f"[VFS] stat failed for {name}: {e}")
+            except Exception:
                 nondirs.append(name)
         if topdown:
             yield top, dirs, nondirs

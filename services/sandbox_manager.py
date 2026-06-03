@@ -613,7 +613,7 @@ class SandboxManager:
 
         opts = [
             "bwrap", "--unshare-pid", "--unshare-ipc", "--unshare-uts",
-            "--unshare-cgroup",
+            "--unshare-cgroup", "--die-with-parent",
             "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
             # 系统二进制（标准路径，非递归 bind-mount 覆盖不到子挂载点如 /usr/local）
             "--ro-bind", "/usr", "/usr",
@@ -646,11 +646,19 @@ class SandboxManager:
             if os.path.exists(extra_path):
                 opts += ["--ro-bind-try", extra_path, extra_path]
 
-        # FUSE 挂载
+        # 检查全局 FUSE 是否可用（独立于 per-agent workspace）
+        _global_fuse_ok = settings.FUSE_ENABLED and _check_fuse_cached()
+
         if self._is_fuse_ready():
             self._ensure_sandbox_fuse()
             opts += ["--bind", self._get_fuse_bind_source(), "/workspace"]
             opts += ["--setenv", "FECLAW_USE_FUSE", "1"]
+
+        # /public 只读挂载（独立于 workspace，只要全局 FUSE 存活即可）
+        if _global_fuse_ok:
+            public_src = f"{settings.FUSE_MOUNT_DIR}/public"
+            if os.path.isdir(public_src):
+                opts += ["--ro-bind", public_src, "/public"]
 
         # 环境变量设置
         opts += [
