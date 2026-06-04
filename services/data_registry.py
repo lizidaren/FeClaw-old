@@ -76,7 +76,7 @@ def _infer_col_type(col) -> str:
 # ── Registry ──
 
 DATA_REGISTRY: Dict[str, DatasetConfig] = {
-    "vocabulary": DatasetConfig(
+    "vocabulary-gaokao-3500": DatasetConfig(
         model=VocabularyWord,
         label="高考词汇",
         search_fields=["word", "meaning"],

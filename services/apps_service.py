@@ -323,3 +323,100 @@ async def handle_code(agent_hash: str, app_id: str, body: Dict, route_config: Di
             return {"result": stdout}, 200
 
     return {"result": stdout}, 200
+
+
+# ── Data 路由处理 ──────────────────────────────────────────
+
+# Known query params (not treated as dynamic filters)
+_KNOWN_PARAMS = {"search", "page", "limit", "sort", "order", "schema"}
+
+
+async def handle_data(agent_hash: str, app_id: str, sub_path: str, route_config: Dict, request) -> tuple:
+    """Handle data type routes: schema, single-item, search/filter/paginate.
+
+    The endpoint in routes.json is a prefix; everything after it is sub_path.
+    """
+    from services.data_registry import get_config, QueryEngine
+    from models.database import SessionLocal
+
+    dataset = route_config.get("dataset", "")
+    config = get_config(dataset)
+    if config is None:
+        return {"error": "dataset_not_found", "dataset": dataset}, 404
+
+    sub_path = sub_path.strip("/")
+
+    # ── _schema ──
+    if sub_path == "_schema":
+        db = SessionLocal()
+        try:
+            total = db.query(config.model).count()
+        finally:
+            db.close()
+        return {
+            "dataset": dataset,
+            "label": config.label,
+            "total": total,
+            "schema": config.to_schema(),
+        }, 200
+
+    # ── Single item by identifier ──
+    if sub_path:
+        engine = QueryEngine(dataset, config)
+        db = SessionLocal()
+        try:
+            item = engine.get_by_identifier(db, sub_path)
+            if item is None:
+                return {
+                    "error": "item_not_found",
+                    "dataset": dataset,
+                    "identifier": sub_path,
+                }, 404
+            return item, 200
+        finally:
+            db.close()
+
+    # ── Search / filter / paginate (sub_path is empty) ──
+    query_params = dict(request.query_params)
+
+    search_val = query_params.get("search")
+    page = int(query_params.get("page", 1))
+    limit = int(query_params.get("limit", 20))
+    sort = query_params.get("sort")
+    order = query_params.get("order", "asc")
+    include_schema = query_params.get("schema", "true").lower() != "false"
+
+    # Parse dynamic filter params
+    exact_filters = {}
+    fuzzy_filters = {}
+    for key, val in query_params.items():
+        if ":" in key:
+            field, _, filter_val = key.partition(":")
+            if field and field not in _KNOWN_PARAMS:
+                fuzzy_filters[field] = filter_val or ""
+            continue
+        if key in _KNOWN_PARAMS:
+            continue
+        if val:
+            exact_filters[key] = val
+
+    limit = min(limit, config.max_limit)
+
+    engine = QueryEngine(dataset, config)
+    db = SessionLocal()
+    try:
+        result = engine.search(
+            db,
+            search=search_val,
+            page=page,
+            limit=limit,
+            sort=sort,
+            order=order,
+            exact_filters=exact_filters if exact_filters else None,
+            fuzzy_filters=fuzzy_filters if fuzzy_filters else None,
+        )
+        if include_schema:
+            result["schema"] = config.to_schema()
+        return result, 200
+    finally:
+        db.close()

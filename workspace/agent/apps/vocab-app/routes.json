@@ -22,6 +22,11 @@
         },
         "max_turns": 2
       }
+    },
+    {
+      "endpoint": "/data",
+      "type": "data",
+      "dataset": "vocabulary-gaokao-3500"
     }
   ]
 }

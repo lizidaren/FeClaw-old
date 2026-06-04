@@ -19,7 +19,7 @@ from pydantic import BaseModel
 
 from routers.feclaw_domain import extract_hash_from_host, get_user_for_page
 from services.apps_service import (
-    handle_static, handle_ai, handle_code,
+    handle_static, handle_ai, handle_code, handle_data,
     get_app_config, list_registered_apps, check_rate_limit,
 )
 
@@ -213,6 +213,13 @@ async def _route_request(app_id: str, path: str, request: Request, body: Optiona
     # 匹配路由
     matched_route = None
     for route in routes:
+        # Match data type routes as prefixes (everything after endpoint is sub-path)
+        if route.get("type") == "data":
+            endpoint_norm = route.get("endpoint", "").lstrip("/")
+            if path == endpoint_norm or path.startswith(endpoint_norm + "/"):
+                matched_route = route
+                break
+
         endpoint = route.get("endpoint", "").lstrip("/")
         if path == endpoint:
             matched_route = route
@@ -290,6 +297,17 @@ async def _route_request(app_id: str, path: str, request: Request, body: Optiona
             except Exception:
                 body = {}
         result, status_code = await handle_code(agent_hash, app_id, body, matched_route)
+        return JSONResponse(content=result, status_code=status_code)
+
+    elif route_type == "data":
+        # sub_path is everything after the endpoint prefix
+        endpoint = matched_route.get("endpoint", "/data").lstrip("/")
+        sub_path = path
+        if sub_path.startswith(endpoint):
+            sub_path = sub_path[len(endpoint):]
+        if not sub_path.startswith("/"):
+            sub_path = "/" + sub_path
+        result, status_code = await handle_data(agent_hash, app_id, sub_path, matched_route, request)
         return JSONResponse(content=result, status_code=status_code)
 
     raise HTTPException(status_code=400, detail=f"Unknown route type: {route_type}")
