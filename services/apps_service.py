@@ -58,25 +58,27 @@ def _get_vfs(agent_hash: str) -> VirtualFileSystem:
     return VirtualFileSystem(agent_hash=agent_hash)
 
 
+def _load_app_config(agent_hash: str, app_id: str) -> Optional[Dict]:
+    """从 VFS 加载 App 配置（不修改 _registered_apps）"""
+    vfs = _get_vfs(agent_hash)
+    config = vfs.cat(f"{APPS_DIR}/{app_id}/routes.json")
+    if config and not config.startswith("Error:"):
+        try:
+            return json.loads(config)
+        except json.JSONDecodeError:
+            return None
+    return None
+
+
 def get_app_config(agent_hash: str, app_id: str) -> Optional[Dict]:
-    """加载 App 配置"""
+    """加载 App 配置（只读，不修改 _registered_apps）"""
     # 1. 先查注册的内存索引
     agent_apps = _registered_apps.get(agent_hash, {})
     if app_id in agent_apps:
         return agent_apps[app_id]
 
     # 2. 查 VFS 工作区
-    vfs = _get_vfs(agent_hash)
-    config = vfs.cat(f"{APPS_DIR}/{app_id}/routes.json")
-    if config and not config.startswith("Error:"):
-        try:
-            parsed = json.loads(config)
-            _registered_apps.setdefault(agent_hash, {})[app_id] = parsed
-            return parsed
-        except json.JSONDecodeError:
-            return None
-
-    return None
+    return _load_app_config(agent_hash, app_id)
 
 
 async def register_app(agent_hash: str, app_id: str) -> Optional[Dict]:
@@ -86,13 +88,12 @@ async def register_app(agent_hash: str, app_id: str) -> Optional[Dict]:
         if len(apps) >= MAX_APPS_PER_AGENT:
             return None
 
-    config = get_app_config(agent_hash, app_id)
-    if not config:
-        return None
+        config = _load_app_config(agent_hash, app_id)
+        if not config:
+            return None
 
-    async with _registered_apps_lock:
-        _registered_apps[agent_hash][app_id] = config
-    return config
+        apps[app_id] = config
+        return config
 
 
 def register_app_sync(agent_hash: str, app_id: str) -> Optional[Dict]:
@@ -263,9 +264,8 @@ async def handle_ai(agent_hash: str, app_id: str, body: Dict, route_config: Dict
         content = content.strip()
         # 剥离 markdown 代码块标记（如 ```json 和 ```）
         if content.startswith("```"):
-            lines = content.split("\n")
-            # 去掉第一行（```json 等）和最后一行（```）
-            content = "\n".join(lines[1:-1]).strip()
+            import re
+            content = re.sub(r'^```\w*\s*\n?|\n?```\s*$', '', content).strip()
         if content.startswith("{"):
             try:
                 result_dict = json.loads(content)
@@ -383,10 +383,13 @@ async def handle_data(agent_hash: str, app_id: str, sub_path: str, route_config:
     query_params = dict(request.query_params)
 
     search_val = query_params.get("search")
-    page = int(query_params.get("page", 1))
-    limit = int(query_params.get("limit", 20))
-    sort = query_params.get("sort")
-    order = query_params.get("order", "asc")
+    try:
+        page = int(query_params.get("page", 1))
+        limit = int(query_params.get("limit", 20))
+        sort = query_params.get("sort")
+        order = query_params.get("order", "asc")
+    except (ValueError, TypeError):
+        return {"error": "invalid_parameter", "message": "page, limit must be integers"}, 400
     include_schema = query_params.get("schema", "true").lower() != "false"
 
     # Parse dynamic filter params
