@@ -202,6 +202,13 @@ async def _route_request(app_id: str, path: str, request: Request, body: Optiona
                 matched_route = route
                 break
 
+    if not matched_route and path == "index.html":
+        # 首页：尝试匹配 "/" 端点（routes.json 中 index.html 对应 endpoint: "/"）
+        for route in routes:
+            if route.get("endpoint", "") == "/":
+                matched_route = route
+                break
+
     if not matched_route:
         raise HTTPException(status_code=404, detail=f"No route for /{path}")
 
