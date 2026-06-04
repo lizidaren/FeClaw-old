@@ -199,6 +199,7 @@ async def handle_ai(agent_hash: str, app_id: str, body: Dict, route_config: Dict
     tool_filter_cfg = subagent_cfg.get("tool_filter", {})
     max_turns = subagent_cfg.get("max_turns", 3)
     timeout = subagent_cfg.get("timeout", 30)
+    model_cfg = subagent_cfg.get("model", {})
 
     # 构建 tool_filter
     allowed = tool_filter_cfg.get("allow", tools)
@@ -221,6 +222,8 @@ async def handle_ai(agent_hash: str, app_id: str, body: Dict, route_config: Dict
             for round_num in range(max_rounds):
                 response = await llm_service.chat_with_tools(
                     messages=messages,
+                    provider=model_cfg.get("provider"),
+                    model=model_cfg.get("name"),
                     tools=get_tool_schemas(),
                     request_type=f"app_{app_id}",
                     tool_filter=route_tool_filter,
