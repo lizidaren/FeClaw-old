@@ -47,6 +47,28 @@ def _get_agent_hash(request: Request) -> Optional[str]:
 # ── Agent API 端点 ─────────────────────────────────────
 
 
+NOT_FOUND_HTML = """<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>应用未找到</title>
+<style>
+body{{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#f5f5f7;display:flex;justify-content:center;align-items:center;min-height:100vh;margin:0;color:#1d1d1f}}
+.card{{background:#fff;border-radius:20px;padding:48px;text-align:center;box-shadow:0 4px 24px rgba(0,0,0,.08);max-width:420px}}
+.icon{{font-size:64px;margin-bottom:16px}}
+h1{{font-size:24px;margin:0 0 8px;font-weight:600}}
+p{{font-size:16px;color:#86868b;margin:0 0 24px;line-height:1.5}}
+.btn{{display:inline-block;background:#0071e3;color:#fff;text-decoration:none;padding:12px 28px;border-radius:40px;font-size:15px;font-weight:500;transition:background .2s}}
+.btn:hover{{background:#0077ed}}
+</style></head>
+<body><div class="card"><div class="icon">{icon}</div><h1>{title}</h1><p>{message}</p><a href="/" class="btn">返回首页</a></div></body></html>"""
+
+
+def _html_error(icon: str, title: str, message: str, status: int = 404) -> HTMLResponse:
+    """返回友好 HTML 错误页面"""
+    html = NOT_FOUND_HTML.format(icon=icon, title=title, message=message)
+    return HTMLResponse(content=html, status_code=status, media_type="text/html; charset=utf-8")
+
+
 class RegisterRequest(BaseModel):
     """注册 App 请求"""
     app_id: str
@@ -182,11 +204,11 @@ async def _route_request(app_id: str, path: str, request: Request, body: Optiona
 
     config = get_app_config(agent_hash, app_id)
     if not config:
-        raise HTTPException(status_code=404, detail=f"App '{app_id}' not found or not registered")
+        return _html_error("🔍", "应用不存在", f"Agent <code>{agent_hash}</code> 没有注册名为 <code>{app_id}</code> 的应用。请确认应用 ID 是否正确。")
 
     routes = config.get("routes", [])
     if not routes:
-        raise HTTPException(status_code=404, detail="No routes defined")
+        return _html_error("📭", "路由为空", f"应用 <code>{app_id}</code> 的 routes.json 中没有定义任何路由。")
 
     # 匹配路由
     matched_route = None
@@ -203,14 +225,14 @@ async def _route_request(app_id: str, path: str, request: Request, body: Optiona
                 break
 
     if not matched_route and path == "index.html":
-        # 首页：尝试匹配 "/" 端点（routes.json 中 index.html 对应 endpoint: "/"）
+        # 首页：尝试匹配 "/" 端点
         for route in routes:
             if route.get("endpoint", "") == "/":
                 matched_route = route
                 break
 
     if not matched_route:
-        raise HTTPException(status_code=404, detail=f"No route for /{path}")
+        return _html_error("🚧", "页面不存在", f"应用 <code>{app_id}</code> 没有定义路径 <code>/{path}</code>。")
 
     # 执行中间件（auth 检查）
     route_middleware = matched_route.get("middleware", [])

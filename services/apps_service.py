@@ -182,6 +182,12 @@ async def handle_static(agent_hash: str, app_id: str, file_path: str, config: Di
     }
     content_type = content_types.get(ext, "application/octet-stream")
 
+    # 为 HTML 注入 <base> 标签，确保相对路径跳转正确
+    if ext == ".html" and "<head" in content[:200]:
+        base_tag = f'<base href="/apps/{app_id}/">'
+        if base_tag not in content[:300]:
+            content = content.replace("<head>", f"<head>\n    {base_tag}", 1)
+
     return content, 200, content_type
 
 
