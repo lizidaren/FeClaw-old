@@ -258,6 +258,11 @@ async def handle_ai(agent_hash: str, app_id: str, body: Dict, route_config: Dict
     result_dict = {}
     if content:
         content = content.strip()
+        # 剥离 markdown 代码块标记（如 ```json 和 ```）
+        if content.startswith("```"):
+            lines = content.split("\n")
+            # 去掉第一行（```json 等）和最后一行（```）
+            content = "\n".join(lines[1:-1]).strip()
         if content.startswith("{"):
             try:
                 result_dict = json.loads(content)
