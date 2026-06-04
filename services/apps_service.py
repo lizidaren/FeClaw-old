@@ -99,14 +99,19 @@ def register_app_sync(agent_hash: str, app_id: str) -> Optional[Dict]:
     """同步注册 App（供工具调用）"""
     import asyncio
     try:
-        loop = asyncio.get_event_loop()
-        if loop.is_running():
-            return asyncio.run_coroutine_threadsafe(
-                register_app(agent_hash, app_id), loop
-            ).result()
+        loop = asyncio.get_running_loop()
+        return asyncio.run_coroutine_threadsafe(
+            register_app(agent_hash, app_id), loop
+        ).result(timeout=30)
     except RuntimeError:
-        pass
-    return None
+        # 没有运行中的事件循环 → 创建临时循环
+        loop = asyncio.new_event_loop()
+        try:
+            return loop.run_until_complete(register_app(agent_hash, app_id))
+        except Exception:
+            return None
+        finally:
+            loop.close()
 
 
 async def unregister_app(agent_hash: str, app_id: str) -> bool:
