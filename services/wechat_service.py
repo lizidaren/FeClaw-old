@@ -131,6 +131,49 @@ class WeChatService:
         }
         self._current_base_info = {}
 
+    # ========== 消息字典构建 ==========
+
+    @staticmethod
+    def _build_message_dict(msg: IncomingMessage) -> dict:
+        """Extract info from SDK IncomingMessage into a flat dict."""
+        d = {
+            "user_id": msg.user_id,
+            "text": msg.text,
+            "content_type": msg.type,
+        }
+        # Image
+        if msg.images:
+            img = msg.images[0]
+            d["_media_info"] = {"media": img.media, "aes_key": img.aes_key}
+            d["image_url"] = img.url
+        # Voice
+        if msg.voices:
+            v = msg.voices[0]
+            d["_voice_info"] = {
+                "media": v.media,
+                "aes_key": v.media.aes_key if v.media else None,
+                "text": v.text,
+                "duration_ms": v.duration_ms,
+            }
+        # File
+        if msg.files:
+            f = msg.files[0]
+            d["_file_info"] = {
+                "media": f.media,
+                "aes_key": f.media.aes_key if f.media else None,
+                "file_name": f.file_name,
+                "size": f.size,
+                "md5": f.md5,
+            }
+        # Video
+        if msg.videos:
+            v = msg.videos[0]
+            d["_video_info"] = {
+                "media": v.media,
+                "aes_key": v.media.aes_key if v.media else None,
+            }
+        return d
+
     async def _get_session(self, timeout_total: float = 40) -> aiohttp.ClientSession:
         """获取或创建共享 HTTP 会话（连接池复用）"""
         if self._session is None or self._session.closed:
@@ -679,13 +722,14 @@ class WeChatService:
         context_token = msg.context_token or ""
         msg_type = raw_msg.get("message_type") or 1  # 1 = USER message
 
-        # 构建消息字典（确保 text 不为 None）
+        # 使用 _build_message_dict 提取媒体信息（图片/语音/文件/视频）
         import uuid
         trace_id = str(uuid.uuid4())[:8]
         msg_text = msg.text or ""
         logger.debug(f"[WeChat] _on_sdk_message [{trace_id}]: msg.type={repr(msg.type)}, msg.text={repr(msg_text[:30])}")
-        # Verify: check if msg is IncomingMessage or dict
-        logger.debug(f"[WeChat] _on_sdk_message [{trace_id}]: msg class={type(msg).__name__}, hasattr raw={hasattr(msg, 'raw')}")
+
+        base = self._build_message_dict(msg)
+
         msg_dict = {
             "msg_type": msg_type,
             "from_user_id": from_user_id,
@@ -695,24 +739,21 @@ class WeChatService:
             "client_id": raw_msg.get("client_id") or "",
             "msg_id": raw_msg.get("msg_id") or "",
             "raw": raw_msg,
-            # 内容类型：text / image / voice / file / video
             "content_type": msg.type or "text",
-            # 图片 URL（如果有）
-            "image_url": msg.images[0].url if msg.images and msg.images[0].url else None,
-            # 传递 CDN media 信息用于下载（当 url=None 时）
-            "_media_info": {
-                "media": msg.images[0].media if msg.images else None,
-                "aes_key": msg.images[0].aes_key if msg.images else None,
-            } if msg.type == "image" and msg.images else None,
+            "image_url": base.get("image_url"),
+            "_media_info": base.get("_media_info"),
+            "_voice_info": base.get("_voice_info"),
+            "_file_info": base.get("_file_info"),
+            "_video_info": base.get("_video_info"),
             "_trace_id": trace_id,
         }
 
         logger.debug(f"[WeChat] _on_sdk_message [{trace_id}]: msg_dict['content_type']={msg_dict.get('content_type')}, _trace_id={msg_dict.get('_trace_id')}")
         logger.debug(f"[WeChat] _on_sdk_message [{trace_id}]: msg.type={msg.type}, images_count={len(msg.images)}")
-        
+
         logger.info("[WeChat] Received message from {}: {}...".format(
             from_user_id, msg_text[:50] if msg_text else f"[{msg.type or 'unknown'}]"))
-        
+
         # DEBUG: 打印图片信息
         logger.debug(f"[WeChat] DEBUG: msg.images={msg.images}, msg.type={msg.type}, msg_text={msg_text[:30] if msg_text else 'None'}")
         if msg.images:
@@ -721,7 +762,7 @@ class WeChatService:
 
         # Schedule the async handler in the main event loop (not the SDK's loop)
         future = asyncio.run_coroutine_threadsafe(
-            self._handle_message(msg_dict, user_id),
+            self._handle_message(msg_dict),
             main_loop
         )
 
@@ -775,167 +816,378 @@ class WeChatService:
                 await asyncio.sleep(5)
 
     # ============================================================
-    # 问题 3 修复: _handle_message 使用 ilink_user_id 查 binding
+    # 消息分发：按 content_type 路由到对应 handler
     # ============================================================
 
     async def _handle_message(self, msg: Dict[str, Any], user_id: int = None):
-        """处理接收到的消息"""
+        """统一消息入口，按 content_type 分发到对应 handler。
+
+        由 _on_sdk_message (SDK 线程回调 → run_coroutine_threadsafe) 调用。
+        也兼容旧的 _polling_loop 路径。
+        """
         logger.debug(f"[WeChat] _handle_message CALLED: msg_type={msg.get('msg_type')}, from_user_id={msg.get('from_user_id')}")
         try:
-            msg_type = msg.get("msg_type")
-            content = msg.get("content", {})
-            from_user_id = msg.get("from_user_id") or ""
-            to_user_id = msg.get("to_user_id") or ""
-            context_token = msg.get("context_token") or ""
-            client_id = msg.get("client_id") or ""
-
-            # 发送 typing 状态已移至 routers/wechat.py handle_wechat_message，避免重复发送
+            from_user_id = msg.get("from_user_id") or msg.get("user_id", "")
+            to_user_id = msg.get("to_user_id", "")
+            context_token = msg.get("context_token", "")
 
             if context_token and from_user_id:
-                # 存储 key = (user_id, bot_id) = (from_user_id, to_user_id) = (user_ilink, bot_ilink)
-                # 与 send_message 检索 key = (to_user_id, ilink_user_id) = (user_ilink, bot_ilink) 一致
                 self._context_tokens[(from_user_id, to_user_id)] = context_token
 
-            # 用 ilink_user_id 查 binding（问题3修复）
-            # from_user_id 在 iLink 协议里就是用户的 ilink_user_id
             binding = self.get_binding_by_ilink_user_id(from_user_id)
             logger.debug(f"[WeChat] _handle_message: binding found={binding is not None}, binding_id={binding.id if binding else None}")
             if binding:
                 self._update_last_msg_time(binding)
-                # 诊断日志：打印 from_user_id 和数据库存的 wx_openid / ilink_user_id 对比
                 logger.info("[WeChat] msg from_user_id={} | stored wx_openid={} ilink_user_id={}".format(
                     from_user_id, binding.wx_openid, binding.ilink_user_id))
             else:
                 logger.warning("[WeChat] No binding found for from_user_id (ilink_user_id)={}".format(from_user_id))
                 return
 
+            # 先保存 WeChatMessage（handlers 可以后续更新内容）
+            msg_type = msg.get("msg_type", 1)
+            content = msg.get("content", {})
+            client_id = msg.get("client_id", "")
             logger.debug(f"[WeChat] _handle_message: calling _save_message, content type={type(content)}, content={str(content)[:100]}")
             self._save_message(binding, "received", content, msg_type, client_id, msg.get("msg_id"), agent_hash=binding.agent_hash)
 
-            # 传递所有必要字段，包括 _media_info（用于图片 CDN 下载）
-            # msg 可能是 IncomingMessage dataclass 或 dict，根据类型选择访问方式
-            if isinstance(msg, dict):
-                # msg 是 dict（由 _on_sdk_message 传入）
-                msg_id = msg.get("msg_id")
-                content_type = msg.get("content_type")
-                image_url = msg.get("image_url")
-                _media_info = msg.get("_media_info")
-                _trace_id = msg.get("_trace_id")
-                raw = msg.get("raw", msg)
-            else:
-                # msg 是 IncomingMessage dataclass
-                msg_id = getattr(msg, "msg_id", None)
-                content_type = getattr(msg, "content_type", None)
-                image_url = getattr(msg, "image_url", None)
-                _media_info = getattr(msg, "_media_info", None)
-                _trace_id = getattr(msg, "_trace_id", None)
-                raw = msg
-            
-            if self._on_message:
-                # 如果是图片消息，先下载并保存到 Agent 工作区
-                saved_image_path = None
-                _img_desc = None  # 在任何路径前初始化
-                if content_type == "image":
-                    try:
-                        agent_hash = binding.agent_hash
-                        if agent_hash:
-                            from services.storage_service import StorageService
-                            import uuid
-                            from datetime import datetime
-                            storage = StorageService()
-                            ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-                            filename = f"images/wechat_{ts}_{uuid.uuid4().hex[:4]}.png"
-                            cos_key = f"feclaw/agents/{agent_hash}/workspace/{filename}"
-                            
-                            # 尝试从 CDN 下载
-                            img_bytes = None
-                            if _media_info and _media_info.get("media"):
-                                img_bytes = await download_wechat_image_from_media(
-                                    _media_info["media"],
-                                    aes_key_override=_media_info.get("aes_key") if isinstance(_media_info, dict) else None
-                                )
-                            elif image_url:
-                                import httpx
-                                async with httpx.AsyncClient(timeout=30) as client:
-                                    resp = await client.get(image_url)
-                                    if resp.status_code == 200:
-                                        img_bytes = resp.content
-                            
-                            if img_bytes:
-                                storage.put_object(cos_key, img_bytes)
-                                saved_image_path = f"/workspace/{filename}"
-                                logger.info(f"[WeChat] Saved image to {cos_key}")
-                                # 并发：预识别 + 发送typing，让用户更快看到"对方正在输入"
-                                # SR OFF 时用 4D（含意图），SR ON 时用 3D（后续由 SR 处理意图）
-                                _use_4d = False
-                                try:
-                                    from models.database import AgentProfile, SessionLocal
-                                    _adb = SessionLocal()
-                                    try:
-                                        _ap = _adb.query(AgentProfile).filter(
-                                            AgentProfile.hash == binding.agent_hash
-                                        ).first()
-                                        if _ap and not _ap.sr_enabled:
-                                            _use_4d = True
-                                    finally:
-                                        _adb.close()
-                                except Exception as e:
-                                    logger.debug(f"[WeChat] Failed to check SR config: {e}")
-                                async def _run_pre_and_typing():
-                                    async def _do_pre():
-                                        try:
-                                            if _use_4d:
-                                                from services.image_describer import describe_image_4d
-                                                _t = time.time()
-                                                _desc = await describe_image_4d(img_bytes, timeout=15.0)
-                                                if _desc:
-                                                    logger.info(f"[PERF] wechat_service: 4d_parallel ({time.time()-_t:.1f}s, {len(_desc)} chars)")
-                                                    logger.debug(f"[DESC] 4D parallel content:\n{_desc}")
-                                            else:
-                                                from services.image_describer import describe_image_3d
-                                                _t = time.time()
-                                                _desc = await describe_image_3d(img_bytes, timeout=15.0)
-                                                if _desc:
-                                                    logger.info(f"[PERF] wechat_service: 3d_parallel ({time.time()-_t:.1f}s, {len(_desc)} chars)")
-                                                    logger.debug(f"[DESC] 3D parallel content:\n{_desc}")
-                                            return _desc
-                                        except Exception as e:
-                                            logger.debug(f"[DEBUG] Pre-recognition failed: {e}")
-                                            return None
-                                    async def _do_typing():
-                                        try:
-                                            await self.send_typing(from_user_id, context_token)
-                                        except Exception as e:
-                                            logger.debug(f"[WeChat] Typing indicator failed: {e}")
-                                    desc_task = asyncio.create_task(_do_pre())
-                                    await _do_typing()
-                                    return await desc_task
-                                _img_desc = await _run_pre_and_typing()
-                    except Exception as e:
-                        logger.error(f"[WeChat] Failed to save image: {e}", exc_info=True)
+            # 按 content_type 分发
+            content_type = msg.get("content_type", "text")
+            logger.debug(f"[WeChat] _handle_message: dispatching content_type={content_type}")
 
-                # 构造消息 dict
-                _img_desc_kv = {}
-                if _img_desc:
-                    _img_desc_kv["_image_description"] = _img_desc
-                await self._on_message({
-                    "msg_type": msg_type,
-                    "from_user_id": from_user_id,
-                    "to_user_id": to_user_id,
-                    "content": content,
-                    "context_token": context_token,
-                    "client_id": client_id,
-                    "msg_id": msg_id,
-                    "raw": raw,
-                    "content_type": content_type,
-                    "image_url": saved_image_path or image_url,
-                    "_media_info": _media_info,
-                    "_trace_id": _trace_id,
-                    **_img_desc_kv,
-                })
+            if content_type == "text":
+                await self._handle_text_message(msg, binding)
+            elif content_type == "image":
+                await self._handle_image_message(msg, binding)
+            elif content_type == "voice":
+                await self._handle_voice_message(msg, binding)
+            elif content_type == "file":
+                await self._handle_file_message(msg, binding)
+            elif content_type == "video":
+                await self._handle_video_message(msg, binding)
+            else:
+                logger.info(f"[WeChat] Unknown content_type={content_type}, falling back to text")
+                await self._handle_text_message(msg, binding)
 
         except Exception as e:
             logger.error("[WeChat] Error handling message: {}".format(e))
+
+    # ── Text Handler ────────────────────────────────────────────────
+
+    async def _handle_text_message(self, msg: dict, binding):
+        """Handle text message — calls _on_message to trigger agent."""
+        if not self._on_message:
+            return
+
+        msg_type = msg.get("msg_type", 1)
+        from_user_id = msg.get("from_user_id", "")
+        to_user_id = msg.get("to_user_id", "")
+        content = msg.get("content", {})
+        context_token = msg.get("context_token", "")
+        client_id = msg.get("client_id", "")
+        msg_id = msg.get("msg_id", "")
+
+        await self._on_message({
+            "msg_type": msg_type,
+            "from_user_id": from_user_id,
+            "to_user_id": to_user_id,
+            "content": content,
+            "context_token": context_token,
+            "client_id": client_id,
+            "msg_id": msg_id,
+            "raw": msg.get("raw", msg),
+            "content_type": "text",
+            "image_url": None,
+            "_media_info": None,
+            "_trace_id": msg.get("_trace_id", ""),
+        })
+
+    # ── Image Handler ───────────────────────────────────────────────
+
+    async def _handle_image_message(self, msg: dict, binding):
+        """Handle image message — CDN download + VFS save + VLM description.
+
+        Extracted from the old _handle_message image logic.
+        """
+        msg_type = msg.get("msg_type", 1)
+        from_user_id = msg.get("from_user_id", "")
+        to_user_id = msg.get("to_user_id", "")
+        content = msg.get("content", {})
+        context_token = msg.get("context_token", "")
+        client_id = msg.get("client_id", "")
+        msg_id = msg.get("msg_id", "")
+        _media_info = msg.get("_media_info")
+        image_url = msg.get("image_url")
+        _trace_id = msg.get("_trace_id", "")
+        raw = msg.get("raw", msg)
+
+        if not self._on_message:
+            return
+
+        # 下载并保存到 Agent 工作区
+        saved_image_path = None
+        _img_desc = None
+        try:
+            agent_hash = binding.agent_hash
+            if agent_hash:
+                from services.storage_service import StorageService
+                import uuid as _uuid
+                from datetime import datetime as _datetime
+                storage = StorageService()
+                ts = _datetime.now().strftime("%Y%m%d_%H%M%S")
+                filename = f"images/wechat_{ts}_{_uuid.uuid4().hex[:4]}.png"
+                cos_key = f"feclaw/agents/{agent_hash}/workspace/{filename}"
+
+                # CDN 下载
+                img_bytes = None
+                if _media_info and _media_info.get("media"):
+                    try:
+                        img_bytes = await self._download_cdn_media(_media_info["media"])
+                    except Exception as e:
+                        logger.error(f"[WeChat] CDN download via _download_cdn_media failed: {e}")
+                        # 回退到旧函数
+                        img_bytes = await download_wechat_image_from_media(
+                            _media_info["media"],
+                            aes_key_override=_media_info.get("aes_key") if isinstance(_media_info, dict) else None
+                        )
+                elif image_url:
+                    import httpx
+                    async with httpx.AsyncClient(timeout=30) as client:
+                        resp = await client.get(image_url)
+                        if resp.status_code == 200:
+                            img_bytes = resp.content
+
+                if img_bytes:
+                    storage.put_object(cos_key, img_bytes)
+                    saved_image_path = f"/workspace/{filename}"
+                    logger.info(f"[WeChat] Saved image to {cos_key}")
+
+                    # VLM 描述（并发送 typing）
+                    _use_4d = False
+                    try:
+                        from models.database import AgentProfile, SessionLocal
+                        _adb = SessionLocal()
+                        try:
+                            _ap = _adb.query(AgentProfile).filter(
+                                AgentProfile.hash == binding.agent_hash
+                            ).first()
+                            if _ap and not _ap.sr_enabled:
+                                _use_4d = True
+                        finally:
+                            _adb.close()
+                    except Exception as e:
+                        logger.debug(f"[WeChat] Failed to check SR config: {e}")
+
+                    async def _run_pre_and_typing():
+                        async def _do_pre():
+                            try:
+                                if _use_4d:
+                                    from services.image_describer import describe_image_4d
+                                    _t = time.time()
+                                    _desc = await describe_image_4d(img_bytes, timeout=15.0)
+                                    if _desc:
+                                        logger.info(f"[PERF] wechat_service: 4d_parallel ({time.time()-_t:.1f}s, {len(_desc)} chars)")
+                                    return _desc
+                                else:
+                                    from services.image_describer import describe_image_3d
+                                    _t = time.time()
+                                    _desc = await describe_image_3d(img_bytes, timeout=15.0)
+                                    if _desc:
+                                        logger.info(f"[PERF] wechat_service: 3d_parallel ({time.time()-_t:.1f}s, {len(_desc)} chars)")
+                                    return _desc
+                            except Exception as e:
+                                logger.debug(f"[DEBUG] Pre-recognition failed: {e}")
+                                return None
+
+                        async def _do_typing():
+                            try:
+                                await self.send_typing(from_user_id, context_token)
+                            except Exception as e:
+                                logger.debug(f"[WeChat] Typing indicator failed: {e}")
+
+                        desc_task = asyncio.create_task(_do_pre())
+                        await _do_typing()
+                        return await desc_task
+
+                    _img_desc = await _run_pre_and_typing()
+        except Exception as e:
+            logger.error(f"[WeChat] Failed to save image: {e}", exc_info=True)
+
+        # 调用 _on_message 回调
+        _img_desc_kv = {}
+        if _img_desc:
+            _img_desc_kv["_image_description"] = _img_desc
+        await self._on_message({
+            "msg_type": msg_type,
+            "from_user_id": from_user_id,
+            "to_user_id": to_user_id,
+            "content": content,
+            "context_token": context_token,
+            "client_id": client_id,
+            "msg_id": msg_id,
+            "raw": raw,
+            "content_type": "image",
+            "image_url": saved_image_path or image_url,
+            "_media_info": _media_info,
+            "_trace_id": _trace_id,
+            **_img_desc_kv,
+        })
+
+    # ── Voice Handler ───────────────────────────────────────────────
+
+    async def _handle_voice_message(self, msg: dict, binding):
+        """Handle voice message — Phase A: prefer SDK self-provided transcript.
+
+        No ASR, no pilk, no ffmpeg. Falls back to "暂不支持处理" if no transcript.
+        """
+        voice_info = msg.get("_voice_info", {})
+        transcript = voice_info.get("text")  # SDK self-provided transcript
+
+        if transcript:
+            content_text = f"[语音] {transcript}"
+            logger.info(f"[WeChat] Voice message with transcript: {transcript[:50]}...")
+        else:
+            # Download SILK bytes and store for Phase B
+            media = voice_info.get("media")
+            if media:
+                try:
+                    voice_bytes = await self._download_cdn_media(media)
+                    vfs_path = self._save_media_to_vfs(voice_bytes, "voice", "voice.silk", msg, binding)
+                    if vfs_path:
+                        logger.info(f"[WeChat] Voice saved to VFS: {vfs_path}")
+                except Exception as e:
+                    logger.error(f"[WeChat] Voice download failed: {e}")
+            content_text = "[语音]（暂不支持处理）"
+
+        # Update WeChatMessage content
+        self._save_chat_history(msg, binding, "user", content_text)
+
+        # Trigger agent with voice content as text
+        if self._on_message:
+            msg_type = msg.get("msg_type", 1)
+            await self._on_message({
+                "msg_type": msg_type,
+                "from_user_id": msg.get("from_user_id", ""),
+                "to_user_id": msg.get("to_user_id", ""),
+                "content": {"text": content_text},
+                "context_token": msg.get("context_token", ""),
+                "client_id": msg.get("client_id", ""),
+                "msg_id": msg.get("msg_id", ""),
+                "raw": msg.get("raw", msg),
+                "content_type": "voice",
+                "image_url": None,
+                "_media_info": None,
+                "_trace_id": msg.get("_trace_id", ""),
+            })
+
+    # ── File Handler ────────────────────────────────────────────────
+
+    async def _handle_file_message(self, msg: dict, binding):
+        """Handle file message — CDN download + VFS store + notify Agent.
+
+        Phase A: downloads and stores, does NOT parse content.
+        """
+        file_info = msg.get("_file_info", {})
+        media = file_info.get("media")
+        if not media:
+            logger.warning("[WeChat] File message with no media, skipping")
+            return
+
+        # Size check (50MB max)
+        file_size = file_info.get("size", 0) or 0
+        max_size = 50 * 1024 * 1024
+        if file_size > max_size:
+            content_text = f"[文件] {file_info.get('file_name', '?')}（{file_size // 1024 // 1024}MB，超过限制）"
+            logger.info(f"[WeChat] File too large: {content_text}")
+            self._save_chat_history(msg, binding, "user", content_text)
+            if self._on_message:
+                await self._on_message({
+                    "msg_type": msg.get("msg_type", 1),
+                    "from_user_id": msg.get("from_user_id", ""),
+                    "to_user_id": msg.get("to_user_id", ""),
+                    "content": {"text": content_text},
+                    "context_token": msg.get("context_token", ""),
+                    "client_id": msg.get("client_id", ""),
+                    "msg_id": msg.get("msg_id", ""),
+                    "raw": msg.get("raw", msg),
+                    "content_type": "file",
+                    "image_url": None,
+                    "_media_info": None,
+                    "_trace_id": msg.get("_trace_id", ""),
+                })
+            return
+
+        # Download
+        try:
+            file_bytes = await self._download_cdn_media(media)
+        except Exception as e:
+            logger.error(f"[WeChat] File download failed: {e}")
+            content_text = "[文件]（下载失败）"
+            self._save_chat_history(msg, binding, "user", content_text)
+            return
+
+        # Sanitize filename
+        safe_name = os.path.basename(file_info.get("file_name") or "file.bin")
+        if ".." in safe_name or "\0" in safe_name:
+            safe_name = "file.bin"
+
+        # Save to VFS
+        vfs_path = self._save_media_to_vfs(file_bytes, "file", safe_name, msg, binding)
+
+        # Notify Agent
+        content_text = f"[文件] {safe_name}（{len(file_bytes)} 字节）"
+        logger.info(f"[WeChat] File saved: {content_text}, vfs={vfs_path}")
+        self._save_chat_history(msg, binding, "user", content_text)
+
+        if self._on_message:
+            await self._on_message({
+                "msg_type": msg.get("msg_type", 1),
+                "from_user_id": msg.get("from_user_id", ""),
+                "to_user_id": msg.get("to_user_id", ""),
+                "content": {"text": content_text},
+                "context_token": msg.get("context_token", ""),
+                "client_id": msg.get("client_id", ""),
+                "msg_id": msg.get("msg_id", ""),
+                "raw": msg.get("raw", msg),
+                "content_type": "file",
+                "image_url": None,
+                "_media_info": None,
+                "_trace_id": msg.get("_trace_id", ""),
+            })
+
+    # ── Video Handler ───────────────────────────────────────────────
+
+    async def _handle_video_message(self, msg: dict, binding):
+        """Handle video message — download + store + "not supported" reply.
+
+        Phase A: downloads and stores, does NOT process video content.
+        """
+        video_info = msg.get("_video_info", {})
+        media = video_info.get("media")
+        if media:
+            try:
+                video_bytes = await self._download_cdn_media(media)
+                vfs_path = self._save_media_to_vfs(video_bytes, "video", "video.bin", msg, binding)
+                if vfs_path:
+                    logger.info(f"[WeChat] Video saved to VFS: {vfs_path} ({len(video_bytes)} bytes)")
+            except Exception as e:
+                logger.warning(f"[WeChat] Video download failed: {e}")
+
+        content_text = "[视频]（暂不支持查看）"
+        self._save_chat_history(msg, binding, "user", content_text)
+
+        # Send a direct reply (don't trigger agent for unsupported video)
+        from_user_id = msg.get("from_user_id", "")
+        context_token = msg.get("context_token", "")
+        if from_user_id:
+            try:
+                await self.send_message(
+                    to_user_id=from_user_id,
+                    text="收到视频，暂不支持查看",
+                    context_token=context_token
+                )
+            except Exception as e:
+                logger.error(f"[WeChat] Failed to send video reply: {e}")
 
     def _update_last_msg_time(self, binding: WeChatBinding):
         """更新最后消息时间（直接接受 binding 对象，避免重复查询）"""
@@ -1447,6 +1699,112 @@ class WeChatService:
             if resp.status != 200:
                 raise Exception("Failed to download media: {}".format(resp.status))
             return await resp.read()
+
+    async def _download_cdn_media(self, media) -> bytes:
+        """Download and decrypt media from WeChat CDN (image/voice/file/video).
+
+        Reuses the same CDN download + AES decrypt pattern as
+        sdk_adapter.download_wechat_image_from_media, generalized for all media types.
+        """
+        from urllib.parse import quote
+        from services.wechatbot_sdk.crypto import decrypt_aes_ecb, decode_aes_key
+
+        if not media:
+            raise ValueError("Missing media")
+
+        # Build download URL
+        if hasattr(media, 'encrypt_query_param') and media.encrypt_query_param:
+            download_url = (
+                "https://novac2c.cdn.weixin.qq.com/c2c/download"
+                "?encrypted_query_param=" + quote(media.encrypt_query_param)
+            )
+        elif hasattr(media, 'download_url') and media.download_url:
+            download_url = media.download_url
+        else:
+            raise ValueError("No download URL or encrypt_query_param")
+
+        timeout = aiohttp.ClientTimeout(total=30)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.get(download_url) as resp:
+                if resp.status >= 400:
+                    raise RuntimeError(f"CDN download failed: HTTP {resp.status}")
+                ciphertext = await resp.read()
+
+        # Decrypt
+        aes_key = getattr(media, 'aes_key', None)
+        if aes_key:
+            key = decode_aes_key(aes_key)
+            return decrypt_aes_ecb(ciphertext, key)
+        return ciphertext
+
+    # ========== 媒体存储辅助方法 ==========
+
+    def _save_media_to_vfs(self, media_bytes: bytes, media_type: str, filename: str,
+                           msg: dict, binding=None) -> str | None:
+        """Save downloaded media to Agent VFS (COS-backed).
+
+        Returns the VFS path or None on failure.
+        """
+        try:
+            from services.storage_service import StorageService
+            import uuid
+            from datetime import datetime
+
+            agent_hash = None
+            if binding and binding.agent_hash:
+                agent_hash = binding.agent_hash
+            else:
+                from_user_id = msg.get("from_user_id") or msg.get("user_id", "")
+                b = self.get_binding_by_ilink_user_id(from_user_id)
+                if b:
+                    agent_hash = b.agent_hash
+
+            if not agent_hash:
+                logger.warning("[WeChat] _save_media_to_vfs: no agent_hash")
+                return None
+
+            storage = StorageService()
+            ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+            safe_name = os.path.basename(filename)
+            if ".." in safe_name or "\0" in safe_name:
+                safe_name = f"{media_type}.bin"
+
+            vfs_rel = f"media/{media_type}/{ts}_{uuid.uuid4().hex[:4]}_{safe_name}"
+            cos_key = f"feclaw/agents/{agent_hash}/workspace/{vfs_rel}"
+            storage.put_object(cos_key, media_bytes)
+            vfs_path = f"/workspace/{vfs_rel}"
+            logger.info(f"[WeChat] Saved {media_type} to VFS: {vfs_path} ({len(media_bytes)} bytes)")
+            return vfs_path
+        except Exception as e:
+            logger.error(f"[WeChat] _save_media_to_vfs failed: {e}")
+            return None
+
+    def _save_chat_history(self, msg: dict, binding, role: str, content: str):
+        """Save a ChatHistory record for the message."""
+        try:
+            from models.database import ChatHistory, SessionLocal
+            db = SessionLocal()
+            try:
+                record = ChatHistory(
+                    user_id=binding.user_id,
+                    agent_hash=binding.agent_hash or "",
+                    role=role,
+                    content=content,
+                    channel="wechat",
+                    session_id="wechat_main",
+                    wechat_msg_id=msg.get("msg_id"),
+                    created_at=datetime.utcnow(),
+                )
+                db.add(record)
+                db.commit()
+                logger.debug(f"[WeChat] Saved ChatHistory: role={role}, content_len={len(content)}")
+            except Exception as e:
+                logger.error(f"[WeChat] _save_chat_history DB error: {e}")
+                db.rollback()
+            finally:
+                db.close()
+        except Exception as e:
+            logger.error(f"[WeChat] _save_chat_history failed: {e}")
 
     # ========== 事件回调 ==========
 
