@@ -362,6 +362,19 @@ class ChatHistory(Base):
     user = relationship("User", back_populates="chat_histories")
 
 
+class VocabularyWord(Base):
+    """高考英语词汇表"""
+    __tablename__ = "vocabulary_words"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    word = Column(String(100), nullable=False, index=True)
+    pronunciation = Column(String(100), default="")
+    part_of_speech = Column(String(20), default="")
+    meaning = Column(Text, default="")
+    tags = Column(String(200), default="gaokao-3500")
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
 class SystemConfig(Base):
     """系统配置表（动态配置）"""
     __tablename__ = "system_config"
