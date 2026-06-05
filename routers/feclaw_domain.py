@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 from services.totp_service import TOTPService
 from models.database import SessionLocal, ConversationSession, User
+import jwt as pyjwt
 from models.agent_profile import AgentProfile
 from models.database import WeChatBinding
 from utils.auth import get_current_user
@@ -116,7 +117,11 @@ def _get_token_from_request(request: Request) -> Optional[str]:
     auth_header = request.headers.get("Authorization", "")
     if auth_header.startswith("Bearer "):
         return auth_header[7:]
-    return request.cookies.get("feclaw_jwt")
+    # 支持两种 cookie 名称：feclaw_jwt（FeClaw 自身）和 platform_session（Platform SSO）
+    token = request.cookies.get("feclaw_jwt")
+    if token:
+        return token
+    return request.cookies.get("platform_session")
 
 
 async def get_user_from_jwt(request: Request) -> str:
@@ -214,6 +219,17 @@ async def auth_sync(
     if token:
         from services.oauth_service import oauth_service
         result = oauth_service.verify_local_jwt(token)
+        if not result:
+            # 可能是 Platform 格式的 JWT（sub 是 int），尝试转换
+            try:
+                raw = pyjwt.decode(token, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM], options={"verify_sub": False})
+                if "sub" in raw:
+                    # 重新签发为 FeClaw 兼容格式
+                    result = {"sub": str(raw["sub"]), "user_id": raw["sub"]}
+                    token = oauth_service.create_local_jwt(result)
+            except Exception:
+                result = None
+
         if result:
             # Cookie 有效，重定向回子域名并携带 token
             feclaw_domain = settings.FECLAW_DOMAIN
