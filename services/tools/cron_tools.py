@@ -61,6 +61,9 @@ class CronToolsMixin(AgentToolsServiceBase):
 
         is_cron = bool(re.match(r'^[\d\s\*/,-\?LWC#]+$', schedule.strip())) and len(schedule.split()) >= 5
 
+        # 收集当前会话上下文（给 task 类型用）
+        context_messages = self._get_recent_messages() if hasattr(self, '_get_recent_messages') else []
+
         if is_cron:
             result = create_reminder(
                 user_id=str(self.user_id),
@@ -73,6 +76,7 @@ class CronToolsMixin(AgentToolsServiceBase):
                 session_mode=session_mode,
                 pre_generate=pre_generate,
                 file_path=file_path,
+                context_messages=context_messages or [],
             )
         else:
             result = create_reminder(
@@ -85,6 +89,7 @@ class CronToolsMixin(AgentToolsServiceBase):
                 session_mode=session_mode,
                 pre_generate=pre_generate,
                 file_path=file_path,
+                context_messages=context_messages or [],
             )
 
         if "error" in result:

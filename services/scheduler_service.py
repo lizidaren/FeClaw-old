@@ -464,8 +464,8 @@ def create_reminder(user_id: str, content: str, scheduled_at, task_type: str = "
 
     db = SessionLocal()
     try:
-        # task 类型必须提供 context_messages
-        if task_type == "task" and not context_messages:
+        # task 类型必须有 context_messages（可为空列表）
+        if task_type == "task" and context_messages is None:
             return {"error": "task 类型必须提供 context_messages"}
 
         task = ScheduledTask(
