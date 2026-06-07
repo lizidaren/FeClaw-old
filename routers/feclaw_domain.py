@@ -118,10 +118,20 @@ def _get_token_from_request(request: Request) -> Optional[str]:
     auth_header = request.headers.get("Authorization", "")
     if auth_header.startswith("Bearer "):
         return auth_header[7:]
-    # 支持两种 cookie 名称：feclaw_jwt（FeClaw 自身）和 platform_session（Platform SSO）
+
+    # 1. 主 cookie：feclaw_jwt（Platform / 本地登录）
     token = request.cookies.get("feclaw_jwt")
     if token:
         return token
+
+    # 2. 子域名上尝试 Agent 专属 TOTP cookie
+    host = _get_domain(request)
+    agent_hash = extract_hash_from_host(host)
+    if agent_hash:
+        totp_token = request.cookies.get(f"feclaw_jwt_totp_{agent_hash}")
+        if totp_token:
+            return totp_token
+
     return request.cookies.get("platform_session")
 
 
@@ -628,6 +638,7 @@ async def login_page(request: Request):
         "agent_hash": agent_hash,
         "oauth_login_url": "/api/oauth/login",
         "oauth_register_url": settings.OAUTH_PROVIDER_URL + "/register",
+        "totp_strict_ownership": settings.TOTP_STRICT_OWNERSHIP,
     })
     resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
     return resp

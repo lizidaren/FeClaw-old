@@ -238,7 +238,8 @@
         }
 
         function logout() {
-            localStorage.removeItem('feclaw_jwt');
+            if (typeof Auth !== 'undefined') { Auth.clearAuth(); }
+            else { localStorage.removeItem('feclaw_jwt'); }
             window.location.href = '/login';
         }
 

@@ -86,14 +86,40 @@
         </button>
 
         <div class="error-msg" id="errorMsg"></div>
+        <div id="ownershipWarning" style="display:none;text-align:center;margin-top:12px;">
+            <p style="color:#f87171;font-size:14px;margin-bottom:8px;">❌ 此 Agent 不属于您</p>
+            <p style="color:#888;font-size:13px;margin-bottom:16px;">您当前已登录 Platform，但此 Agent 并非您的账号下的资源。<br>请在主域名中退出当前账号，再使用 TOTP 验证码登录。</p>
+            <button class="btn btn-secondary" onclick="window.location.href='/'">返回首页</button>
+        </div>
     </div>
 
     <script>
         // 子域名：自动填充 hash
         var agentHash = '{{ agent_hash }}';
+        var strictOwnership = {{ totp_strict_ownership|lower }};
         if (agentHash) {
             document.getElementById('agentHashInput').value = agentHash;
         }
+
+        // 检查 Platform 用户是否拥有此 Agent
+        (async function checkOwnership() {
+            if (!strictOwnership || !agentHash) return;
+            var token = (typeof Auth !== 'undefined') ? Auth.getToken() : localStorage.getItem('feclaw_jwt');
+            if (!token) return;  // 没有 Platform 会话，正常显示 TOTP
+            try {
+                var res = await fetch('/api/agent/info?agent_hash=' + agentHash, {
+                    headers: { 'Authorization': 'Bearer ' + token }
+                });
+                if (!res.ok && res.status === 403) {
+                    // 此 Agent 不属于当前用户
+                    document.getElementById('totpSection').style.display = 'none';
+                    document.getElementById('loginDivider').style.display = 'none';
+                    document.getElementById('switchBtn').style.display = 'none';
+                    document.getElementById('ownershipWarning').style.display = 'block';
+                }
+            } catch(e) {}
+        })();
+
         // 支持 URL 参数 ?totp=123456 自动填入验证码
         var urlParams = new URLSearchParams(window.location.search);
         var totpCode = urlParams.get('totp');

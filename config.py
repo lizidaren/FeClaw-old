@@ -57,10 +57,10 @@ class Settings(BaseSettings):
 
     # OAuth / OIDC Client 配置
     # 默认使用 FirstEntrancePlatform 兼容路径，可覆盖以接入任意 OIDC Provider
-    OAUTH_PROVIDER_URL: str = "https://platform.firstentrance.lizidaren.cn"
+    OAUTH_PROVIDER_URL: str = ""  # OIDC Provider URL（如 https://sso.example.com）
     OAUTH_CLIENT_ID: str = "feclaw"
-    OAUTH_CLIENT_SECRET: str = "feclaw_secret"
-    OAUTH_REDIRECT_URI: str = "https://feclaw.lizidaren.cn/api/oauth/callback"
+    OAUTH_CLIENT_SECRET: str = ""  # OAuth Client Secret
+    OAUTH_REDIRECT_URI: str = ""  # OAuth 回调 URL（如 https://feclaw.example.com/api/oauth/callback）
 
     # 可覆盖的 OAuth 端点 URL（为空时从 OAUTH_PROVIDER_URL 推导 OIDC 标准路径）
     OAUTH_AUTHORIZE_URL: str = ""   # 默认: {OAUTH_PROVIDER_URL}/authorize
@@ -83,11 +83,14 @@ class Settings(BaseSettings):
     TENCENT_COS_APPID: str = ""
     TENCENT_COS_PREFIX: str = "feclaw/"
 
+    # TOTP 安全策略
+    TOTP_STRICT_OWNERSHIP: bool = True  # TOTP 登录时严格检查 Agent 归属，True=仅能访问自己的 Agent；False=可以通过 TOTP 访问任何 Agent
+
     # FeClaw 域名配置
-    FECLAW_DOMAIN: str = "feclaw.lizidaren.cn"
-    FECLAW_CDN_DOMAIN: str = "feclaw.lizidaren.cn"
-    FECLAW_API_DOMAIN: str = "api.feclaw.lizidaren.cn"
-    FECLAW_STATIC_DOMAIN: str = "static.feclaw.lizidaren.cn"
+    FECLAW_DOMAIN: str = ""  # FeClaw 主域名（如 feclaw.example.com），从 FECLAW_DOMAIN 环境变量读取
+    FECLAW_CDN_DOMAIN: str = ""  # CDN 域名，默认同 FECLAW_DOMAIN
+    FECLAW_API_DOMAIN: str = ""  # API 域名，默认同 FECLAW_DOMAIN
+    FECLAW_STATIC_DOMAIN: str = ""  # 静态资源域名，默认同 FECLAW_DOMAIN
 
     # 微信配置（iLink 协议）
     WECHAT_ILINK_BASE_URL: str = ""

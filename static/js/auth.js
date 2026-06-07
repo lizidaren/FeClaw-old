@@ -268,9 +268,18 @@ const Auth = {
     localStorage.removeItem(this.EXPIRES_KEY);
     localStorage.removeItem(this.USER_KEY);
     localStorage.removeItem('feclaw_agent_hash');
-    // 同时清除 cookie（由 setToken 写入）
+    // 清除主 cookie
     document.cookie = 'feclaw_jwt=; path=/; SameSite=Lax; max-age=0';
     document.cookie = 'feclaw_jwt=; path=/; domain=.feclaw.lizidaren.cn; SameSite=Lax; max-age=0';
+    // 清除所有 TOTP Agent 专属 cookie
+    var cookies = document.cookie.split('; ');
+    for (var i = 0; i < cookies.length; i++) {
+      var parts = cookies[i].split('=');
+      if (parts[0].startsWith('feclaw_jwt_totp_')) {
+        document.cookie = parts[0] + '=; path=/; max-age=0';
+        document.cookie = parts[0] + '=; path=/; domain=.feclaw.lizidaren.cn; SameSite=Lax; max-age=0';
+      }
+    }
   },
 
   /**
