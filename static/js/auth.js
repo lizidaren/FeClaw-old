@@ -269,8 +269,8 @@ const Auth = {
     localStorage.removeItem(this.USER_KEY);
     localStorage.removeItem('feclaw_agent_hash');
     // 同时清除 cookie（由 setToken 写入）
-    document.cookie = 'feclaw_jwt=; path=/; max-age=0';
-    document.cookie = 'feclaw_jwt=; path=/; domain=.feclaw.lizidaren.cn; max-age=0';
+    document.cookie = 'feclaw_jwt=; path=/; SameSite=Lax; max-age=0';
+    document.cookie = 'feclaw_jwt=; path=/; domain=.feclaw.lizidaren.cn; SameSite=Lax; max-age=0';
   },
 
   /**
@@ -531,7 +531,8 @@ const Auth = {
     localStorage.removeItem(this.JWT_KEY);
     localStorage.removeItem(this.USER_KEY);
     // 清除 cookie
-    document.cookie = 'feclaw_jwt=; path=/; max-age=0';
+    document.cookie = 'feclaw_jwt=; path=/; SameSite=Lax; max-age=0';
+    document.cookie = 'feclaw_jwt=; path=/; domain=.feclaw.lizidaren.cn; SameSite=Lax; max-age=0';
   },
 
   // ========== User 信息管理 ==========

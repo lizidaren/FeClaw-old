@@ -194,8 +194,8 @@
             localStorage.removeItem('feclaw_jwt_expires');
             localStorage.removeItem('feclaw_jwt_expires_at');
             localStorage.removeItem('feclaw_agent_hash');
-            document.cookie = 'feclaw_jwt=; path=/; max-age=0';
-            document.cookie = 'feclaw_jwt=; path=/; domain=.feclaw.lizidaren.cn; max-age=0';
+            document.cookie = 'feclaw_jwt=; path=/; SameSite=Lax; max-age=0';
+            document.cookie = 'feclaw_jwt=; path=/; domain=.feclaw.lizidaren.cn; SameSite=Lax; max-age=0';
             window.location.href = '/';
         });
     </script>
