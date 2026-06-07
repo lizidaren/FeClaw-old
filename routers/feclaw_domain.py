@@ -567,7 +567,10 @@ async def home(request: Request):
     agent_hash = extract_hash_from_host(host)
 
     if agent_hash:
-        # Agent 子域名：返回 Agent 控制台
+        # Agent 子域名：鉴权后返回 Agent 控制台
+        user_id = await get_user_for_page(request)
+        if not user_id:
+            return RedirectResponse(url=f"/login?redirect_to=/{agent_hash}", status_code=302)
         return templates.TemplateResponse(request, "agent_dashboard.html", {"request": request, "agent_hash": agent_hash})
     else:
         # 检查是否为无效子域名（非 4 位 hex 的子域名）→ 302 回主域名
