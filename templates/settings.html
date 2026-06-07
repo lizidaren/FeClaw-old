@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>设置 - FeClaw (内测中)</title>
+    <title>设置 - FeClaw</title>
     <!-- 液态玻璃风格 CSS -->
     <link rel="stylesheet" href="/static/css/base.css">
     <link rel="stylesheet" href="/static/css/glass.css">
@@ -24,11 +24,7 @@
     </script>
 </head>
 <body>
-    <!-- 内测提示横幅 -->
-    <div style="background:linear-gradient(90deg,#667eea,#764ba2);color:#fff;text-align:center;padding:8px;font-size:14px;position:fixed;top:0;left:0;right:0;z-index:9999;">
-        🔬 FeClaw 当前处于<strong>内测阶段</strong>，功能可能不稳定，欢迎反馈问题！
-    </div>
-    <div style="height:36px;"></div>
+    
     <div class="page page-enter">
         <!-- 导航栏 -->
         <nav class="glass-nav">
@@ -97,17 +93,17 @@
                         <form class="form">
                             <!-- Avatar -->
                             <div class="flex justify-center mb-lg">
-                                <div class="avatar avatar-xl">FE</div>
+                                <div class="avatar avatar-xl" id="settings-avatar">U</div>
                             </div>
 
                             <div class="input-group">
                                 <label for="display_name">显示名称</label>
-                                <input type="text" id="display_name" class="glass-input" value="FeClaw User">
+                                <input type="text" id="display_name" class="glass-input" id="display_name_input" value="" placeholder="未设置">
                             </div>
 
                             <div class="input-group">
                                 <label for="email">邮箱</label>
-                                <input type="email" id="email" class="glass-input" value="user@feclaw.com">
+                                <input type="email" id="email" class="glass-input" value="" placeholder="未设置">
                             </div>
 
                             <div class="input-group">

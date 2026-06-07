@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Dashboard - FeClaw (内测中)</title>
+    <title>Dashboard - FeClaw</title>
     <!-- 液态玻璃风格 CSS -->
     <link rel="stylesheet" href="/static/css/base.css">
     <link rel="stylesheet" href="/static/css/glass.css">
@@ -126,13 +126,7 @@
     </script>
 </head>
 <body>
-    <!-- 内测提示横幅 -->
-    <div id="betaBanner" style="background:linear-gradient(90deg,#667eea,#764ba2);color:#fff;text-align:center;padding:8px;font-size:14px;position:fixed;top:0;left:0;right:0;z-index:9999;">
-        🔬 FeClaw 当前处于<strong>内测阶段</strong>，功能可能不稳定，欢迎反馈问题！
-        <button onclick="document.getElementById('betaBanner').style.display='none'"
-                style="position:absolute;right:8px;top:50%;transform:translateY(-50%);background:none;border:none;color:#fff;cursor:pointer;font-size:18px;">✕</button>
-    </div>
-    <div style="height:36px;"></div> <!-- 为横幅留出空间 -->
+     <!-- 为横幅留出空间 -->
     <div class="page page-enter">
         <!-- 导航栏 -->
         <nav class="glass-nav">
@@ -163,9 +157,9 @@
                 <div class="glass-card mb-lg animate-slide-up">
                     <div class="flex justify-between items-center">
                         <div class="flex items-center gap-lg">
-                            <div class="avatar avatar-lg">FE</div>
+                            <div class="avatar avatar-lg" id="avatar-initials">U</div>
                             <div>
-                                <h2 class="mb-sm">欢迎回来，FeClaw User</h2>
+                                <h2 class="mb-sm"><span id="welcome-username">用户</span></h2>
                                 <p class="text-muted">今天是个好日子，开始新的 AI 旅程吧</p>
                             </div>
                         </div>
@@ -519,6 +513,22 @@
             }
         }
         loadDashboard();
+
+        // 从 JWT 加载用户名
+        (function() {
+            var token = localStorage.getItem("feclaw_jwt");
+            if (token) {
+                try {
+                    var payload = JSON.parse(atob(token.split(".")[1]));
+                    var name = payload.username || payload.name || payload.sub || "用户";
+                    var el = document.getElementById("welcome-username");
+                    if (el) el.textContent = name;
+                    var avatar = document.getElementById("avatar-initials");
+                    if (avatar) avatar.textContent = name.charAt(0).toUpperCase();
+                } catch(e) {}
+            }
+        })();
+
 
         async function loadAgents() {
             const token = localStorage.getItem('feclaw_jwt');
