@@ -338,36 +338,37 @@
             <!-- ===== Section: TOTP ===== -->
             <div class="section" id="section-totp">
                 <h2>🔑 TOTP 验证</h2>
-                <div class="card">
-                    <h3>TOTP 验证码</h3>
-                    <p style="color:#888;font-size:13px;margin-bottom:16px;">
-                        TOTP 用于将单个 Agent 的访问权限分享给他人，对方在 Agent 控制台登录页输入 6 位验证码即可访问。
-                        如果您不想记忆 FeClaw 的登录密码，也可以用它作为凭据登录 Agent 控制台。
+                <!-- ===== TOTP 分享链接 ===== -->
+                <div style="margin-bottom:24px;">
+                    <h3 style="display:flex;align-items:center;gap:8px;margin-bottom:16px;font-size:16px;">🔗 分享此 Agent</h3>
+                    <p style="color:#888;font-size:13px;margin-bottom:12px;">
+                        生成一个分享链接，发送给对方即可授权访问此 Agent 控制台，无需共享账号密码。
+                    </p>
+                    <button class="btn btn-primary" onclick="generateShareLink()" id="genShareBtn">生成分享链接</button>
+                    <div id="shareLinkResult" style="display:none;margin-top:10px;padding:12px;background:#0f0f1a;border-radius:8px;">
+                        <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">
+                            <input type="text" id="shareLinkInput" readonly style="flex:1;padding:8px 10px;background:#1a1a2e;border:1px solid #2a2a4a;border-radius:6px;color:#667eea;font-size:13px;">
+                            <button class="btn btn-sm btn-outline" onclick="navigator.clipboard.writeText(document.getElementById('shareLinkInput').value).then(()=>showToast('已复制'))" style="white-space:nowrap;">复制</button>
+                        </div>
+                        <p style="color:#888;font-size:12px;">验证码 <span id="shareCode" style="color:#e0e0e0;font-weight:600;"></span> · 5 分钟内有效</p>
+                    </div>
+                </div>
+
+                <!-- ===== TOTP 登录 ===== -->
+                <div>
+                    <h3 style="display:flex;align-items:center;gap:8px;margin-bottom:12px;font-size:16px;">🔑 TOTP 快速登录</h3>
+                    <p style="color:#888;font-size:13px;margin-bottom:12px;">
+                        TOTP 是另一种登录方式。用 Authenticator 扫描下方二维码后，每次打开 Agent 控制台输入验证码即可登录，
+                        无需记忆 FeClaw 密码。
                     </p>
                     <p style="color:#f0c040;font-size:12px;margin-bottom:12px;">
                         ⚠️ 实验功能，请谨慎操作
                     </p>
-                    <p style="color:#888;font-size:13px;margin-bottom:16px;background:#0f0f1a;border-radius:8px;padding:10px;">
+                    <p style="color:#888;font-size:12px;margin-bottom:16px;background:#0f0f1a;border-radius:8px;padding:10px;">
                         FeClaw 采用滑动时间窗口（Sliding Window）校验 TOTP，验证码自生成起 <strong style="color:#e0e0e0;">5 分钟</strong>内有效。
                     </p>
 
-                    <!-- 分享链接 -->
-                    <div style="margin-bottom:20px;">
-                        <button class="btn btn-primary" onclick="generateShareLink()" id="genShareBtn">生成分享链接</button>
-                        <div id="shareLinkResult" style="display:none;margin-top:10px;padding:10px;background:#0f0f1a;border-radius:8px;">
-                            <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">
-                                <input type="text" id="shareLinkInput" readonly style="flex:1;padding:8px 10px;background:#1a1a2e;border:1px solid #2a2a4a;border-radius:6px;color:#667eea;font-size:13px;">
-                                <button class="btn btn-sm btn-outline" onclick="navigator.clipboard.writeText(document.getElementById('shareLinkInput').value).then(()=>showToast('已复制'))" style="white-space:nowrap;">复制</button>
-                            </div>
-                            <p style="color:#888;font-size:12px;">验证码 <span id="shareCode" style="color:#e0e0e0;font-weight:600;"></span> · 5 分钟内有效</p>
-                        </div>
-                    </div>
-
-                    <!-- 二维码 -->
-                    <p style="color:#888;font-size:14px;margin-bottom:12px;">
-                        使用 Authenticator 应用（如 Google Authenticator、Authy）扫描下方二维码，可随时生成验证码。
-                    </p>
-                    <div style="text-align:center;margin-bottom:20px;">
+                    <div style="text-align:center;margin-bottom:16px;">
                         <div id="totpQRContainer" style="width:200px;height:200px;margin:0 auto;display:flex;align-items:center;justify-content:center;background:#0f0f1a;border-radius:12px;">
                             <span style="color:#888;">加载中...</span>
                         </div>
