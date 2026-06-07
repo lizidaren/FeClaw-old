@@ -122,6 +122,7 @@ class TOTPService:
             payload = {
                 "user_id": agent.user_id,
                 "agent_hash": agent.hash,
+                "auth_method": "totp",
                 "exp": expires_at,
                 "iat": datetime.utcnow()
             }
