@@ -192,9 +192,13 @@
     </div>
 
     <script>
-        setTimeout(function() {
-            window.location.href = document.getElementById('loginBtn').getAttribute('href');
-        }, 1200);
+        // 从 FeClaw 退出后不自动跳转，让用户手动点击
+        var params = new URLSearchParams(window.location.search);
+        if (params.get('logged_out') !== '1') {
+            setTimeout(function() {
+                window.location.href = document.getElementById('loginBtn').getAttribute('href');
+            }, 1200);
+        }
     </script>
 {% endif %}
 </body>

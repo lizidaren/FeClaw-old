@@ -168,7 +168,7 @@
             // 清除 cookie（auth.js 的 setToken 会写 cookie）
             document.cookie = 'feclaw_jwt=; path=/; max-age=0';
             document.cookie = 'feclaw_jwt=; path=/; domain=.feclaw.lizidaren.cn; max-age=0';
-            window.location.href = '/login';
+            window.location.href = '/login?logged_out=1';
         });
     </script>
 </body>
