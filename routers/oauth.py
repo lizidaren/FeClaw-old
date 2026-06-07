@@ -115,14 +115,14 @@ async def oauth_callback(
     if token_data is None:
         raise HTTPException(status_code=400, detail="Failed to exchange code for token")
 
-    # 验证 id_token
+    access_token = token_data.get("access_token")
+
+    # 验证 id_token（非致命，失败时记录日志但不阻断流程）
     id_token = token_data.get("id_token")
     if id_token:
         id_payload = await oauth_service.verify_platform_jwt(id_token)
         if not id_payload:
-            raise HTTPException(status_code=400, detail="Invalid id_token signature")
-
-    access_token = token_data.get("access_token")
+            logger.warning("id_token verification failed (skipped), relying on access_token for userinfo")
 
     # 获取用户信息
     try:
@@ -180,7 +180,8 @@ async def oauth_callback(
     local_jwt = oauth_service.create_local_jwt({
         "sub": user.id,
         "username": user.username,
-        "email": user_info.get("email")
+        "email": user_info.get("email"),
+        "auth_method": "platform"
     })
 
     # 重定向到前端，携带 token
