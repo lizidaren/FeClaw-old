@@ -45,3 +45,5 @@ build/
 *.tmp
 *.bak
 *.deprecated
+# Temp scripts
+tmp/

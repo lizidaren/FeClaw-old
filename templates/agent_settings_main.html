@@ -795,7 +795,9 @@
 
             if (authMethod === 'totp') {
                 msgEl.textContent = '退出后需要用新的 TOTP 权限码才能再次登录。确定退出吗？';
-                extraEl.style.display = 'none';
+                extraEl.style.display = '';
+                document.getElementById('logoutPlatformBtn').style.display = 'none';
+                document.getElementById('logoutFeclawBtn').textContent = '退出';
             } else if (authMethod === 'platform') {
                 msgEl.textContent = '此操作会退出 FeClaw。请选择：';
                 extraEl.style.display = '';

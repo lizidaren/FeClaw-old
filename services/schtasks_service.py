@@ -277,7 +277,7 @@ class SchtasksService:
             # 默认：先检查本地，再检查远程
             urls_to_check = [
                 "http://localhost:8080/health",
-                "https://feclaw.lizidaren.cn/health"
+                "http://localhost:8080/health"  # 默认本地健康检查，生产环境建议改为实际域名
             ]
 
         backend_healthy = False
