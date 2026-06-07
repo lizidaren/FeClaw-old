@@ -630,15 +630,22 @@
         const WS_URL = (location.protocol === 'https:' ? 'wss://' : 'ws://') + window.location.host + '/api/chat/ws';
 
         // 状态
-        let jwt = (typeof Auth !== 'undefined') ? Auth.getToken() : localStorage.getItem('feclaw_jwt');
+        let jwt = null;
         let currentSessionId = null;
         let isStreaming = false;
         let selectedImageBase64 = null;  // 选中的图片 base64 数据
 
         // 初始化
-        document.addEventListener('DOMContentLoaded', () => {
+        document.addEventListener('DOMContentLoaded', async () => {
+            // 先执行完整 auth 检查（含子域名 SSO sync + token 过期验证）
+            if (typeof Auth !== 'undefined') {
+                const authOk = await Auth.checkAuthBeforeRender();
+                if (!authOk) return;  // checkAuthBeforeRender 已处理跳转
+                jwt = Auth.getToken();
+            } else {
+                jwt = localStorage.getItem('feclaw_jwt');
+            }
             if (!jwt) {
-                // 跳转到初始化页面
                 window.location.href = '/login';
                 return;
             }
