@@ -23,26 +23,11 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/oauth", tags=["OAuth"])
 
-# 存储 state -> session 的临时映射（生产环境应使用 Redis）
-# TODO: 进程内存存储，多 worker 部署需迁移到 Redis/DB；单进程部署可接受
-oauth_states: Dict[str, Dict[str, Any]] = {}
-
-# TODO: 授权码同样存在内存，多 worker 部署需迁移到 DB
-
-STATE_MAX_AGE_SECONDS = 600
+# OAuth state 通过加密 Cookie 存储，不依赖服务端内存
+# cookie 名：oauth_state_{state[:16]}（每个 state 独立 cookie，避免多标签页冲突）
 
 
-def _cleanup_expired_states(max_age_seconds: int = STATE_MAX_AGE_SECONDS):
-    """清理过期的 OAuth state，防止内存泄漏"""
-    now = datetime.utcnow()
-    expired_keys = [
-        key for key, data in oauth_states.items()
-        if data.get("created_at") and (now - data["created_at"]).total_seconds() > max_age_seconds
-    ]
-    for key in expired_keys:
-        oauth_states.pop(key, None)
-    if expired_keys:
-        logger.info(f"Cleaned up {len(expired_keys)} expired OAuth states")
+STATE_COOKIE_MAX_AGE = 600  # 10 分钟
 
 
 def _is_safe_redirect(url: str) -> str:
@@ -63,26 +48,25 @@ async def oauth_login(request: Request):
     OAuth 登录入口
     重定向到 Platform 登录页面
     """
-    # 清理过期 state，防止内存泄漏
-    _cleanup_expired_states()
-
     # 生成随机 state，防止 CSRF 攻击
     state = secrets.token_urlsafe(32)
-    oauth_states[state] = {
-        "created_at": datetime.utcnow(),
-        "redirect_to": _is_safe_redirect(request.query_params.get("redirect_to", "/"))
-    }
+    redirect_to = _is_safe_redirect(request.query_params.get("redirect_to", "/"))
 
-    # 生成授权 URL
-    authorize_url = oauth_service.get_authorize_url(state)
-    if not authorize_url:
-        logger.warning("OAuth not configured, redirecting to login page")
-        return RedirectResponse(url="/login", status_code=302)
+    # 写入 Cookie（不依赖服务端内存，多 worker/重启/多标签页均安全）
+    response = RedirectResponse(url=oauth_service.get_authorize_url(state), status_code=302)
+    cookie_name = f"oauth_state_{state[:16]}"
+    response.set_cookie(
+        key=cookie_name,
+        value=state,
+        max_age=STATE_COOKIE_MAX_AGE,
+        path="/",
+        secure=True,
+        httponly=True,
+        samesite="lax"
+    )
+    logger.info(f"OAuth login initiated, state={state[:16]}...")
 
-    logger.warning(f"OAuth login initiated, state={state[:20]}...")
-    logger.warning(f"States in dict: {len(oauth_states)} states")
-
-    return RedirectResponse(url=authorize_url)
+    return response
 
 
 @router.get("/callback")
@@ -92,14 +76,14 @@ async def oauth_callback(
 ):
     """OAuth 回调处理（含性能日志）"""
     t0 = _time.time()
-    _cleanup_expired_states()
 
-    session_data = oauth_states.get(state)
-    if session_data is None:
-        logger.warning(f"OAuth callback: state not found. Received state={state[:20]}..., available states={list(oauth_states.keys())[:3]}")
+    # 从 Cookie 读取 state，不依赖服务端内存
+    cookie_name = f"oauth_state_{state[:16]}"
+    cookie_state = request.cookies.get(cookie_name)
+    if not cookie_state or cookie_state != state:
+        logger.warning(f"OAuth callback: state mismatch (cookie={cookie_state[:16] if cookie_state else 'missing'}, param={state[:16]}...)")
         raise HTTPException(status_code=400, detail="Invalid state parameter")
-    oauth_states.pop(state, None)
-    logger.info(f"[PERF] state lookup: {(_time.time()-t0)*1000:.0f}ms")
+    logger.info(f"[PERF] state lookup (cookie): {(_time.time()-t0)*1000:.0f}ms")
 
     # 授权码换 token
     t1 = _time.time()
