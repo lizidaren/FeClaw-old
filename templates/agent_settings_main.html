@@ -195,7 +195,7 @@
             <option value="profile">Agent 信息</option>
             <option value="config">配置管理</option>
             <option value="wechat">微信绑定</option>
-            <option value="totp">TOTP 验证</option>
+            <option value="totp">TOTP 权限码</option>
             <option value="sessions">会话管理</option>
         </select>
     </div>
@@ -205,7 +205,7 @@
             <div class="sidebar-item active" data-section="profile" onclick="switchSection('profile')">👤 Agent 信息</div>
             <div class="sidebar-item" data-section="config" onclick="switchSection('config')">⚙️ 配置管理</div>
             <div class="sidebar-item" data-section="wechat" onclick="switchSection('wechat')">💬 微信绑定</div>
-            <div class="sidebar-item" data-section="totp" onclick="switchSection('totp')">🔑 TOTP 验证</div>
+            <div class="sidebar-item" data-section="totp" onclick="switchSection('totp')">🔑 TOTP 权限码</div>
             <div class="sidebar-item" data-section="sessions" onclick="switchSection('sessions')">💬 会话管理</div>
         </div>
 
@@ -337,7 +337,7 @@
 
             <!-- ===== Section: TOTP ===== -->
             <div class="section" id="section-totp">
-                <h2>🔑 TOTP 验证</h2>
+                <h2>🔑 TOTP 权限码</h2>
                 <!-- ===== TOTP 分享链接 ===== -->
                 <div style="margin-bottom:24px;">
                     <h3 style="display:flex;align-items:center;gap:8px;margin-bottom:16px;font-size:16px;">🔗 分享此 Agent</h3>
@@ -356,7 +356,7 @@
 
                 <!-- ===== TOTP 登录 ===== -->
                 <div>
-                    <h3 style="display:flex;align-items:center;gap:8px;margin-bottom:12px;font-size:16px;">🔑 TOTP 快速登录</h3>
+                    <h3 style="display:flex;align-items:center;gap:8px;margin-bottom:12px;font-size:16px;">🔑 TOTP 权限码登录</h3>
                     <p style="color:#888;font-size:13px;margin-bottom:12px;">
                         TOTP 是另一种登录方式。用 Authenticator 扫描下方二维码后，每次打开 Agent 控制台输入验证码即可登录，
                         无需记忆 FeClaw 密码。
