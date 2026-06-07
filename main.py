@@ -61,6 +61,11 @@ async def lifespan(app: FastAPI):
     # 启动时
     logger.info("Starting FeClaw Gateway...")
 
+    # 检查必填配置
+    if not settings.JWT_SECRET:
+        logger.critical("JWT_SECRET 未配置！请在 .env 中设置 JWT_SECRET")
+        raise RuntimeError("JWT_SECRET is required but not set")
+
     # 初始化数据库
     init_db()
     logger.info("Database initialized")

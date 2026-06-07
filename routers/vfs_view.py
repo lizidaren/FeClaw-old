@@ -1,7 +1,7 @@
 """
 VFS 文件查看路由 - 历史图片/文件展示
 
-GET /api/v0.2/vfs/view?path=/workspace/images/...  - 查看 VFS 文件
+GET /api/vfs/view?path=/workspace/images/...  - 查看 VFS 文件
 """
 import os
 import logging
@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["VFS View"])
 
 
-@router.get("/api/v0.2/vfs/view")
+@router.get("/api/vfs/view")
 async def view_vfs_file(
     path: str,
     user_id: int = Depends(get_current_user_id),

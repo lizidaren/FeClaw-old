@@ -287,13 +287,14 @@ class ChatService:
         """构建系统提示词，优先使用 AgentProfile.system_prompt，否则从 VFS 读取"""
 
         # 0. 当前时间信息（用 Python 标准库，不手算）
-        import zoneinfo as _zi, zhdate as _lunar
+        import zoneinfo as _zi
         from datetime import datetime as _dt
+        from utils.lunar_date import LunarDate as _LunarDate
 
         _tz = _zi.ZoneInfo("Asia/Shanghai")
         _now = _dt.now(_tz)
         _naive = _now.replace(tzinfo=None)
-        _lc = _lunar.ZhDate.from_datetime(_naive)
+        _lc = _LunarDate.from_datetime(_naive)
         _wd = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"][_now.weekday()]
         _cn = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十",
                "十一", "十二"]

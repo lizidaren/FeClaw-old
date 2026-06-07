@@ -17,7 +17,7 @@ class Settings(BaseSettings):
     DEBUG: bool = True
 
     # JWT 配置
-    JWT_SECRET: str = os.getenv("JWT_SECRET", "feclaw_secret_key_change_in_production")
+    JWT_SECRET: str = ""  # 必须通过 .env 设置，否则启动时报错
     JWT_ALGORITHM: str = "HS256"
     JWT_EXPIRE_HOURS: int = 24 * 7  # 7天过期
 
@@ -55,20 +55,25 @@ class Settings(BaseSettings):
     FALLBACK_LLM_MODEL: str = "glm-4.7"
     DEFAULT_RECOGNITION_MODEL: str = "glm-4.6v"
 
-    # OAuth Client 配置（FeClaw 作为 OAuth Client 接入 FirstEntrancePlatform）
+    # OAuth / OIDC Client 配置
+    # 默认使用 FirstEntrancePlatform 兼容路径，可覆盖以接入任意 OIDC Provider
     OAUTH_PROVIDER_URL: str = "https://platform.firstentrance.lizidaren.cn"
     OAUTH_CLIENT_ID: str = "feclaw"
     OAUTH_CLIENT_SECRET: str = "feclaw_secret"
     OAUTH_REDIRECT_URI: str = "https://feclaw.lizidaren.cn/api/oauth/callback"
+
+    # 可覆盖的 OAuth 端点 URL（为空时从 OAUTH_PROVIDER_URL 推导 OIDC 标准路径）
+    OAUTH_AUTHORIZE_URL: str = ""   # 默认: {OAUTH_PROVIDER_URL}/authorize
+    OAUTH_TOKEN_URL: str = ""       # 默认: {OAUTH_PROVIDER_URL}/token
+    OAUTH_USERINFO_URL: str = ""    # 默认: {OAUTH_PROVIDER_URL}/userinfo
+    OAUTH_JWKS_URL: str = ""        # 默认: {OAUTH_PROVIDER_URL}/.well-known/jwks.json
+
     # Feature Flag：设为 True 启用 OAuth，禁止本地注册/登录
     _oauth_enabled: bool = False
 
     @property
     def OAUTH_ENABLED(self) -> bool:
         return self._oauth_enabled
-
-    # Platform JWKS 配置（用于验证 Platform 签发的 JWT）
-    PLATFORM_JWKS_URL: str = "https://platform.firstentrance.lizidaren.cn/.well-known/jwks.json"
 
     # 腾讯云 COS 存储配置
     TENCENT_COS_SECRET_ID: str = ""

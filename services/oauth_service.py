@@ -29,11 +29,11 @@ class OAuthService:
         self.client_secret = settings.OAUTH_CLIENT_SECRET
         self.redirect_uri = settings.OAUTH_REDIRECT_URI
 
-        # OAuth 端点
-        self.authorize_url = urljoin(self.provider_url, "/oauth/authorize")
-        self.token_url = urljoin(self.provider_url, "/oauth/token")
-        self.userinfo_url = urljoin(self.provider_url, "/oauth/userinfo")
-        self.jwks_url = settings.PLATFORM_JWKS_URL
+        # OAuth 端点：优先使用显式配置，否则使用 OIDC 标准路径
+        self.authorize_url = settings.OAUTH_AUTHORIZE_URL or urljoin(self.provider_url, "/authorize")
+        self.token_url = settings.OAUTH_TOKEN_URL or urljoin(self.provider_url, "/token")
+        self.userinfo_url = settings.OAUTH_USERINFO_URL or urljoin(self.provider_url, "/userinfo")
+        self.jwks_url = settings.OAUTH_JWKS_URL or urljoin(self.provider_url, "/.well-known/jwks.json")
 
     def get_authorize_url(self, state: str) -> str:
         """生成授权 URL，重定向到 Platform 登录"""

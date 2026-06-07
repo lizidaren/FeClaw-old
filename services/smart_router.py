@@ -112,10 +112,11 @@ class SmartRouter:
         # 构建路由消息
 
         # 构建路由消息
-        import zoneinfo as _zi, zhdate as _lunar2
+        import zoneinfo as _zi
+        from utils.lunar_date import LunarDate as _LunarDate2
         _sr_now = datetime.now(_zi.ZoneInfo("Asia/Shanghai"))
         _sr_naive = _sr_now.replace(tzinfo=None)
-        _sr_lc = _lunar2.ZhDate.from_datetime(_sr_naive)
+        _sr_lc = _LunarDate2.from_datetime(_sr_naive)
         _cn = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十",
                "十一", "十二"]
         _lm = _cn[_sr_lc.lunar_month]
