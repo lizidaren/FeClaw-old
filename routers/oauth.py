@@ -74,6 +74,9 @@ async def oauth_login(request: Request):
 
     # 生成授权 URL
     authorize_url = oauth_service.get_authorize_url(state)
+    if not authorize_url:
+        logger.warning("OAuth not configured, redirecting to login page")
+        return RedirectResponse(url="/login", status_code=302)
 
     logger.warning(f"OAuth login initiated, state={state[:20]}...")
     logger.warning(f"States in dict: {len(oauth_states)} states")

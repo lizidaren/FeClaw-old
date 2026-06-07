@@ -28,6 +28,7 @@ class OAuthService:
         self.client_id = settings.OAUTH_CLIENT_ID
         self.client_secret = settings.OAUTH_CLIENT_SECRET
         self.redirect_uri = settings.OAUTH_REDIRECT_URI
+        self._oauth_configured = bool(self.provider_url and self.client_id)
 
         # OAuth 端点：优先使用显式配置，否则使用 OIDC 标准路径
         self.authorize_url = settings.OAUTH_AUTHORIZE_URL or urljoin(self.provider_url, "/authorize")
@@ -35,8 +36,10 @@ class OAuthService:
         self.userinfo_url = settings.OAUTH_USERINFO_URL or urljoin(self.provider_url, "/userinfo")
         self.jwks_url = settings.OAUTH_JWKS_URL or urljoin(self.provider_url, "/.well-known/jwks.json")
 
-    def get_authorize_url(self, state: str) -> str:
+    def get_authorize_url(self, state: str) -> Optional[str]:
         """生成授权 URL，重定向到 Platform 登录"""
+        if not self._oauth_configured:
+            return None
         params = {
             "response_type": "code",
             "client_id": self.client_id,
