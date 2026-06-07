@@ -630,7 +630,12 @@
         const WS_URL = (location.protocol === 'https:' ? 'wss://' : 'ws://') + window.location.host + '/api/chat/ws';
 
         // 状态
+        // jwt_token 由服务端从 HttpOnly cookie 注入模板（子域名上 JS 读不到 httponly）
+        {% if jwt_token %}
+        let jwt = '{{ jwt_token }}';
+        {% else %}
         let jwt = (typeof Auth !== 'undefined') ? Auth.getToken() : localStorage.getItem('feclaw_jwt');
+        {% endif %}
         let currentSessionId = null;
         let isStreaming = false;
         let selectedImageBase64 = null;  // 选中的图片 base64 数据

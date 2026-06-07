@@ -687,7 +687,13 @@ async def chat_page(request: Request, agent: Optional[int] = Query(None)):
     if agent_hash:
         if not await get_user_for_page(request):
             return RedirectResponse(url="/login", status_code=302)
-        return templates.TemplateResponse(request, "agent_chat.html", {"request": request, "agent_hash": agent_hash})
+        # 从 HttpOnly cookie 取 JWT 传给模板（JS 读不到 httponly cookie）
+        jwt_token = request.cookies.get("feclaw_jwt", "")
+        return templates.TemplateResponse(request, "agent_chat.html", {
+            "request": request,
+            "agent_hash": agent_hash,
+            "jwt_token": jwt_token
+        })
     return RedirectResponse(url="/dashboard", status_code=302)
 
 
