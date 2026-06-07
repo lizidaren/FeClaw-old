@@ -106,7 +106,8 @@ def get_agent_info(agent_hash: str) -> Optional[dict]:
             "status": agent.status,
             "created_at": agent.created_at.strftime("%Y-%m-%d %H:%M") if agent.created_at else "未知",
             "initialized_at": agent.initialized_at.strftime("%Y-%m-%d %H:%M") if agent.initialized_at else None,
-            "channels": channels
+            "channels": channels,
+            "totp_secret": agent.totp_secret
         }
     finally:
         db.close()
@@ -275,6 +276,7 @@ class AgentInfoResponse(BaseModel):
     created_at: str
     initialized_at: Optional[str]
     channels: list
+    totp_secret: Optional[str] = None
 
 
 class FileInfo(BaseModel):

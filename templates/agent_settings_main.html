@@ -227,10 +227,7 @@
                         <label>Agent 名称</label>
                         <input type="text" id="agentName" placeholder="给你的 Agent 起个名字">
                     </div>
-                    <div class="form-group">
-                        <label>描述 / 角色</label>
-                        <textarea id="agentDescription" placeholder="Agent 的角色描述..."></textarea>
-                    </div>
+
                     <button class="btn btn-primary" onclick="saveProfile()">保存</button>
                 </div>
             </div>
@@ -342,16 +339,15 @@
             <div class="section" id="section-totp">
                 <h2>🔑 TOTP 验证</h2>
                 <div class="card">
-                    <h3>您的 TOTP 密钥</h3>
+                    <h3>TOTP 验证码</h3>
                     <p style="color:#888;font-size:14px;margin-bottom:16px;">
-                        将此密钥添加到任何 TOTP 验证器（如 Google Authenticator、Authy）即可生成登录码。
+                        使用 Authenticator 应用（如 Google Authenticator、Authy）扫描下方二维码。
                     </p>
-                    <div class="form-group">
-                        <label>TOTP Secret (Base32)</label>
-                        <div class="secret-display">
-                            <span class="value" id="totpSecret">加载中...</span>
-                            <button class="copy-btn" onclick="copyTotpSecret()">复制</button>
+                    <div style="text-align:center;margin-bottom:20px;">
+                        <div id="totpQRContainer" style="width:200px;height:200px;margin:0 auto;display:flex;align-items:center;justify-content:center;background:#0f0f1a;border-radius:12px;">
+                            <span style="color:#888;">加载中...</span>
                         </div>
+                        <p id="totpQRHash" style="color:#888;font-size:13px;margin-top:8px;"></p>
                     </div>
                     <div class="form-group">
                         <label>验证码测试</label>
@@ -453,21 +449,13 @@
                     document.getElementById('agentDescription').placeholder = 'Agent #' + data.user_id;
                 }
                 // Try loading description from settings
-                loadProfileDescription();
+                
             } catch (e) {
                 console.error('Failed to load profile:', e);
             }
         }
 
-        async function loadProfileDescription() {
-            try {
-                const res = await Auth.fetch('/api/settings');
-                if (res.ok) {
-                    const data = await res.json();
-                    // Look for description in global config or use placeholder
-                }
-            } catch (e) {}
-        }
+
 
         async function saveProfile() {
             const name = document.getElementById('agentName').value;
@@ -654,28 +642,16 @@
             try {
                 const res = await Auth.fetch('/api/agent/info?agent_hash=' + agentHash);
                 if (res.ok) {
-                    // Try to get TOTP secret from agent info
-                    // The current API doesn't expose totp_secret, so show a placeholder
-                    document.getElementById('totpSecret').textContent = '请从控制台获取';
-                }
-            } catch(e) {}
-            // Try console API for TOTP secret
-            try {
-                const res = await Auth.fetch('/api/console/agents/by-hash/' + agentHash);
-                if (res.ok) {
                     const data = await res.json();
-                    if (data.agent && data.agent.totp_secret) {
-                        document.getElementById('totpSecret').textContent = data.agent.totp_secret;
+                    if (data.totp_secret) {
+                        // Generate QR code from otpauth URI
+                        var totpUri = 'otpauth://totp/FeClaw:' + agentHash + '?secret=' + data.totp_secret + '&issuer=FeClaw';
+                        var qrUrl = 'https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=' + encodeURIComponent(totpUri);
+                        document.getElementById('totpQRContainer').innerHTML = '<img src="' + qrUrl + '" style="width:180px;height:180px;border-radius:8px;" alt="TOTP QR Code">';
+                        document.getElementById('totpQRHash').textContent = 'Agent: ' + agentHash;
                     }
                 }
-            } catch(e) { console.error('Failed to load TOTP secret:', e); }
-        }
-
-        function copyTotpSecret() {
-            const secret = document.getElementById('totpSecret').textContent;
-            if (secret && secret !== '加载中...' && secret !== '请从控制台获取') {
-                navigator.clipboard.writeText(secret).then(() => showToast('已复制')).catch(() => {});
-            }
+            } catch(e) { console.error('Failed to load TOTP info:', e); }
         }
 
         async function testTotp() {
