@@ -268,6 +268,9 @@ const Auth = {
     localStorage.removeItem(this.EXPIRES_KEY);
     localStorage.removeItem(this.USER_KEY);
     localStorage.removeItem('feclaw_agent_hash');
+    // 同时清除 cookie（由 setToken 写入）
+    document.cookie = 'feclaw_jwt=; path=/; max-age=0';
+    document.cookie = 'feclaw_jwt=; path=/; domain=.feclaw.lizidaren.cn; max-age=0';
   },
 
   /**

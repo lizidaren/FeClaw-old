@@ -89,7 +89,7 @@
                             </div>
                             <div class="card-body">
                                 <p class="text-secondary mb-md">退出登录后需要重新登录才能使用 FeClaw。</p>
-                                <button id="logout-btn" class="glass-button glass-button-danger" style="background:var(--danger);color:white;">
+                                <button id="logout-btn" class="glass-button glass-button-danger">
                                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:8px;">
                                         <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
                                         <polyline points="16 17 21 12 16 7"/>
@@ -163,6 +163,11 @@
         document.getElementById('logout-btn').addEventListener('click', function() {
             localStorage.removeItem('feclaw_jwt');
             localStorage.removeItem('feclaw_jwt_expires');
+            localStorage.removeItem('feclaw_jwt_expires_at');
+            localStorage.removeItem('feclaw_agent_hash');
+            // 清除 cookie（auth.js 的 setToken 会写 cookie）
+            document.cookie = 'feclaw_jwt=; path=/; max-age=0';
+            document.cookie = 'feclaw_jwt=; path=/; domain=.feclaw.lizidaren.cn; max-age=0';
             window.location.href = '/login';
         });
     </script>
