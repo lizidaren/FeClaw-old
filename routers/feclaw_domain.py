@@ -619,20 +619,22 @@ async def dashboard_page(request: Request, agent: Optional[int] = Query(None)):
 @router.get("/files", response_class=HTMLResponse)
 @router.get("/files/", response_class=HTMLResponse)
 async def files_page(request: Request, path: str = ""):
-    """文件管理页面（新 UI，需登录）"""
-    if not await get_user_for_page(request):
-        return RedirectResponse(url="/login", status_code=302)
+    """文件管理页面 — 已迁移到 Agent 控制台"""
+    from fastapi.responses import RedirectResponse
     host = _get_domain(request)
     agent_hash = extract_hash_from_host(host)
     if agent_hash:
+        if not await get_user_for_page(request):
+            return RedirectResponse(url="/login", status_code=302)
         return templates.TemplateResponse(request, "agent_files.html", {"request": request, "agent_hash": agent_hash})
-    return templates.TemplateResponse(request, "files.html", {"request": request})
+    return RedirectResponse(url="/dashboard", status_code=302)
 
 
 @router.get("/chat", response_class=HTMLResponse)
 @router.get("/chat/", response_class=HTMLResponse)
 async def chat_page(request: Request, agent: Optional[int] = Query(None)):
-    """聊天页面（新 UI，需登录）"""
+    """聊天页面 — 已迁移到 Agent 控制台"""
+    from fastapi.responses import RedirectResponse
     # 兼容旧格式 /chat?agent=N → 302 到 /agent/{hash}/chat
     if agent is not None:
         db = SessionLocal()
@@ -642,17 +644,13 @@ async def chat_page(request: Request, agent: Optional[int] = Query(None)):
                 return RedirectResponse(url=f"/agent/{agent_profile.hash}/chat", status_code=302)
         finally:
             db.close()
-    if not await get_user_for_page(request):
-        return RedirectResponse(url="/login", status_code=302)
-    # 从子域名提取 agent_hash
     host = _get_domain(request)
     agent_hash = extract_hash_from_host(host)
-    template_name = "agent_chat.html" if agent_hash else "chat.html"
-    resp = templates.TemplateResponse(request, template_name, {"request": request, "agent_hash": agent_hash})
-    resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
-    resp.headers["Pragma"] = "no-cache"
-    resp.headers["Expires"] = "0"
-    return resp
+    if agent_hash:
+        if not await get_user_for_page(request):
+            return RedirectResponse(url="/login", status_code=302)
+        return templates.TemplateResponse(request, "agent_chat.html", {"request": request, "agent_hash": agent_hash})
+    return RedirectResponse(url="/dashboard", status_code=302)
 
 
 @router.get("/settings", response_class=HTMLResponse)
