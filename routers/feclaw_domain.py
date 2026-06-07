@@ -149,34 +149,6 @@ async def get_user_for_page(request: Request) -> Optional[str]:
 
 # ==================== 认证选项端点 ====================
 
-@router.get("/api/debug/auth")
-async def debug_auth(request: Request):
-    """Debug: show current auth state"""
-    from fastapi.responses import JSONResponse
-    host = _get_domain(request)
-    agent_hash = extract_hash_from_host(host)
-    
-    auth_header = request.headers.get("Authorization", "")[:30]
-    cookie_jwt = request.cookies.get("feclaw_jwt", "")
-    cookie_jwt_preview = cookie_jwt[:20] + "..." if cookie_jwt else "(empty)"
-    platform_session = request.cookies.get("platform_session", "")
-    
-    try:
-        user_id = await get_user_for_page(request)
-    except Exception as e:
-        user_id = f"ERROR: {e}"
-    
-    return JSONResponse({
-        "host": host,
-        "agent_hash": agent_hash,
-        "all_cookies": list(request.cookies.keys()),
-        "auth_header_present": bool(auth_header),
-        "feclaw_jwt_cookie": cookie_jwt_preview,
-        "platform_session_cookie": bool(platform_session),
-        "user_id": str(user_id) if user_id else None,
-    })
-
-
 @router.get("/api/auth/options")
 async def auth_options(host: str = Query(None), request: Request = None):
     """
@@ -687,12 +659,9 @@ async def chat_page(request: Request, agent: Optional[int] = Query(None)):
     if agent_hash:
         if not await get_user_for_page(request):
             return RedirectResponse(url="/login", status_code=302)
-        # 从 HttpOnly cookie 取 JWT 传给模板（JS 读不到 httponly cookie）
-        jwt_token = request.cookies.get("feclaw_jwt", "")
         return templates.TemplateResponse(request, "agent_chat.html", {
             "request": request,
-            "agent_hash": agent_hash,
-            "jwt_token": jwt_token
+            "agent_hash": agent_hash
         })
     return RedirectResponse(url="/dashboard", status_code=302)
 

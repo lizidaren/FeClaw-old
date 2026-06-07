@@ -9,7 +9,6 @@ from datetime import datetime
 from urllib.parse import urlparse
 from fastapi import APIRouter, Request, HTTPException, Depends, Query
 from fastapi.responses import RedirectResponse, JSONResponse
-from typing import Dict, Any
 import logging
 
 from sqlalchemy import or_
@@ -50,7 +49,6 @@ async def oauth_login(request: Request):
     """
     # 生成随机 state，防止 CSRF 攻击
     state = secrets.token_urlsafe(32)
-    redirect_to = _is_safe_redirect(request.query_params.get("redirect_to", "/"))
 
     # 写入 Cookie（不依赖服务端内存，多 worker/重启/多标签页均安全）
     response = RedirectResponse(url=oauth_service.get_authorize_url(state), status_code=302)
@@ -71,6 +69,7 @@ async def oauth_login(request: Request):
 
 @router.get("/callback")
 async def oauth_callback(
+    request: Request,
     code: str = Query(...),
     state: str = Query(...)
 ):
@@ -171,7 +170,7 @@ async def oauth_callback(
     })
 
     # 重定向到前端，携带 token
-    redirect_to = _is_safe_redirect(session_data.get("redirect_to", "/"))
+    redirect_to = "/dashboard"
 
     # 构建 redirect URL，携带 token
     response = RedirectResponse(url=f"{redirect_to}?token={local_jwt}")
@@ -181,7 +180,6 @@ async def oauth_callback(
     response.set_cookie(
         key="feclaw_jwt",
         value=local_jwt,
-        httponly=True,
         secure=True,
         samesite="lax",
         path="/",
