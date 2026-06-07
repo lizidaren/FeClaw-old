@@ -58,6 +58,42 @@ async def list_agents(
     })
 
 
+@router.get("/status")
+async def agent_status(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user)
+):
+    """
+    用户仪表盘统计信息
+
+    返回当前用户的对话数、Agent 数、文件数和存储用量。
+    """
+    from models.database import ChatHistory
+
+    # 对话总数
+    conversations = db.query(ChatHistory).filter(
+        ChatHistory.user_id == user.id
+    ).distinct(ChatHistory.session_id).count()
+
+    # 可用 Agent 数
+    agents = db.query(AgentProfile).filter(
+        AgentProfile.user_id == user.id
+    ).count()
+
+    # 文件数
+    from models.database import UploadedFile
+    files = db.query(UploadedFile).filter(
+        UploadedFile.user_id == user.id
+    ).count()
+
+    return JSONResponse(content={
+        "conversations": conversations,
+        "agents": agents,
+        "files": files,
+        "storage": "--"
+    })
+
+
 @router.post("/agents")
 async def create_agent(
     request: Request,

@@ -489,12 +489,12 @@
                 storage: document.getElementById('stat-storage-hint')
             };
             try {
-                const resp = await fetch('/api/agent/status', {
+                const resp = await fetch('/api/console/status', {
                     headers: { 'Authorization': `Bearer ${token}` }
                 });
                 const data = await resp.json();
                 document.getElementById('stat-conversations').textContent = data.conversations || '--';
-                document.getElementById('stat-tokens').textContent = data.tokens || '--';
+                document.getElementById('stat-tokens').textContent = data.tokens || '—';
                 document.getElementById('stat-agents').textContent = data.agents || '--';
                 document.getElementById('stat-storage').textContent = data.storage || '--';
                 // Populate hints from API if available

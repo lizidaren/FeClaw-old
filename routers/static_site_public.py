@@ -343,6 +343,10 @@ async def serve_static_file(request: Request, file_path: str = ""):
     # 排除应用自身的静态文件路径（由 StaticFiles mount 处理）
     if file_path.startswith("static/") or file_path == "static":
         raise HTTPException(status_code=404, detail="Use app static files")
+
+    # 排除 API 路由（由其他 router 处理）
+    if file_path.startswith("api/"):
+        raise HTTPException(status_code=404, detail="API routes handled by other routers")
     
     # 解析子域名
     host = _get_domain(request)
