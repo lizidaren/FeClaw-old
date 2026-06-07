@@ -1,160 +1,452 @@
 # FeClaw — 你的 AI 学习搭档
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](pyproject.toml)
+[![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)]()
 
 > **让 AI 的浪潮，惠及每一个学生。**  
 > K12 学习场景优化，目前主要针对高考。
 
-FeClaw 不是又一个通用 AI 对话——它是专为学习场景设计的 AI 助手，持续记忆你的学习进度，帮你整理错题，查资料不编造。
+FeClaw 是一个专为学习场景设计的 AI 后端服务。它不是又一个 AI 对话网站——它是一套**消息路由 + 持续记忆 + 工具编排**框架，让 AI 能真正记住你的学习进度、整理错题、按需搜索，而不是每次对话都从零开始。
+
+---
+
+## 目录
+
+- [核心特色](#核心特色)
+- [技术架构](#技术架构)
+- [快速开始](#快速开始)
+- [配置参考](#配置参考)
+- [API 概览](#api-概览)
+- [认证系统](#认证系统)
+- [模型兼容](#模型兼容)
+- [部署](#部署)
+- [目录结构](#目录结构)
+- [许可](#许可)
+
+---
 
 ## 核心特色
 
 ### 🧠 可持续记忆
 
-每次对话记录关键信息，每日自动提炼到长期记忆。下次回来，AI 还记得你上次的进度。不是堆历史消息，而是不断浓缩。
+不是简单堆砌历史消息——FeClaw 有结构化的记忆系统：
+
+```
+用户消息 → 每日日志 (memory/YYYY-MM-DD.md)
+               ↓ 定期提炼（系统自动）
+          长期记忆 (MEMORY.md)
+               ↓ 会话前加载
+          Agent 可访问的上下文
+```
+
+- **每日日志**：记录当天发生的所有关键事件和决策
+- **长期记忆**：从每日日志提炼出值得长期保留的知识（偏好、进度、结论）
+- **跨会话**：新会话启动时自动加载相关记忆，保持上下文连续
 
 ### 🌐 双搜索系统
 
-查教材走内置知识库，查时事走多源联网搜索。自动路由，你只管问。
+```
+用户提问 → SmartRouter
+            ├─ 教材/知识库类 → 内置向量检索（RAG）
+            └─ 时事/百度类 → 多源联网搜索（腾讯搜搜 / Kimi / 百度）
+```
 
-### 设计哲学
+自动判断查询类型，按需路由。不需要用户手动切换搜索模式。
 
-**All in Text** — 所有数据进入主模型前先文本化。查找处理都更高效。
+### 🧩 大小模型混排（大小模型分步混排）
 
-**大小模型分步混排** — 深度模型负责复杂推理，轻量模型处理简单任务。各司其职，复杂场景不降质，日常对话少等待。
+每条消息先由**轻量模型**（如 GLM Flash、DeepSeek-V4-Flash）快速分析意图：
 
-## 跟普通 AI 有什么不一样？
+- 简单闲聊 → 小模型直接回复（<1s）
+- 需要搜索/查知识库 → 工具调用后返回
+- 需要深度推理 → 转发**深度模型**（Kimi K2.5、Claude、DeepSeek-Reasoner）
 
-| | FeClaw | 普通 AI |
-|---|---|---|
-| 核心架构 | All in Text + 大小模型混排 | 单一模型 |
-| 搜索 | 知识库 + 多源联网，自动路由 | 需要用户手动开启联网 |
-| 记忆 | 每日提炼，持续累积 | 对话结束就忘记 |
-| 错题 | 自动识别并整理 | 无专项支持 |
+### 🔑 TOTP Agent 分享
 
-### 试试这些
+通过 TOTP（Time-based One-Time Password）安全分享 Agent 权限，无需交出平台账号密码：
 
-- 「帮我整理今天的数学错题」
-- 「这道物理题怎么解？」
-- 「整理一下最近学过的化学知识点」
+```
+Agent 主人 → 生成 TOTP 验证码 → 发送链接给朋友
+                                       ↓
+朋友访问 {hash}.feclaw.example.com → 输入验证码 → 取得操作权限
+```
 
-## 技术栈
+实现细节：
+- 30 秒滚动间隔，10 窗口滑动校验（±5 分钟有效）
+- 每个 Agent 独立的 `feclaw_jwt_totp_{hash}` cookie，支持多 Agent 同时持有
+- 安全策略开关 `TOTP_STRICT_OWNERSHIP`：启用时禁止平台用户登录他人 Agent
 
-| 层 | 技术 |
-|---|---|
-| 后端 | Python 3.12+, FastAPI |
-| 数据库 | SQLite（开发）/ MySQL（生产），SQLAlchemy |
-| 消息通道 | Web / 飞书 / 微信 |
-| 对象存储 | 腾讯云 COS / 本地文件系统 |
-| 模型调用 | OpenAI / Anthropic 兼容 API（接入各厂商大模型） |
-| 前端 | Jinja2 模板 + 手写 CSS |
-| 沙箱 | bwrap + seccomp BPF（代码执行隔离） |
-| 认证 | 本地 JWT + OAuth/OIDC SSO + TOTP |
+---
+
+## 技术架构
+
+```
+┌──────────┐   ┌──────────┐   ┌──────────┐
+│  Web UI  │   │   飞书   │   │   微信   │    ← 消息通道（可扩展）
+└────┬─────┘   └────┬─────┘   └────┬─────┘
+     └───────────────┼──────────────┘
+                     ▼
+            ┌──────────────────┐
+            │   SmartRouter    │   ← 意图分类 + 路由决策（小模型）
+            │  (大小模型混排)   │
+            └────────┬─────────┘
+                     │
+          ┌──────────┼───────────┐
+          ▼          ▼           ▼
+   ┌──────────┐ ┌──────────┐ ┌──────────┐
+   │  主模型   │ │  双搜索   │ │ Pipeline │  ← 工具编排
+   │ (K2.5 /  │ │ (RAG +    │ │          │
+   │  Claude) │ │  联网)    │ │  卷面分析 │
+   └──────────┘ └──────────┘ │  代码执行 │
+                              │  ...     │
+                              └──────────┘
+```
+
+### SmartRouter 工作流程
+
+SmartRouter 是 FeClaw 的核心路由层，负责判断每条消息的处理方式：
+
+```python
+# 简化的路由逻辑
+async def route_message(message, context):
+    # 1. 小模型快速分类
+    intent = await classify_intent(message, model="glm-flash")  # ~500ms
+
+    if intent == "chitchat":
+        return await quick_reply(message)  # 不调大模型
+    elif intent == "knowledge":
+        docs = await retrieve_knowledge(message)  # RAG
+        return await generate_with_context(message, docs)
+    elif intent == "search":
+        results = await web_search(message)  # 联网
+        return await generate_with_context(message, results)
+    elif intent == "deep_reason":
+        return await deep_think(message, model="kimi-k2.5")  # 转发深度模型
+    elif intent == "tool":
+        return await execute_pipeline(message)  # 工具编排
+```
+
+### Pipeline 工具编排
+
+Pipeline 支持任意组合的串行/并行工具链：
+
+```python
+# 错题识别 Pipeline（实际场景）
+pipeline = Pipeline(
+    steps=[
+        Step("vlm_analyze", tool=VLMImageTool),       # 图片分析
+        Step("structured_format", tool=LLMJsonTool),   # 结构化输出
+        Step("answer_compare", tool=AnswerCompareTool), # 比对标准答案
+    ]
+)
+```
+
+### 记忆系统实现
+
+记忆分两层存储：
+
+- **MEMORY.md**（长期记忆）：结构化 Markdown，Agent 间可共享的子集
+- **memory/YYYY-MM-DD.md**（每日日志）：原始事件记录，每天自动归档
+
+启动流程：
+```python
+# 每个会话启动时
+today_log = read(f"memory/{today}.md")  # 今日日志
+yesterday_log = read(f"memory/{yesterday}.md")  # 昨日日志
+long_term_memory = read("MEMORY.md")  # 长期记忆
+# 三个来源注入系统 prompt
+```
+
+### 认证系统架构
+
+```
+┌──────────────┐     ┌──────────────────┐     ┌─────────────────┐
+│  Cookie/Header │────→│  JWT 验证中间件   │────→│  主域名 / 子域名   │
+│              │     │  (get_user_from_)│     │  权限检查        │
+│   feclaw_jwt  │     │      jwt()       │     │                 │
+│              │     │                  │     │  agent_hash 匹配 │
+│  feclaw_jwt_ │     │  TOTP JWT →      │     │  子域名才放行     │
+│  totp_{hash} │     │  agent_hash 校验  │     │                 │
+└──────────────┘     └──────────────────┘     └─────────────────┘
+```
+
+- `feclaw_jwt` → Platform / 本地 JWT（主域名 + 子域名通用）
+- `feclaw_jwt_totp_{hash}` → TOTP JWT（仅对应子域名可用）
+- OAuth state 存储在 cookie 中（`oauth_state_{state[:16]}`），非服务器内存，支持热重启
+
+---
 
 ## 快速开始
 
+### 前置要求
+
+- Python 3.12+
+- pip
+
+### 安装
+
 ```bash
-# 依赖
+git clone https://github.com/lizidaren/FeClaw.git
+cd FeClaw
 pip install -r requirements.txt
-
-# 配置
-cp .env.example .env
-# 编辑 .env 填入 JWT_SECRET 和 LLM API Key
-
-# 启动
-python3 -m uvicorn main:app --host 0.0.0.0 --port 8080
 ```
 
-打开 http://localhost:8080 注册账号即可使用。
+### 配置
 
-## 配置
+```bash
+cp .env.example .env
+```
 
-所有配置通过 `.env` 文件。详见 [.env.example](.env.example)。
+编辑 `.env`，至少填入：
+
+```ini
+JWT_SECRET=your-random-secret-here
+
+# 至少配置一个模型
+# DeepSeek
+DEEPSEEK_API_KEY=sk-xxx
+
+# 或 GLM
+ZHIPU_API_KEY=xxx
+
+# 或 Kimi
+MOONSHOT_API_KEY=sk-xxx
+```
+
+### 启动
+
+```bash
+python3 -m uvicorn main:app --host 0.0.0.0 --port 8080 --reload
+```
+
+打开 http://localhost:8080 → 注册账号 → 开始使用。
+
+---
+
+## 配置参考
+
+完整配置项见 [.env.example](.env.example)。
 
 ### 必填
 
+| 变量 | 类型 | 说明 |
+|------|------|------|
+| `JWT_SECRET` | str | JWT 签名密钥，要求长度 >= 16 字符 |
+
+### 模型
+
 | 变量 | 说明 |
 |------|------|
-| `JWT_SECRET` | JWT 签名密钥，任意长随机字符串 |
-| 至少一个 LLM API Key | 见下方模型配置 |
+| `LLM_API_KEY` | OpenAI 兼容 API Key |
+| `LLM_API_BASE` | API Base URL（如 `https://api.deepseek.com/v1`） |
+| `LLM_MODEL` | 默认模型名 |
+| `SMART_LLM_API_KEY` | 小模型 Key（可省略，默认用 `LLM_API_KEY`） |
+| `SMART_LLM_MODEL` | 小模型名（如 `glm-4-flash`） |
 
-### 模型配置
-
-兼容任何 OpenAI / Anthropic 协议的 API：
-
-```ini
-# 直接配置
-LLM_API_KEY=sk-your-key
-LLM_API_BASE=https://api.deepseek.com/v1
-LLM_MODEL=deepseek-chat
-
-# 或通过环境变量
-DEEPSEEK_API_KEY=sk-xxx
-ZHIPU_API_KEY=xxx
-```
+也支持按厂商环境变量自动配置：`DEEPSEEK_API_KEY`、`ZHIPU_API_KEY`、`MOONSHOT_API_KEY`、`OPENAI_API_KEY`、`DOUBAO_API_KEY` 等。
 
 ### 存储
 
-```ini
-# 本地文件存储（默认）
-VFS_BACKEND=local
+| 变量 | 默认值 | 说明 |
+|------|--------|------|
+| `VFS_BACKEND` | `local` | 可选 `local` / `cos` |
+| `TENCENT_COS_SECRET_ID` | — | COS SecretId |
+| `TENCENT_COS_SECRET_KEY` | — | COS SecretKey |
+| `TENCENT_COS_REGION` | `ap-guangzhou` | COS 地域 |
+| `TENCENT_COS_BUCKET` | — | COS Bucket 名 |
 
-# 腾讯云 COS
-VFS_BACKEND=cos
-TENCENT_COS_SECRET_ID=xxx
-TENCENT_COS_SECRET_KEY=xxx
-TENCENT_COS_REGION=ap-guangzhou
-TENCENT_COS_BUCKET=feclaw-data
+### 域名
+
+| 变量 | 说明 |
+|------|------|
+| `FECLAW_DOMAIN` | 主域名（如 `feclaw.example.com`），部署时必填 |
+| `FECLAW_CDN_DOMAIN` | CDN 域名 |
+| `FECLAW_API_DOMAIN` | API 域名 |
+
+### 搜索
+
+| 变量 | 说明 |
+|------|------|
+| `TENCENT_SEARCH_API_KEY` | 腾讯搜搜 API Key（轻量搜索） |
+| `MOONSHOT_API_KEY` | Kimi API Key（深度搜索，复用模型 Key） |
+
+### 安全
+
+| 变量 | 类型 | 默认值 | 说明 |
+|------|------|--------|------|
+| `TOTP_STRICT_OWNERSHIP` | bool | `True` | 严格模式：TOTP 只能登录自己拥有的 Agent；`False` 则允许登录任意 Agent |
+
+---
+
+## API 概览
+
+### 认证
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| POST | `/api/user/register` | 注册 |
+| POST | `/api/user/login` | 登录，返回 JWT |
+| POST | `/api/user/change-password` | 修改密码 |
+| GET | `/api/oauth/login` | OAuth/OIDC 登录 |
+| GET | `/api/oauth/callback` | OAuth 回调 |
+| POST | `/api/totp/verify` | TOTP 验证 |
+| POST | `/api/totp/generate` | 生成 TOTP 分享链接 |
+| GET | `/api/auth/sync` | SSO 同步（子域名→主域名） |
+
+### Agent
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| POST | `/api/agent/create` | 创建 Agent |
+| GET | `/api/agent/list` | 列出我的 Agent |
+| GET | `/api/agent/info` | Agent 详情（含 TOTP secret） |
+| POST | `/api/agent/settings` | 保存 Agent 设置 |
+
+### 对话
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| POST | `/api/v0.2/chat/send` | 发送消息（流式 SSE） |
+| GET | `/api/v0.2/chat/history` | 获取历史消息 |
+
+### 控制台
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/console/status` | 控制台状态（已登录/未登录） |
+
+### 错题识别
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| POST | `/api/v0.2/mistake/recognize` | 识别错题（VLM + LLM Pipeline） |
+
+---
+
+## 模型兼容
+
+FeClaw 兼容任何实现以下协议之一的 LLM API：
+
+### OpenAI 兼容协议
+
+支持标准 `chat/completions` 接口的厂商：
+
+| 厂商 | Base URL | 典型模型 |
+|------|----------|----------|
+| DeepSeek | `https://api.deepseek.com/v1` | `deepseek-chat`、`deepseek-reasoner` |
+| 智谱 (Zhipu) | `https://open.bigmodel.cn/api/paas/v4` | `glm-4-flash`、`glm-4-plus` |
+| Kimi (Moonshot) | `https://api.moonshot.cn/v1` | `kimi-k2.5` |
+| 豆包 (Doubao) | `https://ark.cn-beijing.volces.com/api/v3` | `doubao-seed-2-0` |
+| OpenAI | `https://api.openai.com/v1` | `gpt-4o` |
+| 任意兼容 | 自行配置 | 任意 |
+
+### Anthropic 协议
+
+Anthropic Messages API，通过环境变量切换：
+
+| 厂商 | Base URL | 典型模型 |
+|------|----------|----------|
+| MiniMax | `https://api.minimaxi.com/anthropic` | `M2.7` |
+| 无问芯穹 | `https://cloud.infini-ai.com/maas/coding` | `kimi-k2.5`、`glm-5` |
+| 百度千帆 | `https://qianfan.baidubce.com/anthropic/coding` | `GLM-5`、`DeepSeek` |
+
+---
+
+## 部署
+
+### 生产启动
+
+```bash
+cd /path/to/FeClaw
+nohup python3 -m uvicorn main:app \
+    --host 0.0.0.0 --port 8080 \
+    --workers 2 \
+    --loop asyncio \
+    > /tmp/feclaw.log 2>&1 &
 ```
 
-## 认证方式
+### Nginx 反向代理
 
-### 本地认证（开箱即用）
+```nginx
+server {
+    listen 443 ssl;
+    server_name feclaw.example.com;
 
-访问 `/login` → 注册 → 登录。无需外部依赖。
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
 
-### OAuth / OIDC SSO（可选）
-
-兼容 Keycloak、Authentik、Authelia 等 Provider。在 `.env` 中配置：
-
-```ini
-OAUTH_CLIENT_ID=feclaw
-OAUTH_CLIENT_SECRET=your-secret
-OAUTH_REDIRECT_URI=https://feclaw.example.com/api/oauth/callback
-OAUTH_PROVIDER_URL=https://idp.example.com
+        # WebSocket 支持
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+    }
+}
 ```
 
-### TOTP Agent 分享
+### 子域名通配符
 
-不分享平台账号密码，生成 6 位一次性验证码即可分享 Agent 访问权限（30 秒滚动、5 分钟有效窗口）。
+如需 Agent 子域名（`{hash}.feclaw.example.com`），需将 `*.feclaw.example.com` 指向同一后端，并在 Nginx 中配置通配符虚拟主机或 CDN 泛解析。
+
+---
 
 ## 目录结构
 
 ```
 FeClaw/
-├── main.py              # 入口
-├── config.py            # 配置定义
-├── .env.example         # 配置模板
-├── routers/             # HTTP 路由
-│   ├── feclaw_domain.py # 核心路由（聊天、Agent 管理）
-│   ├── oauth.py         # OAuth/OIDC 认证
-│   ├── user.py          # 用户注册/登录/修改密码
-│   └── apps_gateway.py  # App 系统
-├── services/            # 核心服务
-│   ├── chat_service.py      # 对话引擎
-│   ├── smart_router.py      # 智能路由
-│   ├── web_channel_service.py
-│   ├── pipeline/            # 工具编排
-│   │   └── tools/
+├── main.py                 # 应用入口 + 路由注册
+├── config.py               # Pydantic Settings 配置定义
+├── .env.example            # 配置模板（注释完整）
+├── requirements.txt        # Python 依赖
+│
+├── routers/                # HTTP 路由层
+│   ├── feclaw_domain.py    # 核心路由：聊天/Agent/控制台/OAuth/TOTP
+│   ├── oauth.py            # OAuth/OIDC 回调与登录
+│   ├── user.py             # 用户注册/登录/修改密码
+│   └── apps_gateway.py     # App 系统（Agent 自部署 Web 应用）
+│
+├── services/               # 业务逻辑层
+│   ├── chat_service.py     # 对话引擎（流式 SSE）
+│   ├── smart_router.py     # 智能路由（意图分类 + 任务分发）
+│   ├── web_channel_service.py  # Web 消息通道
+│   ├── totp_service.py     # TOTP 生成/验证/签发
+│   ├── oauth_service.py    # OAuth/OIDC 客户端
+│   ├── agent_init_service.py   # Agent 初始化
+│   ├── apps_service.py     # App 路由管理
+│   ├── permission_service.py   # 文件权限
+│   └── pipeline/           # Pipeline 编排引擎
+│       ├── pipeline.py     # Pipeline 执行器
+│       ├── presets/        # 预设 Pipeline（错题识别等）
+│       └── tools/          # 工具定义（VLM/LLM/搜索/渲染等）
+│
+├── models/                 # SQLAlchemy 数据模型
+│   └── database.py
+├── utils/                  # 工具函数
+│   ├── auth.py             # JWT 工具函数
+│   ├── lunar_date.py       # 公历→农历（MIT，零外部依赖，含万年历数据表）
 │   └── ...
-├── models/              # 数据模型
-├── utils/               # 工具函数
-├── static/              # 前端资源
-├── templates/           # 页面模板
-├── scripts/             # 运维脚本
-└── deploy/              # 部署配置
+├── static/                 # 前端静态资源
+│   ├── css/
+│   └── js/
+│       └── auth.js         # 前端认证库（JWT/cookie/TOTP 处理）
+├── templates/              # Jinja2 模板
+│   ├── index.html          # 首页
+│   ├── login.html          # 登录页（本地 + TOTP）
+│   ├── dashboard.html      # 控制台
+│   ├── settings.html       # 用户设置
+│   ├── agent_chat.html     # 对话页面
+│   ├── agent_settings_main.html  # Agent 设置
+│   └── agent_files.html    # 文件管理
+├── scripts/                # 运维/工具脚本
+├── deploy/                 # 部署配置
+│   └── helper/             # setuid C helper（bwrap 沙箱网络隔离）
+└── docs/                   # 技术文档
 ```
+
+---
 
 ## 许可
 
