@@ -402,6 +402,21 @@
         </div>
     </div>
 
+    <!-- Logout Dialog -->
+    <div id="logoutDialog" class="wechat-dialog-overlay" style="display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.6);z-index:10000;align-items:center;justify-content:center;">
+        <div style="background:#1a1a2e;border:1px solid #2a2a4a;border-radius:16px;padding:28px;max-width:380px;width:90%;text-align:center;">
+            <h3 style="margin:0 0 8px;color:#fff;font-size:16px;">退出登录</h3>
+            <p style="margin:0 0 20px;color:#888;font-size:13px;" id="logoutDialogMsg"></p>
+            <div id="logoutDialogExtra" style="display:none;margin-bottom:16px;">
+                <button class="btn btn-danger" onclick="doLogout(true)" style="width:100%;margin-bottom:8px;background:#c0392b;color:white;border:none;padding:10px;border-radius:8px;cursor:pointer;font-size:14px;">同时退出 Platform</button>
+                <button class="btn btn-outline" onclick="doLogout(false)" style="width:100%;margin-bottom:8px;background:transparent;border:1px solid #2a2a4a;color:#e0e0e0;padding:10px;border-radius:8px;cursor:pointer;font-size:14px;">仅退出 FeClaw</button>
+            </div>
+            <div>
+                <button class="btn btn-outline" onclick="closeLogoutDialog()" style="background:transparent;border:1px solid #2a2a4a;color:#888;padding:10px 24px;border-radius:8px;cursor:pointer;font-size:14px;">取消</button>
+            </div>
+        </div>
+    </div>
+
     <!-- WeChat Dialog -->
     <div id="wechat-dialog-overlay">
         <div class="wechat-dialog-box">
@@ -768,18 +783,38 @@
 
         // ===== Logout =====
         function logout() {
-            // 从 JWT 获取登录方式
             var authMethod = 'local';
             try {
                 var payload = JSON.parse(atob(jwt.split('.')[1]));
                 authMethod = payload.auth_method || 'local';
             } catch(e) {}
-            var msg = '确定要退出 FeClaw 吗？退出后需要重新登录才能访问。';
-            if (authMethod === 'platform') {
-                msg = '您将会退出整个 FeClaw（而非单个 Agent 控制台）。\n\n退出后如需彻底注销，请在设置中点击「退出 Platform 账号」。';
+
+            if (authMethod === 'totp') {
+                if (!confirm('退出后需要用新的 TOTP 权限码才能再次登录。确定退出吗？')) return;
+                Auth.clearAuth();
+                window.location.href = '/login';
+            } else if (authMethod === 'platform') {
+                document.getElementById('logoutDialogMsg').textContent = '此操作会退出 FeClaw。请选择：';
+                document.getElementById('logoutDialogExtra').style.display = '';
+                document.getElementById('logoutDialog').style.display = 'flex';
+            } else {
+                if (!confirm('此操作会退出整个 FeClaw 平台。确定退出吗？')) return;
+                Auth.clearAuth();
+                window.location.href = '/login';
             }
-            if (!confirm(msg)) return;
+        }
+
+        function closeLogoutDialog() {
+            document.getElementById('logoutDialog').style.display = 'none';
+            document.getElementById('logoutDialogExtra').style.display = 'none';
+        }
+
+        function doLogout(alsoPlatform) {
+            closeLogoutDialog();
             Auth.clearAuth();
+            if (alsoPlatform) {
+                window.open('https://platform.firstentrance.lizidaren.cn/api/auth/logout-page', '_blank');
+            }
             window.location.href = '/login';
         }
 
