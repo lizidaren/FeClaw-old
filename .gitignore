@@ -47,3 +47,27 @@ build/
 *.deprecated
 # Temp scripts
 tmp/
+
+# Node.js
+node_modules/
+package.json
+package-lock.json
+
+# Dev / audit artifacts
+audits/
+claude-audit/
+claude_audit/
+claude_audit_session_memory_service/
+agent_profiles/
+app/
+tests/
+
+# Dev notes / audit reports
+*.audit.md
+*.audit-*.md
+edit_note_*.md
+code_review_result.md
+.multi_worker_audit.md
+.fix_rerank_and_client.md
+.agent_executor_fixes.md
+AUDIT_REPORT.md
