@@ -768,6 +768,17 @@
 
         // ===== Logout =====
         function logout() {
+            // 从 JWT 获取登录方式
+            var authMethod = 'local';
+            try {
+                var payload = JSON.parse(atob(jwt.split('.')[1]));
+                authMethod = payload.auth_method || 'local';
+            } catch(e) {}
+            var msg = '确定要退出 FeClaw 吗？退出后需要重新登录才能访问。';
+            if (authMethod === 'platform') {
+                msg = '您将会退出整个 FeClaw（而非单个 Agent 控制台）。\n\n退出后如需彻底注销，请在设置中点击「退出 Platform 账号」。';
+            }
+            if (!confirm(msg)) return;
             Auth.clearAuth();
             window.location.href = '/login';
         }
