@@ -587,13 +587,15 @@ async def login_page(request: Request):
     host = _get_domain(request)
     agent_hash = extract_hash_from_host(host)
     is_subdomain = bool(agent_hash)
-    return templates.TemplateResponse(request, "login.html", {
+    resp = templates.TemplateResponse(request, "login.html", {
         "request": request,
         "is_subdomain": is_subdomain,
         "agent_hash": agent_hash,
         "oauth_login_url": "/api/oauth/login",
         "oauth_register_url": settings.OAUTH_PROVIDER_URL + "/register",
     })
+    resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    return resp
 
 
 @router.get("/initialize", response_class=HTMLResponse)
