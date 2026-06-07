@@ -50,7 +50,8 @@ async def list_agents(
                 "status": agent.status,
                 "is_default": agent.is_default,
                 "created_at": agent.created_at.isoformat() if agent.created_at else None,
-                "initialized_at": agent.initialized_at.isoformat() if agent.initialized_at else None
+                "initialized_at": agent.initialized_at.isoformat() if agent.initialized_at else None,
+                "configured_at": agent.configured_at.isoformat() if agent.configured_at else None
             }
             for agent in agents
         ],

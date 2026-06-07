@@ -457,8 +457,8 @@
                     const card = document.createElement('div');
                     card.className = 'glass-card hover-lift';
                     const initials = (agent.name || 'AG').substring(0, 2).toUpperCase();
-                    const statusClass = agent.status === 'initialized' ? 'glass-badge-green' : '';
-                    const statusText = agent.status === 'initialized' ? '运行中' : (agent.status === 'pending' ? '待初始化' : agent.status);
+                    const statusClass = agent.status === 'initialized' && agent.configured_at ? 'glass-badge-green' : '';
+                    const statusText = agent.status === 'pending' ? '待初始化' : (agent.configured_at ? '运行中' : '待配置');
                     card.innerHTML = `
                         <div class="flex justify-between items-start mb-md">
                             <div class="flex items-center gap-md">
@@ -784,8 +784,8 @@
                     const card = document.createElement('div');
                     card.className = 'glass-card hover-lift';
                     const initials = (agent.name || 'AG').substring(0, 2).toUpperCase();
-                    const statusClass = agent.status === 'initialized' ? 'glass-badge-green' : '';
-                    const statusText = agent.status === 'initialized' ? '运行中' : (agent.status === 'pending' ? '待初始化' : agent.status);
+                    const statusClass = agent.status === 'initialized' && agent.configured_at ? 'glass-badge-green' : '';
+                    const statusText = agent.status === 'pending' ? '待初始化' : (agent.configured_at ? '运行中' : '待配置');
                     card.innerHTML = `
                         <div class="flex justify-between items-start mb-md">
                             <div class="flex items-center gap-md">
