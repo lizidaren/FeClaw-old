@@ -7,12 +7,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 from datetime import datetime
+from pydantic import BaseModel
 import logging
 import re
 
 from config import settings
 from models.database import get_db, User
-from utils.auth import generate_salt, hash_password, create_jwt_token
+from utils.auth import generate_salt, hash_password, verify_password, create_jwt_token, get_current_user
 
 logger = logging.getLogger(__name__)
 
@@ -192,3 +193,33 @@ async def login_user(
     except Exception as e:
         logger.error(f"[User] 登录失败: {e}")
         raise HTTPException(status_code=500, detail={"status": "error", "message": "登录失败，请稍后重试"})
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+
+@router.post("/change-password")
+async def change_password(
+    body: ChangePasswordRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """修改密码"""
+    from utils.auth import verify_password
+
+    # 验证当前密码
+    if not verify_password(body.current_password, user.salt, user.password_hash):
+        raise HTTPException(status_code=400, detail={"message": "当前密码错误"})
+
+    # 验证新密码长度
+    if len(body.new_password) < 6:
+        raise HTTPException(status_code=400, detail={"message": "新密码至少 6 位"})
+
+    # 更新密码
+    user.salt = generate_salt()
+    user.password_hash = hash_password(body.new_password, user.salt)
+    db.commit()
+
+    return {"status": "success", "message": "密码已修改"}
