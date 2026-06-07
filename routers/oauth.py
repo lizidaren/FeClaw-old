@@ -4,6 +4,7 @@ OAuth 路由
 """
 
 import secrets
+import time as _time
 from datetime import datetime
 from urllib.parse import urlparse
 from fastapi import APIRouter, Request, HTTPException, Depends, Query
@@ -89,42 +90,43 @@ async def oauth_callback(
     code: str = Query(...),
     state: str = Query(...)
 ):
-    """
-    OAuth 回调处理
-    接收 Platform 的授权码，换取 token
-    """
-    # 清理过期 state
+    """OAuth 回调处理（含性能日志）"""
+    t0 = _time.time()
     _cleanup_expired_states()
 
-    # 验证 state
     session_data = oauth_states.get(state)
     if session_data is None:
         logger.warning(f"OAuth callback: state not found. Received state={state[:20]}..., available states={list(oauth_states.keys())[:3]}")
         raise HTTPException(status_code=400, detail="Invalid state parameter")
-
-    # 清理 state
     oauth_states.pop(state, None)
+    logger.info(f"[PERF] state lookup: {(_time.time()-t0)*1000:.0f}ms")
 
-    # 用授权码换取 token
+    # 授权码换 token
+    t1 = _time.time()
     try:
         token_data = await oauth_service.exchange_code_for_token(code)
     except Exception as e:
-        logger.error(f"Platform token exchange failed: {e}")
+        logger.error(f"[PERF] Platform token exchange failed after {(_time.time()-t1)*1000:.0f}ms: {e}")
         raise HTTPException(status_code=502, detail="Platform 认证服务暂时不可用，请稍后重试")
+    logger.info(f"[PERF] exchange_code_for_token: {(_time.time()-t1)*1000:.0f}ms")
 
     if token_data is None:
         raise HTTPException(status_code=400, detail="Failed to exchange code for token")
 
     access_token = token_data.get("access_token")
 
-    # 验证 id_token（非致命，失败时记录日志但不阻断流程）
+    # 验证 id_token
     id_token = token_data.get("id_token")
+    t2 = _time.time()
     if id_token:
         id_payload = await oauth_service.verify_platform_jwt(id_token)
         if not id_payload:
-            logger.warning("id_token verification failed (skipped), relying on access_token for userinfo")
+            logger.warning(f"[PERF] verify_platform_jwt failed after {(_time.time()-t2)*1000:.0f}ms (skipped)")
+        else:
+            logger.info(f"[PERF] verify_platform_jwt: {(_time.time()-t2)*1000:.0f}ms")
 
     # 获取用户信息
+    t3 = _time.time()
     try:
         user_info = await oauth_service.get_userinfo(access_token)
     except Exception as e:
