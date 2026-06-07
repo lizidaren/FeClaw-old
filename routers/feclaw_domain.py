@@ -137,6 +137,14 @@ async def get_user_from_jwt(request: Request) -> str:
         from fastapi import HTTPException
         raise HTTPException(status_code=401, detail="Invalid or expired token")
 
+    # TOTP JWT 带 agent_hash，只能在对应子域名下使用
+    if result.get("agent_hash"):
+        host = _get_domain(request)
+        sub_hash = extract_hash_from_host(host)
+        if result["agent_hash"] != sub_hash:
+            from fastapi import HTTPException
+            raise HTTPException(status_code=401, detail="Token scoped to agent subdomain only")
+
     return result["user_id"]
 
 
