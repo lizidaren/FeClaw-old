@@ -408,8 +408,8 @@
             <h3 style="margin:0 0 8px;color:#fff;font-size:16px;">退出登录</h3>
             <p style="margin:0 0 20px;color:#888;font-size:13px;" id="logoutDialogMsg"></p>
             <div id="logoutDialogExtra" style="display:none;margin-bottom:16px;">
-                <button class="btn btn-danger" onclick="doLogout(true)" style="width:100%;margin-bottom:8px;background:#c0392b;color:white;border:none;padding:10px;border-radius:8px;cursor:pointer;font-size:14px;">同时退出 Platform</button>
-                <button class="btn btn-outline" onclick="doLogout(false)" style="width:100%;margin-bottom:8px;background:transparent;border:1px solid #2a2a4a;color:#e0e0e0;padding:10px;border-radius:8px;cursor:pointer;font-size:14px;">仅退出 FeClaw</button>
+                <button id="logoutPlatformBtn" class="btn btn-danger" onclick="doLogout(true)" style="width:100%;margin-bottom:8px;background:#c0392b;color:white;border:none;padding:10px;border-radius:8px;cursor:pointer;font-size:14px;">同时退出 Platform</button>
+                <button id="logoutFeclawBtn" class="btn btn-primary" onclick="doLogout(false)" style="width:100%;margin-bottom:8px;background:linear-gradient(135deg,#667eea,#764ba2);color:white;border:none;padding:10px;border-radius:8px;cursor:pointer;font-size:14px;">退出</button>
             </div>
             <div>
                 <button class="btn btn-outline" onclick="closeLogoutDialog()" style="background:transparent;border:1px solid #2a2a4a;color:#888;padding:10px 24px;border-radius:8px;cursor:pointer;font-size:14px;">取消</button>
@@ -789,19 +789,27 @@
                 authMethod = payload.auth_method || 'local';
             } catch(e) {}
 
+            // 统一使用自定义弹窗
+            var msgEl = document.getElementById('logoutDialogMsg');
+            var extraEl = document.getElementById('logoutDialogExtra');
+
             if (authMethod === 'totp') {
-                if (!confirm('退出后需要用新的 TOTP 权限码才能再次登录。确定退出吗？')) return;
-                Auth.clearAuth();
-                window.location.href = '/login';
+                msgEl.textContent = '退出后需要用新的 TOTP 权限码才能再次登录。确定退出吗？';
+                extraEl.style.display = 'none';
             } else if (authMethod === 'platform') {
-                document.getElementById('logoutDialogMsg').textContent = '此操作会退出 FeClaw。请选择：';
-                document.getElementById('logoutDialogExtra').style.display = '';
-                document.getElementById('logoutDialog').style.display = 'flex';
+                msgEl.textContent = '此操作会退出 FeClaw。请选择：';
+                extraEl.style.display = '';
+                // Platform 用户：显示「同时退出 Platform」和「仅退出 FeClaw」
+                document.getElementById('logoutPlatformBtn').style.display = '';
+                document.getElementById('logoutFeclawBtn').textContent = '仅退出 FeClaw';
             } else {
-                if (!confirm('此操作会退出整个 FeClaw 平台。确定退出吗？')) return;
-                Auth.clearAuth();
-                window.location.href = '/login';
+                msgEl.textContent = '此操作会退出整个 FeClaw 平台。确定退出吗？';
+                extraEl.style.display = '';
+                // 本地用户只显示「退出」
+                document.getElementById('logoutPlatformBtn').style.display = 'none';
+                document.getElementById('logoutFeclawBtn').textContent = '退出';
             }
+            document.getElementById('logoutDialog').style.display = 'flex';
         }
 
         function closeLogoutDialog() {
