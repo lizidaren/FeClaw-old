@@ -171,7 +171,11 @@ async def auth_options(host: str = Query(None), request: Request = None):
     if not host and request:
         host = _get_domain(request)
 
-    is_subdomain = bool(host and host.endswith(f".{feclaw_domain}") and host != feclaw_domain)
+    # 未配置 FECLAW_DOMAIN 时默认非子域名
+    if not feclaw_domain:
+        is_subdomain = False
+    else:
+        is_subdomain = bool(host and host.endswith(f".{feclaw_domain}") and host != feclaw_domain)
     agent_hash = extract_hash_from_host(host) if host else None
 
     # 检查当前是否有有效的 token
@@ -233,7 +237,11 @@ async def auth_sync(
         if result:
             # Cookie 有效，重定向回子域名并携带 token
             feclaw_domain = settings.FECLAW_DOMAIN
-            valid_host = host and host.endswith(f".{feclaw_domain}") and host != feclaw_domain
+            # 没有配置 FECLAW_DOMAIN 时跳过严格校验，直接使用 host
+            if not feclaw_domain:
+                valid_host = bool(host)
+            else:
+                valid_host = host and host.endswith(f".{feclaw_domain}") and host != feclaw_domain
             if valid_host:
                 redirect_url = f"https://{host}{redirect}"
             else:
@@ -564,7 +572,7 @@ async def home(request: Request):
     else:
         # 检查是否为无效子域名（非 4 位 hex 的子域名）→ 302 回主域名
         feclaw_domain = settings.FECLAW_DOMAIN
-        if host and host.endswith(f".{feclaw_domain}") and host != feclaw_domain:
+        if feclaw_domain and host and host.endswith(f".{feclaw_domain}") and host != feclaw_domain:
             logger.info(f"Invalid subdomain detected: {host}, redirecting to {feclaw_domain}")
             return RedirectResponse(url=f"https://{feclaw_domain}", status_code=302)
         # 主域名：返回介绍页（带登录状态）
