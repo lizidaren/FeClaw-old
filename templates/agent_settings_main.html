@@ -184,9 +184,9 @@
         <div>
             <h1>⚙️ FeClaw 设置</h1>
             <span class="agent" id="agentHash">加载中...</span>
+            <span class="agent" id="authMethodLabel" style="font-size:12px;color:#888;margin-left:8px;"></span>
         </div>
-        <button onclick="logout()">退出</button>
-        <button onclick="logout()">退出</button>
+        <button onclick="logout()" style="background:#c0392b;color:white;border:none;">退出登录</button>
     </div>
     <a href="/" class="back-link" style="padding:10px 30px;display:inline-block;">← 返回主页</a>
 
@@ -430,6 +430,15 @@
         const hashMatch = host.match(/^([a-f0-9]{4})\./);
         agentHash = hashMatch ? hashMatch[1] : null;
         document.getElementById('agentHash').textContent = 'Agent: ' + agentHash;
+        // 显示登录方式
+        if (jwt) {
+            try {
+                var payload = JSON.parse(atob(jwt.split('.')[1]));
+                var authMethod = payload.auth_method || '未知';
+                var label = {'platform': 'Platform', 'totp': 'TOTP', 'local': '本地账号'}[authMethod] || authMethod;
+                document.getElementById('authMethodLabel').textContent = '当前登录: ' + label;
+            } catch(e) {}
+        }
 
         if (!jwt) {
             window.location.href = '/login';
