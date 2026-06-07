@@ -235,7 +235,8 @@ async def oauth_refresh(
     new_token = oauth_service.create_local_jwt({
         "sub": payload.get("sub"),
         "username": payload.get("username"),
-        "email": payload.get("email")
+        "email": payload.get("email"),
+        "auth_method": payload.get("auth_method", "platform")
     })
 
     return JSONResponse(content={

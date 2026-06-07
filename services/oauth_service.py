@@ -198,6 +198,7 @@ class OAuthService:
             "username": user_info.get("username") or user_info.get("name"),
             "email": user_info.get("email"),
             "platform_user_id": user_info.get("sub"),
+            "auth_method": user_info.get("auth_method", "local"),
             "iat": datetime.utcnow(),
             "exp": datetime.utcnow() + timedelta(hours=settings.JWT_EXPIRE_HOURS)
         }
