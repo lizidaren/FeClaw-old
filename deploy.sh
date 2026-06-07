@@ -3,9 +3,9 @@
 
 set -e
 
-SERVER="154.94.238.71"
+SERVER="YOUR_SERVER_IP"  # ⚠️ 旧服务器 (154.x.x.71) 已废弃，换成新服务器 IP
 USER="root"
-PASSWORD="wfA0cxcOeTAx"
+PASSWORD="YOUR_PASSWORD"  # ⚠️ 旧密码已废弃，换成新服务器密码
 REMOTE_DIR="/root/FeClaw"
 LOCAL_DIR="/home/lch/Projects/FeClaw"
 
