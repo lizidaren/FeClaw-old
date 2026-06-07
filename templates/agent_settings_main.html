@@ -340,6 +340,13 @@
                 <h2>🔑 TOTP 验证</h2>
                 <div class="card">
                     <h3>TOTP 验证码</h3>
+                    <p style="color:#888;font-size:13px;margin-bottom:16px;">
+                        TOTP 用于将单个 Agent 的访问权限分享给他人，对方在 Agent 控制台登录页输入 6 位验证码即可访问。
+                        如果您不想记忆 FeClaw 的登录密码，也可以用它作为凭据登录 Agent 控制台。
+                    </p>
+                    <p style="color:#f0c040;font-size:12px;margin-bottom:16px;">
+                        ⚠️ 实验功能，请谨慎操作
+                    </p>
                     <p style="color:#888;font-size:14px;margin-bottom:16px;">
                         使用 Authenticator 应用（如 Google Authenticator、Authy）扫描下方二维码。
                     </p>
@@ -658,7 +665,9 @@
             const code = document.getElementById('totpTestCode').value;
             if (code.length !== 6) { document.getElementById('totpTestResult').textContent = '请输入6位验证码'; return; }
             try {
-                const res = await fetch('/api/totp/verify', {
+                // 使用原始 fetch（绕过 Auth.fetch 的 401 跳转逻辑）
+                const fetcher = window._originalFetch || fetch;
+                const res = await fetcher('/api/totp/verify', {
                     method: 'POST', headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ agent_hash: agentHash, code: code })
                 });
