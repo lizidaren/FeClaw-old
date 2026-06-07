@@ -94,6 +94,14 @@
         if (agentHash) {
             document.getElementById('agentHashInput').value = agentHash;
         }
+        // 支持 URL 参数 ?totp=123456 自动填入验证码
+        var urlParams = new URLSearchParams(window.location.search);
+        var totpCode = urlParams.get('totp');
+        if (totpCode) {
+            document.getElementById('totpInput').value = totpCode;
+            // 自动触发验证
+            setTimeout(verifyTOTP, 300);
+        }
 
         async function verifyTOTP() {
             var code = document.getElementById('totpInput').value.trim();
@@ -199,7 +207,7 @@
         if (loginBtn) {
             setTimeout(function() {
                 window.location.href = loginBtn.getAttribute('href');
-            }, 1200);
+            }, 400);
         }
         // 防抖：防止双击生成两个 OAuth state
         loginBtn.addEventListener('click', function(e) {
