@@ -344,11 +344,28 @@
                         TOTP 用于将单个 Agent 的访问权限分享给他人，对方在 Agent 控制台登录页输入 6 位验证码即可访问。
                         如果您不想记忆 FeClaw 的登录密码，也可以用它作为凭据登录 Agent 控制台。
                     </p>
-                    <p style="color:#f0c040;font-size:12px;margin-bottom:16px;">
+                    <p style="color:#f0c040;font-size:12px;margin-bottom:12px;">
                         ⚠️ 实验功能，请谨慎操作
                     </p>
-                    <p style="color:#888;font-size:14px;margin-bottom:16px;">
-                        使用 Authenticator 应用（如 Google Authenticator、Authy）扫描下方二维码。
+                    <p style="color:#888;font-size:13px;margin-bottom:16px;background:#0f0f1a;border-radius:8px;padding:10px;">
+                        FeClaw 采用滑动时间窗口（Sliding Window）校验 TOTP，验证码自生成起 <strong style="color:#e0e0e0;">5 分钟</strong>内有效。
+                    </p>
+
+                    <!-- 分享链接 -->
+                    <div style="margin-bottom:20px;">
+                        <button class="btn btn-primary" onclick="generateShareLink()" id="genShareBtn">生成分享链接</button>
+                        <div id="shareLinkResult" style="display:none;margin-top:10px;padding:10px;background:#0f0f1a;border-radius:8px;">
+                            <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">
+                                <input type="text" id="shareLinkInput" readonly style="flex:1;padding:8px 10px;background:#1a1a2e;border:1px solid #2a2a4a;border-radius:6px;color:#667eea;font-size:13px;">
+                                <button class="btn btn-sm btn-outline" onclick="navigator.clipboard.writeText(document.getElementById('shareLinkInput').value).then(()=>showToast('已复制'))" style="white-space:nowrap;">复制</button>
+                            </div>
+                            <p style="color:#888;font-size:12px;">验证码 <span id="shareCode" style="color:#e0e0e0;font-weight:600;"></span> · 5 分钟内有效</p>
+                        </div>
+                    </div>
+
+                    <!-- 二维码 -->
+                    <p style="color:#888;font-size:14px;margin-bottom:12px;">
+                        使用 Authenticator 应用（如 Google Authenticator、Authy）扫描下方二维码，可随时生成验证码。
                     </p>
                     <div style="text-align:center;margin-bottom:20px;">
                         <div id="totpQRContainer" style="width:200px;height:200px;margin:0 auto;display:flex;align-items:center;justify-content:center;background:#0f0f1a;border-radius:12px;">
@@ -659,6 +676,31 @@
                     }
                 }
             } catch(e) { console.error('Failed to load TOTP info:', e); }
+        }
+
+        async function generateShareLink() {
+            const btn = document.getElementById('genShareBtn');
+            btn.disabled = true; btn.textContent = '生成中...';
+            try {
+                const fetcher = window._originalFetch || fetch;
+                const res = await fetcher('/api/totp/generate', {
+                    method: 'POST',
+                    headers: { 'Authorization': 'Bearer ' + jwt, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ agent_hash: agentHash, code: '' })
+                });
+                const data = await res.json();
+                if (res.ok) {
+                    document.getElementById('shareLinkInput').value = data.login_url;
+                    document.getElementById('shareCode').textContent = data.code;
+                    document.getElementById('shareLinkResult').style.display = 'block';
+                    showToast('分享链接已生成');
+                } else {
+                    showToast('生成失败: ' + (data.detail || '未知错误'), true);
+                }
+            } catch(e) {
+                showToast('生成失败: ' + e.message, true);
+            }
+            btn.disabled = false; btn.textContent = '生成分享链接';
         }
 
         async function testTotp() {

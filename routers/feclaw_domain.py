@@ -292,6 +292,13 @@ class FileListResponse(BaseModel):
     files: list
 
 
+class TOTPGenerateResponse(BaseModel):
+    code: str
+    agent_hash: str
+    expires_in: int
+    login_url: str
+
+
 @router.post("/api/totp/verify", response_model=TOTPVerifyResponse)
 async def verify_totp(request: TOTPVerifyRequest):
     """验证 TOTP 并签发 JWT"""
@@ -300,6 +307,21 @@ async def verify_totp(request: TOTPVerifyRequest):
         from fastapi import HTTPException
         raise HTTPException(status_code=401, detail="Invalid or expired TOTP code")
     return TOTPVerifyResponse(**result)
+
+
+@router.post("/api/totp/generate", response_model=TOTPGenerateResponse)
+async def generate_totp(request: TOTPVerifyRequest, user=Depends(get_current_user)):
+    """生成当前 TOTP 码和登录链接"""
+    code = TOTPService.generate_for_agent(request.agent_hash)
+    if code is None:
+        from fastapi import HTTPException as HE
+        raise HE(status_code=404, detail="Agent not found")
+    return TOTPGenerateResponse(
+        code=code[0],
+        agent_hash=request.agent_hash,
+        expires_in=TOTPService.VALID_WINDOWS * TOTPService.INTERVAL,
+        login_url=f"https://{request.agent_hash}.{settings.FECLAW_DOMAIN}/login?totp={code[0]}"
+    )
 
 
 @router.get("/api/agent/info", response_model=AgentInfoResponse)
