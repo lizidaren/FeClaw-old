@@ -70,10 +70,13 @@ async def lifespan(app: FastAPI):
     init_db()
     logger.info("Database initialized")
 
-    # WSL DNS 预热：提前解析常用 LLM API 域名
-    from utils.dns_fallback import pre_resolve
-    pre_resolve("api.deepseek.com", "open.bigmodel.cn", "ark.cn-beijing.volces.com")
-    logger.info("DNS cache warmed")
+    # WSL DNS 预热：提前解析常用 LLM API 域名 + 安装全局 fallback
+    from utils.dns_fallback import pre_resolve, install_global_fallback
+    pre_resolve("api.deepseek.com", "open.bigmodel.cn", "ark.cn-beijing.volces.com",
+                "dashscope.aliyuncs.com", "ilinkai.weixin.qq.com",
+                "cn.bing.com", "api.moonshot.cn")
+    install_global_fallback()
+    logger.info("DNS cache warmed + global fallback installed")
 
     # 数据库迁移：检查并添加 email 列
     from sqlalchemy import text
