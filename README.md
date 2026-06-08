@@ -281,40 +281,33 @@ python3 -m uvicorn main:app --host 0.0.0.0 --port 8080 --reload
 
 ## API 概览
 
-### 认证
-
-| 方法 | 路径 | 说明 |
-|------|------|------|
-| POST | `/api/user/register` | 注册 |
-| POST | `/api/user/login` | 登录，返回 JWT |
-| POST | `/api/user/change-password` | 修改密码 |
-| GET | `/api/oauth/login` | OAuth/OIDC 登录 |
-| GET | `/api/oauth/callback` | OAuth 回调 |
-| POST | `/api/totp/verify` | TOTP 验证 |
-| POST | `/api/totp/generate` | 生成 TOTP 分享链接 |
-| GET | `/api/auth/sync` | SSO 同步（子域名→主域名） |
-
-### Agent
-
-| 方法 | 路径 | 说明 |
-|------|------|------|
-| POST | `/api/agent/create` | 创建 Agent |
-| GET | `/api/agent/list` | 列出我的 Agent |
-| GET | `/api/agent/info` | Agent 详情（含 TOTP secret） |
-| POST | `/api/agent/settings` | 保存 Agent 设置 |
-
-### 对话
-
-| 方法 | 路径 | 说明 |
-|------|------|------|
-| POST | `/api/v0.2/chat/send` | 发送消息（流式 SSE） |
-| GET | `/api/v0.2/chat/history` | 获取历史消息 |
-
-### 控制台
-
-| 方法 | 路径 | 说明 |
-|------|------|------|
-| GET | `/api/console/status` | 控制台状态（已登录/未登录） |
+| 分类 | 方法 | 路径 | 说明 |
+|------|------|------|------|
+| **用户** | POST | `/api/user/register` | 注册 |
+| | POST | `/api/user/login` | 登录，返回 JWT |
+| | POST | `/api/user/change-password` | 修改密码 |
+| **OAuth** | GET | `/api/oauth/login` | OAuth/OIDC 登录 |
+| | GET | `/api/oauth/callback` | OAuth 回调 |
+| | POST | `/api/oauth/logout` | OAuth 退出 |
+| | GET | `/api/oauth/me` | 当前用户信息 |
+| **TOTP** | POST | `/api/totp/verify` | TOTP 验证 |
+| | POST | `/api/totp/generate` | 生成 TOTP 分享链接 |
+| **对话** | POST | `/api/chat/stream` | 流式对话（SSE） |
+| | WS | `/api/chat/ws` | WebSocket 对话 |
+| | GET | `/api/chat/sessions` | 历史会话列表 |
+| | GET | `/api/chat/sessions/{id}` | 会话详情 |
+| | DELETE | `/api/chat/sessions/{id}` | 删除会话 |
+| **Agent** | GET | `/api/agent/info` | Agent 详情（含 TOTP secret） |
+| | GET | `/api/agent/{hash}/config` | Agent 配置 |
+| | POST | `/api/agent/{hash}/configure` | 保存配置 |
+| | POST | `/api/agent/{hash}/generate-persona` | 生成人格 |
+| | GET | `/api/console/agents` | 列出 Agent |
+| | GET | `/api/console/status` | 控制台状态 |
+| **认证** | GET | `/api/auth/options` | 登录选项 |
+| | GET | `/api/auth/sync` | SSO 同步 |
+| **App** | GET | `/api/apps` | 列出 App |
+| | POST | `/api/apps/register` | 注册 App |
+| | DELETE | `/api/apps/{id}` | 删除 App |
 
 
 ## 模型兼容
@@ -397,23 +390,36 @@ FeClaw/
 ├── requirements.txt        # Python 依赖
 │
 ├── routers/                # HTTP 路由层
-│   ├── feclaw_domain.py    # 核心路由：聊天/Agent/控制台/OAuth/TOTP
-│   ├── oauth.py            # OAuth/OIDC 回调与登录
+│   ├── feclaw_domain.py    # 核心路由：聊天/Agent/OAuth/TOTP
+│   ├── feclaw_chat.py      # 对话 API（SSE + WebSocket）
+│   ├── oauth.py            # OAuth/OIDC
 │   ├── user.py             # 用户注册/登录/修改密码
-│   └── apps_gateway.py     # App 系统（Agent 自部署 Web 应用）
+│   ├── console.py          # 控制台 API
+│   ├── agent_config.py     # Agent 配置 API
+│   ├── apps_gateway.py     # App 系统
+│   └── ...
 │
-├── services/               # 业务逻辑层
+├── services/               # 业务逻辑层（50+ 模块）
 │   ├── chat_service.py     # 对话引擎（流式 SSE）
 │   ├── smart_router.py     # 智能路由（意图分类 + 任务分发）
-│   ├── web_channel_service.py  # Web 消息通道
+│   ├── session_memory_service.py  # 会话记忆自动提取
+│   ├── reflection_service.py      # 对话事实证明核查
 │   ├── totp_service.py     # TOTP 生成/验证/签发
 │   ├── oauth_service.py    # OAuth/OIDC 客户端
+│   ├── agent_executor.py   # Agent 执行引擎
 │   ├── agent_init_service.py   # Agent 初始化
+│   ├── search_service.py   # 搜索服务抽象
+│   ├── embedding_service.py     # 向量嵌入
+│   ├── vector_search_service.py # 向量检索
+│   ├── llm_service.py      # LLM 调用封装
+│   ├── virtual_filesystem.py    # 虚拟文件系统
+│   ├── web_channel_service.py   # Web 消息通道
 │   ├── apps_service.py     # App 路由管理
-│   ├── permission_service.py   # 文件权限
-│   └── tools/            # 工具定义
+│   ├── permission_service.py    # 文件权限
+│   ├── tools/              # Agent 工具函数
 │
 ├── models/                 # SQLAlchemy 数据模型
+├── utils/                  # 工具函数
 │   ├── auth.py             # JWT 工具函数
 │   ├── lunar_date.py       # 公历→农历（MIT，零外部依赖，含万年历数据表）
 │   └── ...
@@ -429,6 +435,8 @@ FeClaw/
 │   ├── agent_chat.html     # 对话页面
 │   ├── agent_settings_main.html  # Agent 设置
 │   └── agent_files.html    # 文件管理
+├── app/                    # 静态挂载目录
+│   └── public/filemanager/ # 文件管理器页面（/filemanager）
 ├── scripts/                # 运维/工具脚本
 ├── deploy/                 # 部署配置
 │   └── helper/             # setuid C helper（bwrap 沙箱网络隔离）
