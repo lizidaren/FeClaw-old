@@ -245,7 +245,8 @@ async def verify_totp(request: TOTPVerifyRequest):
 
     静态网站调用此接口验证用户输入的登录码
     """
-    result = totp_service.verify(request.user_id, request.code)
+    # 验证 TOTP
+    result = totp_service.verify_agent_totp(request.user_id, request.code)
     if not result:
         raise HTTPException(status_code=401, detail="Invalid or expired code")
     return TOTPVerifyResponse(**result)
