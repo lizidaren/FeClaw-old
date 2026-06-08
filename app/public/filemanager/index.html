@@ -159,9 +159,15 @@
             try {
                 const res = await fetch(`/api/files?path=${encodeURIComponent(currentPath)}`);
                 if (res.status === 401) {
-                    document.getElementById('fileList').innerHTML =
-                        '<div style="padding:40px;text-align:center;color:#e74c3c">未登录，请先登录</div>';
+                    // 跳转到登录页
+                    window.location.href = '/login';
                     return;
+                }
+                if (!res.ok) {
+                    const text = await res.text();
+                    let msg = text;
+                    try { msg = JSON.parse(text).detail || text; } catch(e) {}
+                    throw new Error(`HTTP ${res.status}: ${msg}`);
                 }
                 const data = await res.json();
                 renderFiles(data.files || []);
@@ -215,7 +221,8 @@
         async function openFile(path) {
             try {
                 const res = await fetch(`/api/file?path=${encodeURIComponent(path)}`);
-                if (!res.ok) { alert('无法打开文件'); return; }
+                if (res.status === 401) { window.location.href = '/login'; return; }
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
                 const data = await res.json();
                 editingFile = path;
                 document.getElementById('editFileName').textContent = path.split('/').pop();
@@ -235,6 +242,7 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ content })
                 });
+                if (res.status === 401) { window.location.href = '/login'; return; }
                 if (res.ok) {
                     closeEditModal();
                     alert('保存成功');
@@ -270,6 +278,7 @@
                         method: 'POST',
                         body: formData
                     });
+                    if (res.status === 401) { window.location.href = '/login'; return; }
                     if (!res.ok) alert(`上传 ${file.name} 失败`);
                 } catch (e) {
                     alert(`上传 ${file.name} 失败: ${e.message}`);
