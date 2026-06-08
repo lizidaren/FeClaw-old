@@ -15,6 +15,7 @@ from fastapi import APIRouter, Request, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from config import settings
+from utils.dns_fallback import wsl_dns_fallback
 from models.database import get_db, AgentProfile, AgentConfig
 from services.agent_init_service import agent_init_service, DEFAULT_SOUL, DEFAULT_IDENTITY
 from utils.auth import get_current_user, User
@@ -184,37 +185,38 @@ async def generate_persona_stream(
         buffer = ""
         try:
             async with httpx.AsyncClient(timeout=120) as client:
-                async with client.stream(
-                    "POST",
-                    "https://api.deepseek.com/chat/completions",
-                    headers={
-                        "Authorization": f"Bearer {settings.DEEPSEEK_API_KEY}",
-                        "Content-Type": "application/json"
-                    },
-                    json={
-                        "model": "deepseek-chat",
-                        "messages": [
-                            {"role": "system", "content": system_prompt},
-                            {"role": "user", "content": f"我想要一个这样的 Agent：{user_description}"}
-                        ],
-                        "temperature": 0.7,
-                        "max_tokens": 4096,
-                        "stream": True
-                    }
-                ) as resp:
-                    async for line in resp.aiter_lines():
-                        if line.startswith("data: "):
-                            data_str = line[6:]
-                            if data_str.strip() == "[DONE]":
-                                break
-                            try:
-                                chunk = json.loads(data_str)
-                                delta = chunk.get("choices", [{}])[0].get("delta", {}).get("content", "")
-                                if delta:
-                                    buffer += delta
-                                    yield f"data: {json.dumps({'content': delta})}\n\n"
-                            except json.JSONDecodeError:
-                                continue
+                with wsl_dns_fallback("api.deepseek.com"):
+                    async with client.stream(
+                        "POST",
+                        "https://api.deepseek.com/chat/completions",
+                        headers={
+                            "Authorization": f"Bearer {settings.DEEPSEEK_API_KEY}",
+                            "Content-Type": "application/json"
+                        },
+                        json={
+                            "model": "deepseek-chat",
+                            "messages": [
+                                {"role": "system", "content": system_prompt},
+                                {"role": "user", "content": "我想要一个这样的 Agent：" + user_description}
+                            ],
+                            "temperature": 0.7,
+                            "max_tokens": 4096,
+                            "stream": True
+                        }
+                    ) as resp:
+                        async for line in resp.aiter_lines():
+                            if line.startswith("data: "):
+                                data_str = line[6:]
+                                if data_str.strip() == "[DONE]":
+                                    break
+                                try:
+                                    chunk = json.loads(data_str)
+                                    delta = chunk.get("choices", [{}])[0].get("delta", {}).get("content", "")
+                                    if delta:
+                                        buffer += delta
+                                        yield f"data: {json.dumps({'content': delta})}\n\n"
+                                except json.JSONDecodeError:
+                                    continue
 
             # 发送完成事件，附带解析结果
             soul_match = re.search(r"===SOUL===\s*(.*?)(?=\n===IDENTITY===|\Z)", buffer, re.DOTALL)

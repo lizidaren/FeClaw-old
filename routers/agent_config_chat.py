@@ -21,6 +21,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from config import settings
+from utils.dns_fallback import wsl_dns_fallback
 from models.database import get_db, AgentProfile
 from utils.auth import get_current_user, User
 
@@ -75,21 +76,22 @@ async def agent_config_chat(
             payload.setdefault("model", llm_model)
 
             try:
-                async with client.stream(
-                    "POST",
-                    f"{llm_base.rstrip('/')}/v1/chat/completions",
-                    json=payload,
-                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                ) as resp:
-                    if resp.status_code != 200:
-                        error_body = await resp.aread()
-                        yield f"data: {json.dumps({'type': 'error', 'content': f'LLM API Error ({resp.status_code})'})}\n\n"
-                        yield "data: [DONE]\n\n"
-                        return
+                with wsl_dns_fallback("api.deepseek.com", "open.bigmodel.cn"):
+                    async with client.stream(
+                        "POST",
+                        f"{llm_base.rstrip('/')}/v1/chat/completions",
+                        json=payload,
+                        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                    ) as resp:
+                        if resp.status_code != 200:
+                            error_body = await resp.aread()
+                            yield f"data: {json.dumps({'type': 'error', 'content': f'LLM API Error ({resp.status_code})'})}\n\n"
+                            yield "data: [DONE]\n\n"
+                            return
 
-                    async for line in resp.aiter_lines():
-                        if line.startswith("data: "):
-                            yield line + "\n\n"
+                        async for line in resp.aiter_lines():
+                            if line.startswith("data: "):
+                                yield line + "\n\n"
 
             except Exception as e:
                 logger.error(f"LLM proxy error: {e}")
