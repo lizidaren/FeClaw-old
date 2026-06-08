@@ -32,6 +32,7 @@ import jwt as pyjwt
 from models.agent_profile import AgentProfile
 from models.database import WeChatBinding
 from utils.auth import get_current_user
+from utils.qr import generate_qr_data_url
 from services.storage_service import storage_service
 
 router = APIRouter(tags=["FeClaw 域名路由"])
@@ -295,6 +296,7 @@ class AgentInfoResponse(BaseModel):
     initialized_at: Optional[str]
     channels: list
     totp_secret: Optional[str] = None
+    totp_qr_data_url: str = ""
 
 
 class FileInfo(BaseModel):
@@ -315,6 +317,7 @@ class TOTPGenerateResponse(BaseModel):
     agent_hash: str
     expires_in: int
     login_url: str
+    qr_data_url: str = ""
 
 
 @router.post("/api/totp/verify", response_model=TOTPVerifyResponse)
@@ -329,16 +332,20 @@ async def verify_totp(request: TOTPVerifyRequest):
 
 @router.post("/api/totp/generate", response_model=TOTPGenerateResponse)
 async def generate_totp(request: TOTPVerifyRequest, user=Depends(get_current_user)):
-    """生成当前 TOTP 码和登录链接"""
-    code = TOTPService.generate_for_agent(request.agent_hash)
-    if code is None:
+    """生成当前 TOTP 码和登录链接（含二维码 data URL）"""
+    result = TOTPService.generate_for_agent(request.agent_hash)
+    if result is None:
         from fastapi import HTTPException as HE
         raise HE(status_code=404, detail="Agent not found")
+    code, secret = result
+    from utils.qr import generate_qr_data_url
+    totp_uri = f"otpauth://totp/FeClaw:{request.agent_hash}?secret={secret}&issuer=FeClaw"
     return TOTPGenerateResponse(
-        code=code[0],
+        code=code,
         agent_hash=request.agent_hash,
         expires_in=TOTPService.VALID_WINDOWS * TOTPService.INTERVAL,
-        login_url=f"https://{request.agent_hash}.{settings.FECLAW_DOMAIN}/login?totp={code[0]}"
+        login_url=f"https://{request.agent_hash}.{settings.FECLAW_DOMAIN}/login?totp={code}",
+        qr_data_url=generate_qr_data_url(totp_uri),
     )
 
 
@@ -355,6 +362,12 @@ async def get_agent_info_api(agent_hash: str, request: Request, user: User = Dep
     if str(info["user_id"]) != str(user.id):
         from fastapi import HTTPException
         raise HTTPException(status_code=403, detail="Access denied")
+
+    # 生成 TOTP 二维码（不依赖外部 API）
+    if info.get("totp_secret"):
+        from utils.qr import generate_qr_data_url
+        totp_uri = f"otpauth://totp/FeClaw:{agent_hash}?secret={info['totp_secret']}&issuer=FeClaw"
+        info["totp_qr_data_url"] = generate_qr_data_url(totp_uri)
     
     return AgentInfoResponse(**info)
 

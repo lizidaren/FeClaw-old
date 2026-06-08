@@ -694,10 +694,10 @@
                 if (res.ok) {
                     const data = await res.json();
                     if (data.totp_secret) {
-                        // Generate QR code from otpauth URI
-                        var totpUri = 'otpauth://totp/FeClaw:' + agentHash + '?secret=' + data.totp_secret + '&issuer=FeClaw';
-                        var qrUrl = 'https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=' + encodeURIComponent(totpUri);
-                        document.getElementById('totpQRContainer').innerHTML = '<img src="' + qrUrl + '" style="width:180px;height:180px;border-radius:8px;" alt="TOTP QR Code">';
+                        // 使用服务端生成的 QR data URL
+                        if (data.totp_qr_data_url) {
+                            document.getElementById('totpQRContainer').innerHTML = '<img src="' + data.totp_qr_data_url + '" style="width:180px;height:180px;border-radius:8px;" alt="TOTP QR Code">';
+                        }
                         document.getElementById('totpQRHash').textContent = 'Agent: ' + agentHash;
                     }
                 }
