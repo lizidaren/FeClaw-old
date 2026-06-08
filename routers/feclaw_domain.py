@@ -17,7 +17,7 @@ FeClaw 域名专用路由
 import logging
 from typing import Optional
 from config import settings
-from fastapi import APIRouter, Request, Depends, HTTPException, Query
+from fastapi import APIRouter, Request, Depends, HTTPException, Query, UploadFile, File
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
@@ -1025,4 +1025,33 @@ async def update_settings_api(request: Request, body: SettingsUpdateRequest, use
         raise HTTPException(status_code=400, detail=result)
 
     return {"status": "success", "message": result}
+
+
+@router.get("/filemanager", include_in_schema=False)
+async def filemanager_page(request: Request):
+    """Serve filemanager SPA for agent VFS"""
+    import os as _os
+    html_path = _os.path.join(_os.path.dirname(__file__), "..", "app", "public", "filemanager", "index.html")
+    with open(html_path, encoding="utf-8") as f:
+        return HTMLResponse(content=f.read())
+
+
+@router.post("/api/file/upload")
+async def upload_file_vfs(
+    path: str,
+    request: Request,
+    file: UploadFile = File(...),
+    user: User = Depends(get_current_user)
+):
+    """Upload file to agent VFS"""
+    import os as _os
+    if _os.path.isabs(path) or ".." in path:
+        raise HTTPException(status_code=400, detail="Invalid path")
+    agent_hash = extract_hash_from_host(_get_domain(request))
+    if not agent_hash:
+        raise HTTPException(status_code=400, detail="Invalid agent hash from domain")
+    content = await file.read()
+    full_path = f"feclaw/agents/{agent_hash}/workspace/{path}"
+    s().upload_file(full_path, content)
+    return {"status": "success", "path": path, "size": len(content)}
 
