@@ -6,7 +6,7 @@
 > **让 AI 的浪潮，惠及每一个学生。**  
 > K12 学习场景优化，目前主要针对高考。
 
-FeClaw 是一个专为学习场景设计的 AI 后端服务。它不是又一个 AI 对话网站——它是一套**消息路由 + 持续记忆 + 工具编排**框架，让 AI 能真正记住你的学习进度、整理错题、按需搜索，而不是每次对话都从零开始。
+FeClaw 是一个专为学习场景设计的 AI 后端服务。它不是又一个 AI 对话网站——它是一套**消息路由 + 持续记忆 + 工具编排**框架，让 AI 能真正记住你的学习进度、按需搜索，而不是每次对话都从零开始。
 
 ---
 
@@ -136,15 +136,13 @@ async def route_message(message, context):
 
 ### Pipeline 工具编排
 
-Pipeline 支持任意组合的串行/并行工具链：
+Agent 可以通过调用工具链完成复杂的多步任务：
 
 ```python
-# 错题识别 Pipeline（实际场景）
 pipeline = Pipeline(
     steps=[
-        Step("vlm_analyze", tool=VLMImageTool),       # 图片分析
-        Step("structured_format", tool=LLMJsonTool),   # 结构化输出
-        Step("answer_compare", tool=AnswerCompareTool), # 比对标准答案
+        Step("vlm_analyze", tool=VLMImageTool),
+        Step("structured_format", tool=LLMJsonTool),
     ]
 )
 ```
@@ -331,13 +329,6 @@ python3 -m uvicorn main:app --host 0.0.0.0 --port 8080 --reload
 |------|------|------|
 | GET | `/api/console/status` | 控制台状态（已登录/未登录） |
 
-### 错题识别
-
-| 方法 | 路径 | 说明 |
-|------|------|------|
-| POST | `/api/v0.2/mistake/recognize` | 识别错题（VLM + LLM Pipeline） |
-
----
 
 ## 模型兼容
 
@@ -435,12 +426,9 @@ FeClaw/
 │   ├── permission_service.py   # 文件权限
 │   └── pipeline/           # Pipeline 编排引擎
 │       ├── pipeline.py     # Pipeline 执行器
-│       ├── presets/        # 预设 Pipeline（错题识别等）
 │       └── tools/          # 工具定义（VLM/LLM/搜索/渲染等）
 │
 ├── models/                 # SQLAlchemy 数据模型
-│   └── database.py
-├── utils/                  # 工具函数
 │   ├── auth.py             # JWT 工具函数
 │   ├── lunar_date.py       # 公历→农历（MIT，零外部依赖，含万年历数据表）
 │   └── ...
