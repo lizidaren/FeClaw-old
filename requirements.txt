@@ -10,4 +10,5 @@ python-multipart>=0.0.6
 pymysql>=1.1.0  # MySQL driver
 aiohttp>=3.9.0  # Async HTTP client
 pyotp>=2.9.0   # TOTP support
-Pillow>=10.0.0  # Image processingqrcode[pil]
+Pillow>=10.0.0  # Image processing
+qrcode[pil]     # QR code generation
