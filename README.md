@@ -440,7 +440,8 @@ FeClaw/
 ├── scripts/                # 运维/工具脚本
 ├── deploy/                 # 部署配置
 │   └── helper/             # setuid C helper（bwrap 沙箱网络隔离）
-└── docs/                   # 技术文档
+├── docs/                   # 技术文档（部署指南等）
+└── history/                 # 历史开发文档（本地保留，不推送）
 ```
 
 ---
