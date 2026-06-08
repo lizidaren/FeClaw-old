@@ -58,10 +58,12 @@ async def oauth_login(request: Request):
         value=state,
         max_age=STATE_COOKIE_MAX_AGE,
         path="/",
-        secure=True,
+        secure=False,
         httponly=True,
         samesite="lax"
     )
+    if settings.FECLAW_DOMAIN:
+        response.headers.append("Set-Cookie", f"{cookie_name}={state}; Path=/; Domain=.{settings.FECLAW_DOMAIN}; Max-Age={STATE_COOKIE_MAX_AGE}; HttpOnly; SameSite=Lax")
     logger.info(f"OAuth login initiated, state={state[:16]}...")
 
     return response
