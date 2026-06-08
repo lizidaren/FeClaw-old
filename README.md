@@ -29,19 +29,27 @@ FeClaw 是一个专为学习场景设计的 AI 后端服务。它不是又一个
 
 ### 🧠 可持续记忆
 
-不是简单堆砌历史消息——FeClaw 有结构化的记忆系统：
+不是简单堆砌历史消息——FeClaw 有自动化的记忆提取系统：
 
 ```
-用户消息 → 每日日志 (memory/YYYY-MM-DD.md)
-               ↓ 定期提炼（系统自动）
-          长期记忆 (MEMORY.md)
-               ↓ 会话前加载
-          Agent 可访问的上下文
+对话进行中 → 每 N 条消息自动触发提取
+                   ↓
+           SessionMemoryService（后台异步）
+                   ↓
+           读 session_memory.md → 分析对话 → 写入更新
+                   ↓
+           ReflectionService（事实核查）
+                   ↓
+           发现错误 → 下次对话注入修正
 ```
 
-- **每日日志**：记录当天发生的所有关键事件和决策
-- **长期记忆**：从每日日志提炼出值得长期保留的知识（偏好、进度、结论）
-- **跨会话**：新会话启动时自动加载相关记忆，保持上下文连续
+- **自动触发**：3 条消息后首次提取，之后每 3 条/3 次工具调用更新一次。自然断点也会触发
+- **零干扰**：`asyncio.create_task` 后台运行，不影响主对话流
+- **提取内容**：用户偏好、重要决策、修正反馈、任务进度
+- **事实核查**：提取后自动用 `web_search` 验证事实性陈述，发现错误在下一轮修正
+- **跨会话**：新会话启动时自动加载 `session_memory.md`，保持上下文连续
+
+不需要 Agent 手动记忆——系统自动帮你提炼。
 
 ### 🌐 双搜索系统
 
@@ -143,19 +151,27 @@ pipeline = Pipeline(
 
 ### 记忆系统实现
 
-记忆分两层存储：
+记忆通过 `SessionMemoryService` 自动管理，在对话期间异步提取：
 
-- **MEMORY.md**（长期记忆）：结构化 Markdown，Agent 间可共享的子集
-- **memory/YYYY-MM-DD.md**（每日日志）：原始事件记录，每天自动归档
-
-启动流程：
 ```python
-# 每个会话启动时
-today_log = read(f"memory/{today}.md")  # 今日日志
-yesterday_log = read(f"memory/{yesterday}.md")  # 昨日日志
-long_term_memory = read("MEMORY.md")  # 长期记忆
-# 三个来源注入系统 prompt
+# 每 N 条消息后台触发
+async def _maybe_extract_session_memory(self):
+    svc = SessionMemoryService(agent_hash=self.agent_hash)
+    # 1. 读取现有笔记
+    existing = svc.read()  # /workspace/agent/session_memory.md
+    # 2. LLM 分析近期对话，提取关键信息
+    # 3. 写入合并后的笔记
+    svc.write(updated_notes)
+
+# 新会话启动时注入
+session_note_path = "/workspace/agent/session_memory.md"
+if session_memory_initialized:
+    parts.append(f"【会话笔记】\n当前会话有自动记录的笔记文件...")
 ```
+
+- 阈值：3 条消息首次提取，之后每 3 条/3 次工具调用更新
+- 自然断点：连续 2 条消息无工具调用也触发
+- 非阻塞：`asyncio.create_task` 后台执行
 
 ### 认证系统架构
 
