@@ -3,11 +3,11 @@
 
 set -e
 
-SERVER="YOUR_SERVER_IP"  # ⚠️ 旧服务器 (154.x.x.71) 已废弃，换成新服务器 IP
+SERVER="YOUR_SERVER_IP"  # 替换为你的服务器 IP
 USER="root"
-PASSWORD="YOUR_PASSWORD"  # ⚠️ 旧密码已废弃，换成新服务器密码
+PASSWORD="YOUR_PASSWORD"  # 替换为你的服务器密码
 REMOTE_DIR="/root/FeClaw"
-LOCAL_DIR="/home/lch/Projects/FeClaw"
+LOCAL_DIR="/path/to/FeClaw"
 
 echo "=== 部署 FeClaw 到远程服务器 ==="
 
