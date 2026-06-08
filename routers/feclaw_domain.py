@@ -33,7 +33,7 @@ from models.agent_profile import AgentProfile
 from models.database import WeChatBinding
 from utils.auth import get_current_user
 from utils.qr import generate_qr_data_url
-from services.storage_service import storage_service
+from services.storage_service import get_storage_service as s
 
 router = APIRouter(tags=["FeClaw 域名路由"])
 
@@ -384,7 +384,7 @@ async def list_files(request: Request, path: str = "", user: User = Depends(get_
     if not prefix.endswith("/"):
         prefix += "/"
     
-    objects = storage_service.list_objects(prefix=prefix, max_keys=1000)
+    objects = s().list_objects(prefix=prefix, max_keys=1000)
     
     files = []
     seen_names = set()
@@ -452,7 +452,7 @@ async def get_file(path: str, request: Request, user: User = Depends(get_current
     full_path = f"feclaw/agents/{agent_hash}/workspace/{path}"
     
     # 读取文件内容
-    content = storage_service.get_file_content(full_path)
+    content = s().get_file_content(full_path)
     if content is None:
         from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="File not found")
@@ -480,7 +480,7 @@ async def update_file(path: str, body: FileUpdateRequest, req: Request, user: Us
     
     # 写入文件
     content_bytes = body.content.encode('utf-8')
-    storage_service.put_object(full_path, content_bytes)
+    s().put_object(full_path, content_bytes)
 
     return {"status": "success", "path": path, "size": len(content_bytes)}
 
@@ -500,7 +500,7 @@ async def delete_file(path: str, request: Request, user: User = Depends(get_curr
     full_path = f"feclaw/agents/{agent_hash}/workspace/{path}"
 
     # 删除文件
-    success = storage_service.delete_file(full_path)
+    success = s().delete_file(full_path)
     if not success:
         from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="File not found")
@@ -548,12 +548,12 @@ async def get_signed_url(body: SignedUrlRequest, req: Request, user: User = Depe
 
     if body.operation == "upload":
         # 上传签名 URL（PUT）
-        signed_url = storage_service.generate_presigned_put_url(full_path, body.expires)
+        signed_url = s().generate_presigned_put_url(full_path, body.expires)
         method = "PUT"
     elif body.operation == "download":
         # 下载签名 URL（GET）
-        public_url = storage_service.get_object_public_url(full_path)
-        signed_url = storage_service.generate_presigned_get_url(
+        public_url = s().get_object_public_url(full_path)
+        signed_url = s().generate_presigned_get_url(
             public_url,
             body.expires
         )
@@ -600,7 +600,7 @@ async def get_sts_credential(request: Request, user: User = Depends(get_current_
 
     # 使用 agent 工作区路径前缀
     agent_prefix = f"feclaw/agents/{agent_hash}/workspace/"
-    result = storage_service.generate_sts_credential(str(user.id), prefix=agent_prefix)
+    result = s().generate_sts_credential(str(user.id), prefix=agent_prefix)
     if not result:
         from fastapi import HTTPException
         raise HTTPException(status_code=500, detail="Failed to generate STS credential")

@@ -24,7 +24,7 @@ from services.workspace_service import (
     delete_workspace_file,
 )
 from services.totp_service import totp_service
-from services.storage_service import storage_service
+from services.storage_service import get_storage_service as s
 
 
 router = APIRouter(prefix="/api/workspace", tags=["工作区管理"])
@@ -307,7 +307,7 @@ async def list_files_jwt(
     if not prefix.endswith("/"):
         prefix += "/"
     
-    objects = storage_service.list_objects(prefix=prefix, max_keys=1000)
+    objects = s().list_objects(prefix=prefix, max_keys=1000)
     
     files = []
     seen_names = set()
@@ -380,7 +380,7 @@ async def update_file_jwt(
     # 直接使用 storage_service 写入
     cos_key = f"feclaw/user_workspaces/{user_id}/workspace/{path}"
     try:
-        storage_service.put_object(cos_key, content.encode('utf-8'))
+        s().put_object(cos_key, content.encode('utf-8'))
         return {"status": "updated", "path": path}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to write file: {str(e)}")
@@ -399,7 +399,7 @@ async def upload_file_jwt(
     
     # 上传到 COS
     cos_key = f"feclaw/user_workspaces/{user_id}/workspace/{path}"
-    storage_service.upload_file(cos_key, content)
+    s().upload_file(cos_key, content)
     
     return UploadResponse(
         path=path,
