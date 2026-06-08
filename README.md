@@ -102,7 +102,7 @@ Agent 主人 → 生成 TOTP 验证码 → 发送链接给朋友
           ┌──────────┼───────────┐
           ▼          ▼           ▼
    ┌──────────┐ ┌──────────┐ ┌──────────┐
-   │  主模型   │ │  双搜索   │ │ Pipeline │  ← 工具编排
+   │  主模型   │ │  双搜索   │ │  工具链  │  ← Agent 自行编排
    │ (K2.5 /  │ │ (RAG +    │ │          │
    │  Claude) │ │  联网)    │ │  卷面分析 │
    └──────────┘ └──────────┘ │  代码执行 │
@@ -131,20 +131,7 @@ async def route_message(message, context):
     elif intent == "deep_reason":
         return await deep_think(message, model="kimi-k2.5")  # 转发深度模型
     elif intent == "tool":
-        return await execute_pipeline(message)  # 工具编排
-```
-
-### Pipeline 工具编排
-
-Agent 可以通过调用工具链完成复杂的多步任务：
-
-```python
-pipeline = Pipeline(
-    steps=[
-        Step("vlm_analyze", tool=VLMImageTool),
-        Step("structured_format", tool=LLMJsonTool),
-    ]
-)
+        return await execute_tools(message)  # Agent 自行调用工具
 ```
 
 ### 记忆系统实现
@@ -424,9 +411,7 @@ FeClaw/
 │   ├── agent_init_service.py   # Agent 初始化
 │   ├── apps_service.py     # App 路由管理
 │   ├── permission_service.py   # 文件权限
-│   └── pipeline/           # Pipeline 编排引擎
-│       ├── pipeline.py     # Pipeline 执行器
-│       └── tools/          # 工具定义（VLM/LLM/搜索/渲染等）
+│   └── tools/            # 工具定义
 │
 ├── models/                 # SQLAlchemy 数据模型
 │   ├── auth.py             # JWT 工具函数
