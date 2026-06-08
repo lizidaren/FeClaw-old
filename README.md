@@ -67,7 +67,7 @@ FeClaw 是一个专为学习场景设计的 AI 后端服务。它不是又一个
 
 - 简单闲聊 → 小模型直接回复（<1s）
 - 需要搜索/查知识库 → 工具调用后返回
-- 需要深度推理 → 转发**深度模型**（Kimi K2.5、Claude、DeepSeek-Reasoner）
+- 需要深度推理 → 转发**深度模型**（DeepSeek-Reasoner、Kimi K2.5、智谱 GLM 等）
 
 ### 🔑 TOTP Agent 分享
 
@@ -104,7 +104,7 @@ Agent 主人 → 生成 TOTP 验证码 → 发送链接给朋友
    ┌──────────┐ ┌──────────┐ ┌──────────┐
    │  主模型   │ │  双搜索   │ │  工具链  │  ← Agent 自行编排
    │ (K2.5 /  │ │ (RAG +    │ │          │
-   │  Claude) │ │  联网)    │ │  卷面分析 │
+   │  智谱    │ │  联网)    │ │  卷面分析 │
    └──────────┘ └──────────┘ │  代码执行 │
                               │  ...     │
                               └──────────┘
@@ -236,21 +236,20 @@ python3 -m uvicorn main:app --host 0.0.0.0 --port 8080 --reload
 
 ### 模型
 
+按厂商环境变量配置（至少配置一个）：
+
 | 变量 | 说明 |
 |------|------|
-| `LLM_API_KEY` | OpenAI 兼容 API Key |
-| `LLM_API_BASE` | API Base URL（如 `https://api.deepseek.com/v1`） |
-| `LLM_MODEL` | 默认模型名 |
-| `SMART_LLM_API_KEY` | 小模型 Key（可省略，默认用 `LLM_API_KEY`） |
-| `SMART_LLM_MODEL` | 小模型名（如 `glm-4-flash`） |
-
-也支持按厂商环境变量自动配置：`DEEPSEEK_API_KEY`、`ZHIPU_API_KEY`、`MOONSHOT_API_KEY`、`OPENAI_API_KEY`、`DOUBAO_API_KEY` 等。
+| `DEEPSEEK_API_KEY` | DeepSeek |
+| `ZHIPU_API_KEY` | 智谱 AI（glm 系列，默认） |
+| `DOUBAO_API_KEY` | 豆包 / 火山引擎 |
+| `QWEN_API_KEY` | 通义千问 |
+| `KIMI_API_KEY` | Kimi / Moonshot（搜索用）
 
 ### 存储
 
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
-| `VFS_BACKEND` | `local` | 可选 `local` / `cos` |
 | `TENCENT_COS_SECRET_ID` | — | COS SecretId |
 | `TENCENT_COS_SECRET_KEY` | — | COS SecretKey |
 | `TENCENT_COS_REGION` | `ap-guangzhou` | COS 地域 |
@@ -269,7 +268,7 @@ python3 -m uvicorn main:app --host 0.0.0.0 --port 8080 --reload
 | 变量 | 说明 |
 |------|------|
 | `TENCENT_SEARCH_API_KEY` | 腾讯搜搜 API Key（轻量搜索） |
-| `MOONSHOT_API_KEY` | Kimi API Key（深度搜索，复用模型 Key） |
+| `KIMI_API_KEY` | Kimi API Key（深度搜索） |
 
 ### 安全
 
@@ -324,18 +323,7 @@ FeClaw 兼容任何实现以下协议之一的 LLM API：
 | 智谱 (Zhipu) | `https://open.bigmodel.cn/api/paas/v4` | `glm-4-flash`、`glm-4-plus` |
 | Kimi (Moonshot) | `https://api.moonshot.cn/v1` | `kimi-k2.5` |
 | 豆包 (Doubao) | `https://ark.cn-beijing.volces.com/api/v3` | `doubao-seed-2-0` |
-| OpenAI | `https://api.openai.com/v1` | `gpt-4o` |
 | 任意兼容 | 自行配置 | 任意 |
-
-### Anthropic 协议
-
-Anthropic Messages API，通过环境变量切换：
-
-| 厂商 | Base URL | 典型模型 |
-|------|----------|----------|
-| MiniMax | `https://api.minimaxi.com/anthropic` | `M2.7` |
-| 无问芯穹 | `https://cloud.infini-ai.com/maas/coding` | `kimi-k2.5`、`glm-5` |
-| 百度千帆 | `https://qianfan.baidubce.com/anthropic/coding` | `GLM-5`、`DeepSeek` |
 
 ---
 
