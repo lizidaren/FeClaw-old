@@ -301,10 +301,17 @@ app.include_router(sandbox.router)  # 安全沙箱执行环境 API
 app.include_router(share.router)  # 分享链接解析
 app.include_router(vfs_view.router)  # VFS 文件查看（历史图片/文件展示）
 app.include_router(oauth.router)  # OAuth 认证 (必须在 static_site_public 之前)
-app.include_router(static_site_public.router)  # 静态网站公开访问
 
-# 文件管理器静态页面
+# 文件管理器静态页面（必须在 static_site_public 之前，避免被 catch-all 截胡）
 app.mount("/filemanager", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "app", "public", "filemanager"), html=True), name="filemanager")
+
+# /filemanager → /filemanager/ 重定向
+from fastapi.responses import RedirectResponse
+@app.get("/filemanager", include_in_schema=False)
+async def redirect_to_filemanager():
+    return RedirectResponse(url="/filemanager/", status_code=301)
+
+app.include_router(static_site_public.router)  # 静态网站公开访问
 
 
 # 注释掉：/ 路由由 feclaw_domain.py 处理，根据域名返回不同页面

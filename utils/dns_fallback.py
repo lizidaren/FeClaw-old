@@ -1,34 +1,39 @@
 """
-WSL2 DNS 抢占解析：启动时缓存域名 IP，运行时 DNS 失败自动 fallback。
+WSL2 DNS 抢修：劫持 socket.getaddrinfo，3 秒超时 + DNS 挂死走缓存。
 
 用法：
-    # 启动时预热
-    pre_resolve("api.deepseek.com", "open.bigmodel.cn")
+    install_global_fallback()  # 启动时调用一次
 
-    # 安装全局 fallback（WSL 下永久生效）
-    install_global_fallback()
+核心策略（WSL 下）：
+  1. 每次 DNS 解析设 3s 超时（独立线程）
+  2. 超时 DNS 挂死 → 走缓存 IP
+  3. 无缓存 → 抛出 OSError 让 httpx/业务代码自行处理
+  4. 非 WSL → 完全透传
 """
 
 import logging
 import socket
 import threading
+from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from typing import Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
-# 全局 DNS 缓存
 _dns_cache: Dict[str, List[Tuple]] = {}
 _lock = threading.Lock()
-
-# 原始 getaddrinfo
 _original_getaddrinfo = socket.getaddrinfo
-
-# WSL 检测
 _is_wsl = "microsoft" in __import__("platform").uname().release.lower()
+
+# WSL 线程池（最多 4 个并发 DNS 查询）
+_dns_pool: Optional[ThreadPoolExecutor] = None
+_DNS_TIMEOUT = 3.0
 
 
 def pre_resolve(*hostnames: str) -> None:
-    """在启动时预热解析域名并缓存"""
+    """在启动时预热解析域名并缓存（WSL 跳过，避免挂死）"""
+    if _is_wsl:
+        logger.info("[DNS] WSL: skipping pre-resolve (fallback will catch at runtime)")
+        return
     for hostname in hostnames:
         try:
             addrs = _original_getaddrinfo(hostname, 443)
@@ -39,31 +44,58 @@ def pre_resolve(*hostnames: str) -> None:
             logger.warning(f"⚠️ [DNS] Pre-resolve {hostname} failed: {e}")
 
 
-def get_cached(hostname: str) -> Optional[List[Tuple]]:
-    with _lock:
-        return _dns_cache.get(hostname)
+def _resolve_or_timeout(host: str, port: int, family: int, type_: int, proto: int, flags: int) -> List[Tuple]:
+    """带超时的 DNS 解析，超时抛出 TimeoutError"""
+    global _dns_pool
+    if _dns_pool is None:
+        _dns_pool = ThreadPoolExecutor(max_workers=4)
+    fut = _dns_pool.submit(_original_getaddrinfo, host, port, family, type_, proto, flags)
+    return fut.result(timeout=_DNS_TIMEOUT)
 
 
 def install_global_fallback() -> None:
-    """安装全局 socket.getaddrinfo 补丁（仅 WSL）。
-
-    DNS 解析失败时自动走缓存 IP，保持 URL 域名不变（SSL 证书匹配）。
-    只在 TCP 连接层替换 IP，不修改业务代码。
-    """
+    """安装全局 socket.getaddrinfo 补丁（仅 WSL 生效）"""
     if not _is_wsl:
-        logger.debug("[DNS] Not WSL, skipping global fallback")
         return
 
     def _patched(host, port, family=0, type_=0, proto=0, flags=0):
-        if host is not None:
-            host_str = host.decode() if isinstance(host, bytes) else host
-            try:
-                return _original_getaddrinfo(host, port, family, type_, proto, flags)
-            except Exception:
-                cached = get_cached(host_str)
-                if cached:
-                    return cached
-                raise
+        if host is None:
+            return _original_getaddrinfo(host, port, family, type_, proto, flags)
+        host_str = host.decode() if isinstance(host, bytes) else host
+
+        # 1) 带超时的 DNS 解析
+        try:
+            return _resolve_or_timeout(host, port, family, type_, proto, flags)
+        except TimeoutError:
+            cached = get_cached(host_str)
+            if cached:
+                logger.debug(f"[DNS] ⏱ timeout, using cached IPs for {host_str}")
+                return cached
+            logger.warning(f"[DNS] ⏱ timeout + no cache for {host_str}")
+        except Exception as e:
+            cached = get_cached(host_str)
+            if cached:
+                logger.debug(f"[DNS] ⚠️ {e}, using cached IPs for {host_str}")
+                return cached
+            raise
+
+        # 2) 有缓存但超时 → 用缓存 IP
+        cached = get_cached(host_str)
+        if cached:
+            return cached
+
+        # 3) 无缓存 → 再试一次（偶尔第一次会挂）
+        try:
+            return _resolve_or_timeout(host, port, family, type_, proto, flags)
+        except TimeoutError:
+            pass
+
+        raise OSError(f"Temporary failure in name resolution: {host_str}")
 
     socket.getaddrinfo = _patched
-    logger.info("✅ [DNS] Installed global fallback (WSL)")
+    logger.info("✅ [DNS] Global fallback installed (WSL, 3s timeout + cache)")
+
+
+def get_cached(hostname: str) -> Optional[List[Tuple]]:
+    with _lock:
+        return _dns_cache.get(hostname)
