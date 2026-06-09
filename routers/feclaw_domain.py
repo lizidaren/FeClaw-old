@@ -27,11 +27,41 @@ import os
 logger = logging.getLogger(__name__)
 
 from services.totp_service import TOTPService
-from models.database import SessionLocal, ConversationSession, User
+from models.database import SessionLocal, ConversationSession, User, get_db
 import jwt as pyjwt
 from models.agent_profile import AgentProfile
 from models.database import WeChatBinding
-from utils.auth import get_current_user
+from utils.auth import get_current_user, decode_jwt_token
+from models.database import User as DbUser
+
+
+async def get_current_user_cookie_first(
+    request: Request,
+    db = Depends(get_db)
+) -> User:
+    """读取 JWT 时优先用 cookie，其次 Authorization header
+
+    与 utils/auth.py 的 get_current_user 不同：
+    - 原始版只用 Authorization header（HTTPBearer）
+    - 这个版本先查 cookie（TOTP / Platform JWT），再查 header
+    """
+    token = _get_token_from_request(request)
+    if not token:
+        raise HTTPException(
+            status_code=401,
+            detail={"status": "unauthorized"},
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    payload = decode_jwt_token(token)
+    if payload is None:
+        raise HTTPException(status_code=401, detail={"status": "unauthorized"})
+    user_id: int = payload.get("user_id")
+    if user_id is None:
+        raise HTTPException(status_code=401, detail={"status": "unauthorized"})
+    user = db.query(User).filter(User.id == user_id).first()
+    if user is None:
+        raise HTTPException(status_code=401, detail={"status": "unauthorized"})
+    return user
 from utils.qr import generate_qr_data_url
 from services.storage_service import get_storage_service as s
 
@@ -373,7 +403,7 @@ async def get_agent_info_api(agent_hash: str, request: Request, user: User = Dep
 
 
 @router.get("/api/files", response_model=FileListResponse)
-async def list_files(request: Request, path: str = "", user: User = Depends(get_current_user)):
+async def list_files(request: Request, path: str = "", user: User = Depends(get_current_user_cookie_first)):
     """列出工作区文件（JWT 鉴权）"""
     # 从 host 提取 agent_hash，使用 agent 工作区路径
     agent_hash = extract_hash_from_host(_get_domain(request))
@@ -438,7 +468,7 @@ class FileUpdateRequest(PydanticModel):
 
 
 @router.get("/api/file", response_model=FileContentResponse)
-async def get_file(path: str, request: Request, user: User = Depends(get_current_user)):
+async def get_file(path: str, request: Request, user: User = Depends(get_current_user_cookie_first)):
     """获取文件内容"""
     # Validate path (prevent path traversal)
     import os as _os
@@ -465,7 +495,7 @@ async def get_file(path: str, request: Request, user: User = Depends(get_current
 
 
 @router.put("/api/file")
-async def update_file(path: str, body: FileUpdateRequest, req: Request, user: User = Depends(get_current_user)) -> dict:
+async def update_file(path: str, body: FileUpdateRequest, req: Request, user: User = Depends(get_current_user_cookie_first)) -> dict:
     """更新文件内容"""
     # Validate path (prevent path traversal)
     import os as _os
@@ -486,7 +516,7 @@ async def update_file(path: str, body: FileUpdateRequest, req: Request, user: Us
 
 
 @router.delete("/api/file")
-async def delete_file(path: str, request: Request, user: User = Depends(get_current_user)) -> dict:
+async def delete_file(path: str, request: Request, user: User = Depends(get_current_user_cookie_first)) -> dict:
     """删除文件"""
     # Validate path (prevent path traversal)
     import os as _os
@@ -1042,7 +1072,7 @@ async def upload_file_vfs(
     path: str,
     request: Request,
     file: UploadFile = File(...),
-    user: User = Depends(get_current_user)
+    user: User = Depends(get_current_user_cookie_first)
 ):
     """Upload file to agent VFS"""
     import os as _os
