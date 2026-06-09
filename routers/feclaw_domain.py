@@ -120,7 +120,7 @@ def get_agent_info(agent_hash: str) -> Optional[dict]:
         agent = db.query(AgentProfile).filter(AgentProfile.hash == agent_hash).first()
         if not agent:
             return None
-        
+
         channels = []
         wechat_binding = db.query(WeChatBinding).filter(WeChatBinding.agent_hash == agent.hash).first()
         if wechat_binding:
@@ -129,7 +129,7 @@ def get_agent_info(agent_hash: str) -> Optional[dict]:
                 "name": "微信",
                 "status": "已绑定" if wechat_binding.ilink_token else "待绑定"
             })
-        
+
         return {
             "hash": agent.hash,
             "name": agent.name or f"Agent {agent.hash}",
@@ -398,7 +398,7 @@ async def get_agent_info_api(agent_hash: str, request: Request, user: User = Dep
         from utils.qr import generate_qr_data_url
         totp_uri = f"otpauth://totp/FeClaw:{agent_hash}?secret={info['totp_secret']}&issuer=FeClaw"
         info["totp_qr_data_url"] = generate_qr_data_url(totp_uri)
-    
+
     return AgentInfoResponse(**info)
 
 
@@ -413,23 +413,31 @@ async def list_files(request: Request, path: str = "", user: User = Depends(get_
     prefix = f"feclaw/agents/{agent_hash}/workspace/{path}".rstrip("/")
     if not prefix.endswith("/"):
         prefix += "/"
-    
+
     objects = s().list_objects(prefix=prefix, max_keys=1000)
-    
+
     files = []
     seen_names = set()
-    
+
     for obj in objects:
         key = obj.get('Key', '')
         rel_path = key[len(prefix):]
-        
+
         if not rel_path:
             continue
-        
+
+        # 跳过 COS 目录标记和隐藏文件（.directory, .开头）
+        rel_name = rel_path.rstrip('/')
+        if rel_name == '.directory' or rel_name.startswith('.'):
+            continue
+
         # 处理子目录
         if '/' in rel_path:
             dir_name = rel_path.split('/')[0]
             if dir_name and dir_name not in seen_names:
+                # 跳过 COS 目录标记和隐藏目录
+                if dir_name in ('.directory', '.') or dir_name.startswith('.'):
+                    continue
                 seen_names.add(dir_name)
                 files.append(FileInfo(
                     name=dir_name,
@@ -440,6 +448,9 @@ async def list_files(request: Request, path: str = "", user: User = Depends(get_
                 ))
         else:
             if rel_path not in seen_names:
+                # 跳过隐藏文件
+                if rel_path == '.directory' or rel_path.startswith('.'):
+                    continue
                 seen_names.add(rel_path)
                 files.append(FileInfo(
                     name=rel_path,
@@ -448,7 +459,7 @@ async def list_files(request: Request, path: str = "", user: User = Depends(get_
                     type="file",
                     updated_at=obj.get('LastModified', '').split('.')[0] if obj.get('LastModified') else ""
                 ))
-    
+
     return FileListResponse(path=path, files=files)
 
 
@@ -480,13 +491,13 @@ async def get_file(path: str, request: Request, user: User = Depends(get_current
         raise HTTPException(status_code=400, detail="Invalid agent hash from domain")
     # 构建完整路径（agent 工作区路径）
     full_path = f"feclaw/agents/{agent_hash}/workspace/{path}"
-    
+
     # 读取文件内容
     content = s().get_file_content(full_path)
     if content is None:
         from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="File not found")
-    
+
     return FileContentResponse(
         path=path,
         content=content.decode('utf-8') if isinstance(content, bytes) else content,
@@ -507,7 +518,7 @@ async def update_file(path: str, body: FileUpdateRequest, req: Request, user: Us
         raise HTTPException(status_code=400, detail="Invalid agent hash from domain")
     # 构建完整路径（agent 工作区路径）
     full_path = f"feclaw/agents/{agent_hash}/workspace/{path}"
-    
+
     # 写入文件
     content_bytes = body.content.encode('utf-8')
     s().put_object(full_path, content_bytes)
@@ -718,7 +729,7 @@ async def dashboard_page(request: Request, agent: Optional[int] = Query(None)):
 @router.get("/files", response_class=HTMLResponse)
 @router.get("/files/", response_class=HTMLResponse)
 async def files_page(request: Request, path: str = ""):
-    """文件管理页面 — 已迁移到 Agent 控制台"""
+    """文件管理页面 - 已迁移到 Agent 控制台"""
     from fastapi.responses import RedirectResponse
     host = _get_domain(request)
     agent_hash = extract_hash_from_host(host)
@@ -732,7 +743,7 @@ async def files_page(request: Request, path: str = ""):
 @router.get("/chat", response_class=HTMLResponse)
 @router.get("/chat/", response_class=HTMLResponse)
 async def chat_page(request: Request, agent: Optional[int] = Query(None)):
-    """聊天页面 — 已迁移到 Agent 控制台"""
+    """聊天页面 - 已迁移到 Agent 控制台"""
     from fastapi.responses import RedirectResponse
     # 兼容旧格式 /chat?agent=N → 302 到 /agent/{hash}/chat
     if agent is not None:
@@ -798,7 +809,7 @@ def _redirect_to_subdomain(agent_hash: str, path: str = "") -> RedirectResponse:
 
 @router.get("/agent/{agent_hash}", response_class=HTMLResponse)
 async def agent_dashboard(agent_hash: str, request: Request):
-    """Agent 控制台 — 重定向到子域名"""
+    """Agent 控制台 - 重定向到子域名"""
     user_id = await get_user_for_page(request)
     if not user_id:
         return RedirectResponse(url=f"/login?redirect_to=/agent/{agent_hash}", status_code=302)
@@ -811,7 +822,7 @@ async def agent_dashboard(agent_hash: str, request: Request):
 
 @router.get("/agent/{agent_hash}/chat", response_class=HTMLResponse)
 async def agent_chat(agent_hash: str, request: Request):
-    """Agent 聊天 — 重定向到子域名"""
+    """Agent 聊天 - 重定向到子域名"""
     user_id = await get_user_for_page(request)
     if not user_id:
         return RedirectResponse(url=f"/login?redirect_to=/agent/{agent_hash}/chat", status_code=302)
@@ -824,7 +835,7 @@ async def agent_chat(agent_hash: str, request: Request):
 
 @router.get("/agent/{agent_hash}/files", response_class=HTMLResponse)
 async def agent_files(agent_hash: str, request: Request):
-    """Agent 文件管理 — 重定向到子域名"""
+    """Agent 文件管理 - 重定向到子域名"""
     user_id = await get_user_for_page(request)
     if not user_id:
         return RedirectResponse(url=f"/login?redirect_to=/agent/{agent_hash}/files", status_code=302)
@@ -837,7 +848,7 @@ async def agent_files(agent_hash: str, request: Request):
 
 @router.get("/agent/{agent_hash}/settings", response_class=HTMLResponse)
 async def agent_settings(agent_hash: str, request: Request):
-    """Agent 设置 — 重定向到子域名"""
+    """Agent 设置 - 重定向到子域名"""
     user_id = await get_user_for_page(request)
     if not user_id:
         return RedirectResponse(url=f"/login?redirect_to=/agent/{agent_hash}/settings", status_code=302)
@@ -942,22 +953,22 @@ async def initialize_agent_api(request: Request, body: InitializeRequest, user: 
         if agent.status == "initialized":
             from fastapi import HTTPException
             raise HTTPException(status_code=400, detail="Agent already initialized")
-        
+
         from services.agent_init_service import agent_init_service
-        
+
         # 更新 Agent 名称和描述
         if body.name:
             agent.name = body.name
         if body.description:
             agent.description = body.description
-        
+
         # 初始化 Agent（创建 persona、tools.json、config.json、VFS 目录）
         result = agent_init_service.initialize_agent(
             db=db,
             agent=agent,
             persona=body.persona
         )
-        
+
         return {
             "status": "success",
             "message": f"Agent {agent_hash} initialized successfully",
