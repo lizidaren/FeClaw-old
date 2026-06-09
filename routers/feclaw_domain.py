@@ -1028,6 +1028,7 @@ async def update_settings_api(request: Request, body: SettingsUpdateRequest, use
 
 
 @router.get("/filemanager", include_in_schema=False)
+@router.get("/filemanager/", include_in_schema=False)
 async def filemanager_page(request: Request):
     """Serve filemanager SPA for agent VFS"""
     import os as _os
