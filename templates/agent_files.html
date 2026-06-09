@@ -164,6 +164,11 @@
                 <div class="editor-pane">
                     <div class="editor-pane-header">📝 编辑</div>
                     <textarea id="editContent" placeholder="文件内容..." oninput="updateHighlight()"></textarea>
+                    <div id="configEditor" style="display:none;padding:15px;overflow:auto;flex:1;flex-direction:column">
+                        <div id="configKeyDisplay" style="background:#f8f9fa;padding:12px;border-radius:6px;margin-bottom:15px;font-family:monospace;font-size:13px;color:#666;word-break:break-all"></div>
+                        <textarea id="configValueEdit" style="width:100%;min-height:200px;padding:12px;border:1px solid #ddd;border-radius:6px;font-family:monospace;font-size:14px;line-height:1.5;resize:vertical" placeholder="配置值..."></textarea>
+                        <div id="configMeta" style="margin-top:10px;font-size:12px;color:#888"></div>
+                    </div>
                 </div>
                 <div class="preview-pane">
                     <div class="editor-pane-header">👁️ 预览</div>
@@ -243,8 +248,53 @@
             window.location.href = '/login';
         }
 
-        // 使用 COS SDK 直接列出文件
+        // VFS API 获取 config 目录列表
+        async function fetchVFSDir(path) {
+            const res = await fetch('/api/files?path=' + encodeURIComponent(path), {
+                headers: { 'Authorization': 'Bearer ' + jwt }
+            });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const data = await res.json();
+            return data.files || [];
+        }
+
+        // VFS API 读取 config 文件内容
+        async function fetchVFSFile(path) {
+            const res = await fetch('/api/file?path=' + encodeURIComponent(path), {
+                headers: { 'Authorization': 'Bearer ' + jwt }
+            });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            return await res.json();
+        }
+
+        // VFS API 写入 config 文件
+        async function saveVFSFile(path, content) {
+            const res = await fetch('/api/file?path=' + encodeURIComponent(path), {
+                method: 'PUT',
+                headers: {
+                    'Authorization': 'Bearer ' + jwt,
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ content })
+            });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            return await res.json();
+        }
+
+        // 使用 COS SDK 直接列出文件 + VFS 虚拟目录
         function loadFiles() {
+            // config/ 虚拟目录走 VFS API
+            if (currentPath === 'config' || currentPath.startsWith('config/')) {
+                fetchVFSDir(currentPath).then(files => {
+                    renderFiles(files);
+                    updateBreadcrumb();
+                }).catch(e => {
+                    document.getElementById('fileList').innerHTML =
+                        '<div class="empty-state"><div class="icon">❌</div><p>加载失败: ' + e.message + '</p></div>';
+                });
+                return;
+            }
+
             if (!cosClient) {
                 document.getElementById('fileList').innerHTML =
                     '<div class="empty-state"><div class="icon">⏳</div><p>COS 客户端未初始化</p></div>';
@@ -259,7 +309,7 @@
                 Region: region,
                 Prefix: listPrefix,
                 MaxKeys: 1000
-            }, function(err, data) {
+            }, async function(err, data) {
                 if (err) {
                     console.error('[File] List failed:', err);
                     document.getElementById('fileList').innerHTML =
@@ -268,7 +318,48 @@
                 }
 
                 const objects = data.Contents || [];
-                const files = parseCOSObjects(objects, listPrefix);
+                let files = parseCOSObjects(objects, listPrefix);
+
+                // 根目录添加虚拟目录
+                if (!currentPath) {
+                    // 检查 config/ 是否有配置数据
+                    try {
+                        const configFiles = await fetchVFSDir('config');
+                        if (configFiles.length > 0 && !files.find(f => f.name === 'config')) {
+                            files.push({
+                                name: 'config',
+                                path: 'config',
+                                size: 0,
+                                type: 'dir',
+                                updated_at: ''
+                            });
+                        }
+                    } catch (e) {
+                        // 静默失败，不影响 COS 文件列表
+                    }
+
+                    // 检查 public/（通过 API 是否存在）
+                    try {
+                        const publicFiles = await fetchVFSDir('public');
+                        if (publicFiles.length > 0 && !files.find(f => f.name === 'public')) {
+                            files.push({
+                                name: 'public',
+                                path: 'public',
+                                size: 0,
+                                type: 'dir',
+                                updated_at: ''
+                            });
+                        }
+                    } catch (e) {}
+                }
+
+                // 排序：目录在前，然后按名称排序
+                files.sort((a, b) => {
+                    if (a.type === 'dir' && b.type !== 'dir') return -1;
+                    if (a.type !== 'dir' && b.type === 'dir') return 1;
+                    return a.name.localeCompare(b.name);
+                });
+
                 renderFiles(files);
                 updateBreadcrumb();
             });
@@ -284,6 +375,9 @@
                 const relPath = key.substring(prefix.length);
 
                 if (!relPath) continue;
+
+                // 跳过隐藏文件（. 开头）
+                if (relPath.startsWith('.') || relPath.includes('/.')) continue;
 
                 // 处理子目录（只取第一级）
                 if (relPath.includes('/')) {
@@ -375,7 +469,7 @@
             loadFiles();
         }
 
-        // 使用签名 URL 下载文件内容
+        // 使用签名 URL 或 VFS API 读取文件内容
         async function openFile(path) {
             editingFile = path;
             document.getElementById('editFileName').textContent = path;
@@ -387,6 +481,20 @@
             document.getElementById('langSelect').value = lang;
 
             try {
+                // config/ 虚拟目录走独立配置编辑器
+                if (path === 'config' || path.startsWith('config/')) {
+                    const data = await fetchVFSFile(path);
+                    document.getElementById('editContent').style.display = 'none';
+                    document.getElementById('configEditor').style.display = 'flex';
+                    document.getElementById('configKeyDisplay').textContent = '📋 配置键: ' + path;
+                    document.getElementById('configValueEdit').value = data.content || '';
+                    document.getElementById('configMeta').textContent = '大小: ' + data.size + ' bytes';
+                    document.getElementById('langSelect').style.display = 'none';
+                    document.querySelector('.preview-pane').style.display = 'none';
+                    return;
+                }
+
+                // 否则用 COS 签名 URL
                 // 获取签名下载 URL
                 const res = await fetch('/api/file/signed-url', {
                     method: 'POST',
@@ -461,17 +569,34 @@
 
         function closeModal() {
             document.getElementById('editModal').classList.remove('active');
+            document.getElementById('editContent').style.display = 'block';
+            document.getElementById('configEditor').style.display = 'none';
+            document.getElementById('langSelect').style.display = 'block';
+            document.querySelector('.preview-pane').style.display = 'flex';
             editingFile = null;
         }
 
-        // 使用签名 URL 上传保存文件
+        // 保存文件（config/ 走 VFS API，其他用 COS 签名 URL）
         async function saveFile() {
             if (!editingFile) return;
+
+            // config/ 虚拟目录走独立配置编辑器
+            if (editingFile === 'config' || editingFile.startsWith('config/')) {
+                const content = document.getElementById('configValueEdit').value;
+                try {
+                    await saveVFSFile(editingFile, content);
+                    alert('配置已保存');
+                    closeModal();
+                    loadFiles();
+                } catch (e) {
+                    alert('保存失败: ' + e.message);
+                }
+                return;
+            }
 
             const content = document.getElementById('editContent').value;
 
             try {
-                // 获取签名上传 URL
                 const res = await fetch('/api/file/signed-url', {
                     method: 'POST',
                     headers: {
@@ -527,6 +652,13 @@
             if (!file) return;
 
             const path = currentPath ? currentPath + '/' + file.name : file.name;
+
+            // 禁止上传到 public/ 只读空间
+            if (path === 'public' || path.startsWith('public/')) {
+                alert('公共空间为只读，不允许上传');
+                return;
+            }
+
             const progressEl = document.getElementById('uploadProgress');
             progressEl.style.display = 'block';
             progressEl.className = 'upload-progress';
@@ -602,9 +734,29 @@
             }
         }
 
-        // 使用 COS SDK 直接删除文件
+        // 删除文件（config/ 走 VFS API，其他用 COS SDK）
         async function deleteFile(path, name) {
             if (!confirm('确定要删除 "' + name + '" 吗？')) return;
+
+            // config/ 虚拟目录走 VFS API
+            if (path === 'config' || path.startsWith('config/')) {
+                try {
+                    const res = await fetch('/api/file?path=' + encodeURIComponent(path), {
+                        method: 'DELETE',
+                        headers: { 'Authorization': 'Bearer ' + jwt }
+                    });
+                    if (res.ok) {
+                        alert('删除成功');
+                        loadFiles();
+                    } else {
+                        const err = await res.json();
+                        alert('删除失败: ' + (err.detail || 'HTTP ' + res.status));
+                    }
+                } catch (e) {
+                    alert('删除失败: ' + e.message);
+                }
+                return;
+            }
 
             const key = userPrefix + path;
 
