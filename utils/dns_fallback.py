@@ -30,18 +30,23 @@ _DNS_TIMEOUT = 3.0
 
 
 def pre_resolve(*hostnames: str) -> None:
-    """在启动时预热解析域名并缓存（WSL 跳过，避免挂死）"""
-    if _is_wsl:
-        logger.info("[DNS] WSL: skipping pre-resolve (fallback will catch at runtime)")
-        return
+    """在启动时预热解析域名并缓存（非 WSL 环境执行，WSL 也用线程池尝试 3s）"""
+    max_wait = 0.0
     for hostname in hostnames:
         try:
-            addrs = _original_getaddrinfo(hostname, 443)
+            if _is_wsl:
+                # WSL：带超时的尝试（不阻塞启动）
+                addrs = _resolve_or_timeout(hostname, 443, 0, 0, 0, 0)
+                max_wait = max(max_wait, _DNS_TIMEOUT)
+            else:
+                addrs = _original_getaddrinfo(hostname, 443)
             with _lock:
                 _dns_cache[hostname] = addrs
             logger.info(f"✅ [DNS] Pre-resolved {hostname} -> {len(addrs)} IPs")
         except Exception as e:
-            logger.warning(f"⚠️ [DNS] Pre-resolve {hostname} failed: {e}")
+            logger.debug(f"[DNS] Pre-resolve {hostname} not available: {e}")
+    if max_wait > 0:
+        logger.info(f"[DNS] WSL pre-resolve took ~{max_wait:.0f}s (timed-out domains will retry at runtime)")
 
 
 def _resolve_or_timeout(host: str, port: int, family: int, type_: int, proto: int, flags: int) -> List[Tuple]:

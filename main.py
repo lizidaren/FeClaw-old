@@ -74,7 +74,9 @@ async def lifespan(app: FastAPI):
     from utils.dns_fallback import pre_resolve, install_global_fallback
     pre_resolve("api.deepseek.com", "open.bigmodel.cn", "ark.cn-beijing.volces.com",
                 "dashscope.aliyuncs.com", "ilinkai.weixin.qq.com",
-                "cn.bing.com", "api.moonshot.cn")
+                "cn.bing.com", "api.moonshot.cn",
+                "firstentrance-gz01-1257148458.cos.ap-guangzhou.myqcloud.com",
+                "cos.ap-guangzhou.myqcloud.com")
     install_global_fallback()
     logger.info("DNS cache warmed + global fallback installed")
 
