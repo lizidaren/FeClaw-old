@@ -410,6 +410,66 @@ def _vfs_path(agent_hash: str, path: str) -> str:
     return f"feclaw/agents/{agent_hash}/{path}"
 
 
+def _list_config_keys(agent_hash: str) -> list:
+    """列出 Agent 的配置 key（排除 permission=none）"""
+    try:
+        from models.database import AgentConfig, SessionLocal
+        from sqlalchemy import or_
+        db = SessionLocal()
+        try:
+            q = db.query(AgentConfig).filter(
+                AgentConfig.permission != "none"
+            ).filter(or_(
+                AgentConfig.agent_hash == agent_hash,
+                AgentConfig.agent_hash == None,
+            ))
+            keys = set()
+            for c in q.all():
+                k = c.key
+                if k.startswith(f"agents/{agent_hash}/"):
+                    k = k[len(f"agents/{agent_hash}/"):]
+                keys.add(k)
+            return sorted(keys)
+        finally:
+            db.close()
+    except Exception as e:
+        logger.error(f"[VFS] _list_config_keys error: {e}")
+        return []
+
+
+def _read_config_value(agent_hash: str, vpath: str) -> Optional[str]:
+    """从数据库读取 Agent 配置值"""
+    config_key = vpath
+    if vpath.startswith("config/"):
+        config_key = vpath[7:]
+    # 尝试两种 DB key格式：
+    # 1. agents/{hash}/{key}（新格式）
+    # 2. {key}（旧格式/全局配置）
+    candidates = [config_key, f"agents/{agent_hash}/{config_key}"] if "/" not in config_key else [config_key]
+    try:
+        from models.database import AgentConfig, SessionLocal
+        from sqlalchemy import or_
+        db = SessionLocal()
+        try:
+            for db_key in candidates:
+                q = db.query(AgentConfig).filter(
+                    AgentConfig.key == db_key,
+                    AgentConfig.permission != "none"
+                ).filter(or_(
+                    AgentConfig.agent_hash == agent_hash,
+                    AgentConfig.agent_hash == None,
+                ))
+                config = q.first()
+                if config:
+                    return config.value
+            return None
+        finally:
+            db.close()
+    except Exception as e:
+        logger.error(f"[VFS] _read_config_value error: {e}")
+        return None
+
+
 @router.get("/api/files", response_model=FileListResponse)
 async def list_files(request: Request, path: str = "", user: User = Depends(get_current_user_cookie_first)):
     """列出 VFS 文件（支持 /public/ 公共空间）"""
@@ -452,10 +512,28 @@ async def list_files(request: Request, path: str = "", user: User = Depends(get_
         if public_objects and 'public' not in seen:
             files.append(FileInfo(name="public", path="public", size=0, type="dir", updated_at=""))
 
+        # 3. 检查 /config/ 虚拟配置目录是否存在
+        config_keys = _list_config_keys(agent_hash)
+        if config_keys and 'config' not in seen:
+            files.append(FileInfo(name="config", path="config", size=0, type="dir", updated_at=""))
+
         files.sort(key=lambda x: (0 if x.type == "dir" else 1, x.name))
         return FileListResponse(path="", files=files)
 
-    # 非根目录
+    # 非根目录：config 虚拟配置目录
+    if path == "config" or path.startswith("config/"):
+        keys = _list_config_keys(agent_hash)
+        if not keys:
+            return FileListResponse(path=path, files=[])
+        cfiles = []
+        for k in keys:
+            cfiles.append(FileInfo(
+                name=k, path=f"config/{k}", size=0,
+                type="dir", updated_at=""
+            ))
+        return FileListResponse(path=path, files=cfiles)
+
+    # 非根目录：public / agent
     is_public = path == "public" or path.startswith("public/")
     if is_public:
         subpath = path[7:] if path.startswith("public/") else ""
@@ -515,10 +593,18 @@ async def get_file(path: str, request: Request, user: User = Depends(get_current
     import os as _os
     if _os.path.isabs(path) or ".." in path:
         raise HTTPException(status_code=400, detail="Invalid path")
+    from fastapi import HTTPException
     agent_hash = extract_hash_from_host(_get_domain(request))
     if not agent_hash:
-        from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="Invalid agent hash from domain")
+
+    # 处理 /config/ 虚拟配置目录
+    if path == "config" or path.startswith("config/"):
+        val = _read_config_value(agent_hash, path)
+        if val is None:
+            raise HTTPException(status_code=404, detail="Config not found")
+        return FileContentResponse(path=path, content=val, size=len(val), binary=False)
+
     # 构建完整路径（agent 工作区路径）
     full_path = _vfs_path(agent_hash, path)
 
@@ -563,6 +649,38 @@ async def update_file(path: str, body: FileUpdateRequest, req: Request, user: Us
     if not agent_hash:
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="Invalid agent hash from domain")
+
+    # 处理 /config/ 虚拟配置目录写入
+    if path == "config" or path.startswith("config/"):
+        config_key = path[7:] if path.startswith("config/") else ""
+        candidates = [config_key, f"agents/{agent_hash}/{config_key}"] if "/" not in config_key else [config_key]
+        try:
+            from models.database import AgentConfig, SessionLocal
+            from sqlalchemy import or_
+            db = SessionLocal()
+            try:
+                existing = None
+                for db_key in candidates:
+                    q = db.query(AgentConfig).filter(
+                        AgentConfig.key == db_key,
+                        AgentConfig.permission != "none"
+                    ).filter(or_(
+                        AgentConfig.agent_hash == agent_hash,
+                        AgentConfig.agent_hash == None,
+                    ))
+                    existing = q.first()
+                    if existing:
+                        break
+                if existing:
+                    existing.value = body.content
+                    existing.updated_at = __import__("datetime").datetime.utcnow()
+                    db.commit()
+                    return {"status": "success", "path": path, "size": len(body.content)}
+            finally:
+                db.close()
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"写入配置失败: {e}")
+
     # 构建完整路径（agent 工作区路径）
     full_path = _vfs_path(agent_hash, path)
 
