@@ -370,19 +370,15 @@
             const files = [];
             const seenNames = new Set();
 
+            // 第一遍：提取所有目录名
             for (const obj of objects) {
                 const key = obj.Key;
                 const relPath = key.substring(prefix.length);
-
                 if (!relPath) continue;
 
-                // 跳过隐藏文件（. 开头）
-                if (relPath.startsWith('.') || relPath.includes('/.')) continue;
-
-                // 处理子目录（只取第一级）
                 if (relPath.includes('/')) {
                     const dirName = relPath.split('/')[0];
-                    if (dirName && !seenNames.has(dirName)) {
+                    if (dirName && !seenNames.has(dirName) && !dirName.startsWith('.')) {
                         seenNames.add(dirName);
                         files.push({
                             name: dirName,
@@ -392,17 +388,27 @@
                             updated_at: ''
                         });
                     }
-                } else {
-                    if (!seenNames.has(relPath)) {
-                        seenNames.add(relPath);
-                        files.push({
-                            name: relPath,
-                            path: currentPath ? currentPath + '/' + relPath : relPath,
-                            size: obj.Size || 0,
-                            type: 'file',
-                            updated_at: obj.LastModified || ''
-                        });
-                    }
+                }
+            }
+
+            // 第二遍：提取文件（跳过隐藏文件和目录标记）
+            for (const obj of objects) {
+                const key = obj.Key;
+                const relPath = key.substring(prefix.length);
+
+                if (!relPath) continue;
+                if (relPath.includes('/')) continue; // 不是直接文件
+                if (relPath.startsWith('.')) continue; // 隐藏文件
+
+                if (!seenNames.has(relPath)) {
+                    seenNames.add(relPath);
+                    files.push({
+                        name: relPath,
+                        path: currentPath ? currentPath + '/' + relPath : relPath,
+                        size: obj.Size || 0,
+                        type: 'file',
+                        updated_at: obj.LastModified || ''
+                    });
                 }
             }
 
