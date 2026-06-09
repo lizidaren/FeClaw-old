@@ -557,6 +557,8 @@ async def update_file(path: str, body: FileUpdateRequest, req: Request, user: Us
     import os as _os
     if _os.path.isabs(path) or ".." in path:
         raise HTTPException(status_code=400, detail="Invalid path")
+    if path == "public" or path.startswith("public/"):
+        raise HTTPException(status_code=403, detail="公共空间为只读，不允许修改")
     agent_hash = extract_hash_from_host(_get_domain(req))
     if not agent_hash:
         from fastapi import HTTPException
@@ -578,11 +580,13 @@ async def delete_file(path: str, request: Request, user: User = Depends(get_curr
     import os as _os
     if _os.path.isabs(path) or ".." in path:
         raise HTTPException(status_code=400, detail="Invalid path")
+    if path == "public" or path.startswith("public/"):
+        raise HTTPException(status_code=403, detail="公共空间为只读，不允许删除")
     agent_hash = extract_hash_from_host(_get_domain(request))
     if not agent_hash:
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="Invalid agent hash from domain")
-    # 构建完整路径（agent 工作区路径）
+    # 构建完整路径
     full_path = _vfs_path(agent_hash, path)
 
     # 删除文件
@@ -1134,6 +1138,8 @@ async def upload_file_vfs(
     import os as _os
     if _os.path.isabs(path) or ".." in path:
         raise HTTPException(status_code=400, detail="Invalid path")
+    if path == "public" or path.startswith("public/"):
+        raise HTTPException(status_code=403, detail="公共空间为只读，不允许上传")
     agent_hash = extract_hash_from_host(_get_domain(request))
     if not agent_hash:
         raise HTTPException(status_code=400, detail="Invalid agent hash from domain")
