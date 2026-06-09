@@ -14,9 +14,19 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>FeClaw 文件管理</title>
-    <!-- highlight.js 语法高亮（本地托管，含 json/xml/js/css/md/python 等 12 种语言） -->
-    <link rel="stylesheet" href="/static/highlight-github-dark.min.css">
-    <script src="/static/highlight.all.js"></script>
+    <!-- CodeMirror 编辑器（本地托管） -->
+    <link rel="stylesheet" href="/static/codemirror.css">
+    <script src="/static/codemirror.js"></script>
+    <script src="/static/cm-mode-xml.js"></script>
+    <script src="/static/cm-mode-htmlmixed.js"></script>
+    <script src="/static/cm-mode-javascript.js"></script>
+    <script src="/static/cm-mode-css.js"></script>
+    <script src="/static/cm-mode-python.js"></script>
+    <script src="/static/cm-mode-markdown.js"></script>
+    <script src="/static/cm-mode-yaml.js"></script>
+    <script src="/static/cm-mode-sql.js"></script>
+    <script src="/static/cm-mode-shell.js"></script>
+    <script src="/static/cm-addon-matchbrackets.js"></script>
     <!-- COS SDK (本地托管，避免 unpkg 被墙) -->
     <script src="/static/cos-js-sdk-v5.min.js"></script>
     <style>
@@ -83,26 +93,39 @@
         .modal-header h2 { font-size: 18px; }
         .modal-header button { background: none; border: none; font-size: 24px; cursor: pointer; color: #888; }
 
-        /* 编辑器容器 - 左右分栏 */
-        .editor-container { flex: 1; display: flex; min-height: 400px; overflow: hidden; }
-        .editor-pane { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
-        .editor-pane-header { padding: 8px 15px; background: #f0f0f0; font-size: 12px; color: #666; border-bottom: 1px solid #ddd; }
-        .editor-pane textarea { flex: 1; padding: 15px; border: none; font-family: 'Monaco', 'Consolas', 'Fira Code', monospace; font-size: 14px; resize: none; line-height: 1.5; }
-        .editor-pane textarea:focus { outline: none; }
+        /* 编辑器容器 */
+        .editor-container { flex: 1; display: flex; min-height: 0; overflow: hidden; }
+        .editor-pane { flex: 1; display: flex; flex-direction: column; overflow: hidden; min-height: 0; }
+        .editor-pane-header { padding: 8px 15px; background: #252526; font-size: 12px; color: #ccc; border-bottom: 1px solid #333; }
+        .editor-pane .CodeMirror { flex: 1 1 0; min-height: 0; font-family: 'Monaco', 'Consolas', 'Fira Code', monospace; font-size: 14px; line-height: 1.5; }
+        .editor-pane .CodeMirror-scroll { max-height: 100% !important; overflow: auto !important; }
+        /* CodeMirror 暗色主题（VS Code 风格） */
+        .CodeMirror { background: #1e1e1e; color: #d4d4d4; }
+        .CodeMirror-gutters { background: #252526; border-right: 1px solid #333; }
+        .CodeMirror-linenumber { color: #858585; }
+        .CodeMirror-cursor { border-left: 2px solid #528bff; }
+        .CodeMirror-selected { background: #264f78; }
+        .CodeMirror-focused .CodeMirror-selected { background: #264f78; }
+        .cm-s-default .cm-keyword { color: #569cd6; }
+        .cm-s-default .cm-atom { color: #dcdcaa; }
+        .cm-s-default .cm-number { color: #b5cea8; }
+        .cm-s-default .cm-def { color: #dcdcaa; }
+        .cm-s-default .cm-variable { color: #d4d4d4; }
+        .cm-s-default .cm-variable-2 { color: #9cdcfe; }
+        .cm-s-default .cm-property { color: #9cdcfe; }
+        .cm-s-default .cm-operator { color: #d4d4d4; }
+        .cm-s-default .cm-comment { color: #6a9955; font-style: italic; }
+        .cm-s-default .cm-string { color: #ce9178; }
+        .cm-s-default .cm-string-2 { color: #ce9178; }
+        .cm-s-default .cm-meta { color: #d4d4d4; }
+        .cm-s-default .cm-qualifier { color: #569cd6; }
+        .cm-s-default .cm-builtin { color: #569cd6; }
+        .cm-s-default .cm-bracket { color: #d4d4d4; }
+        .cm-s-default .cm-tag { color: #569cd6; }
+        .cm-s-default .cm-attribute { color: #9cdcfe; }
+        .cm-s-default .cm-link { color: #569cd6; }
 
-        /* 预览区域 */
-        .preview-pane { flex: 1; border-left: 1px solid #ddd; display: flex; flex-direction: column; overflow: hidden; }
-        .preview-pane pre { flex: 1; margin: 0; padding: 15px; overflow: auto; background: #1e1e1e; }
-        .preview-pane code { font-family: 'Monaco', 'Consolas', 'Fira Code', monospace; font-size: 14px; line-height: 1.5; }
-
-        /* 语法高亮模式切换 */
-        .lang-selector { padding: 8px 15px; background: #f8f8f8; border-bottom: 1px solid #eee; }
-        .lang-selector select { padding: 4px 8px; border: 1px solid #ddd; border-radius: 4px; font-size: 12px; }
-
-        .modal-actions { padding: 15px 20px; border-top: 1px solid #eee; display: flex; justify-content: flex-end; gap: 10px; }
-        .modal-actions button { padding: 8px 20px; border-radius: 6px; cursor: pointer; }
-        .modal-actions .cancel { background: #f0f0f0; border: none; }
-        .modal-actions .save { background: #667eea; color: white; border: none; }
+        .modal-actions { padding: 15px 20px; border-top: 1px solid #333; display: flex; justify-content: flex-end; gap: 10px; background: #252526; }
 
         /* 上传进度 */
         .upload-progress { padding: 10px 20px; background: #e8f5e9; border-radius: 6px; margin: 10px 20px; }
@@ -111,7 +134,6 @@
         /* 移动端适配 */
         @media (max-width: 768px) {
             .editor-container { flex-direction: column; }
-            .preview-pane { border-left: none; border-top: 1px solid #ddd; }
         }
     </style>
 </head>
@@ -138,34 +160,17 @@
         <div class="empty-state"><div class="icon">⏳</div><p>加载中...</p></div>
     </div>
 
-    <!-- 编辑弹窗 -->
+    <!-- 编辑弹窗 (CodeMirror) -->
     <div class="modal" id="editModal">
         <div class="modal-content">
             <div class="modal-header">
                 <h2 id="editFileName">编辑文件</h2>
                 <button onclick="closeModal()">&times;</button>
             </div>
-            <div class="lang-selector">
-                <label>语法高亮: </label>
-                <select id="langSelect" onchange="updateHighlight()">
-                    <option value="auto">自动检测</option>
-                    <option value="python">Python</option>
-                    <option value="javascript">JavaScript</option>
-                    <option value="typescript">TypeScript</option>
-                    <option value="html">HTML</option>
-                    <option value="css">CSS</option>
-                    <option value="json">JSON</option>
-                    <option value="yaml">YAML</option>
-                    <option value="markdown">Markdown</option>
-                    <option value="bash">Bash</option>
-                    <option value="sql">SQL</option>
-                    <option value="plaintext">无高亮</option>
-                </select>
-            </div>
             <div class="editor-container">
                 <div class="editor-pane">
-                    <div class="editor-pane-header">📝 编辑</div>
-                    <textarea id="editContent" placeholder="文件内容..." oninput="updateHighlight()"></textarea>
+                    <div class="editor-pane-header">📝 编辑器（带语法高亮）</div>
+                    <textarea id="editorContainer" placeholder="文件内容..."></textarea>
                     <div id="configEditor" style="display:none;padding:15px;overflow:auto;flex:1;flex-direction:column">
                         <div id="configKeyDisplay" style="background:#f8f9fa;padding:12px;border-radius:6px;margin-bottom:8px;font-family:monospace;font-size:13px;color:#666;word-break:break-all"></div>
                         <div id="configDesc" style="margin-bottom:12px;padding:8px 12px;background:#fff3cd;border-radius:6px;font-size:12px;color:#856404;display:none"></div>
@@ -176,10 +181,6 @@
                             <span id="configPermission"></span>
                         </div>
                     </div>
-                </div>
-                <div class="preview-pane">
-                    <div class="editor-pane-header">👁️ 预览</div>
-                    <pre><code id="previewContent" class="hljs"></code></pre>
                 </div>
             </div>
             <div class="modal-actions">
@@ -193,6 +194,7 @@
         let jwt = localStorage.getItem('feclaw_jwt');
         let currentPath = '';
         let editingFile = null;
+        let editor = null;  // CodeMirror 实例
         let cosClient = null;
         let stsCredential = null;
         let bucket = '';
@@ -371,27 +373,73 @@
             loadFiles();
         }
 
+        // CodeMirror 编辑器初始化（延迟初始化，只在首次使用后触发）
+        function initEditor(content, mode) {
+            const textarea = document.getElementById('editorContainer');
+            if (editor) {
+                editor.setValue(content || '');
+                if (mode) editor.setOption('mode', mode);
+                editor.refresh();
+                return;
+            }
+            // fromTextArea 忽略 value 选项，必须在调用前设置 textarea.value
+            textarea.value = content || '';
+            editor = CodeMirror.fromTextArea(textarea, {
+                mode: mode || null,
+                theme: 'default',
+                indentUnit: 4,
+                tabSize: 4,
+                lineNumbers: true,
+                matchBrackets: true,
+                lineWrapping: false
+            });
+            // 首次创建后立即刷新以重算尺寸
+            editor.refresh();
+        }
+
+        function detectCodeMirrorMode(path) {
+            const ext = path.split('.').pop().toLowerCase();
+            const modeMap = {
+                'py': 'python',
+                'js': 'javascript',
+                'jsx': 'jsx',
+                'ts': 'javascript',
+                'tsx': 'jsx',
+                'json': 'application/json',
+                'html': 'htmlmixed',
+                'htm': 'htmlmixed',
+                'xml': 'xml',
+                'svg': 'xml',
+                'css': 'css',
+                'scss': 'css',
+                'less': 'css',
+                'md': 'markdown',
+                'markdown': 'markdown',
+                'yaml': 'yaml',
+                'yml': 'yaml',
+                'sql': 'sql',
+                'sh': 'shell',
+                'bash': 'shell',
+                'zsh': 'shell',
+            };
+            return modeMap[ext] || null;
+        }
+
         // 使用签名 URL 或 VFS API 读取文件内容
         async function openFile(path) {
             editingFile = path;
             document.getElementById('editFileName').textContent = path;
-            document.getElementById('editContent').value = '加载中...';
             document.getElementById('editModal').classList.add('active');
 
-            // 自动检测语言
-            const lang = detectLanguage(path);
-            document.getElementById('langSelect').value = lang;
-
             try {
-                // config/ 虚拟目录走独立配置编辑器
+                // config/ 虚拟目录走独立配置编辑器（不使用 CodeMirror）
                 if (path === 'config' || path.startsWith('config/')) {
                     const data = await fetchVFSFile(path);
-                    document.getElementById('editContent').style.display = 'none';
+                    if (editor) { editor.getTextArea().style.display = 'block'; editor.toTextArea(); editor = null; }
+                    document.getElementById('editorContainer').style.display = 'none';
                     document.getElementById('configEditor').style.display = 'flex';
                     document.getElementById('configKeyDisplay').textContent = '📋 ' + path;
                     document.getElementById('configMeta').textContent = '大小: ' + data.size + ' bytes';
-                    document.getElementById('langSelect').style.display = 'none';
-                    document.querySelector('.preview-pane').style.display = 'none';
 
                     // 智能类型推断与输入控件
                     const rawVal = data.content || '';
@@ -451,6 +499,11 @@
                 }
 
                 // 否则用 COS 签名 URL
+                if (editor) { editor.getTextArea().style.display = 'block'; editor.toTextArea(); editor = null; }
+                document.getElementById('configEditor').style.display = 'none';
+                document.getElementById('editorContainer').style.display = 'block';
+                const mode = detectCodeMirrorMode(path);
+
                 // 获取签名下载 URL
                 const res = await fetch('/api/file/signed-url', {
                     method: 'POST',
@@ -463,72 +516,30 @@
 
                 if (res.ok) {
                     const data = await res.json();
-                    // 直接 fetch 签名 URL
                     const contentRes = await fetch(data.url);
                     if (contentRes.ok) {
                         const content = await contentRes.text();
-                        document.getElementById('editContent').value = content || '';
-                        updateHighlight();
+                        initEditor(content || '', mode);
+                        setTimeout(() => { if (editor) editor.refresh(); }, 50);
                     } else {
-                        document.getElementById('editContent').value = '';
+                        initEditor('', mode);
                         alert('文件不存在或无法读取');
                     }
                 } else {
-                    document.getElementById('editContent').value = '';
+                    initEditor('', mode);
                     alert('获取签名 URL 失败');
                 }
             } catch (e) {
-                document.getElementById('editContent').value = '';
+                initEditor('', detectCodeMirrorMode(path));
                 alert('加载失败: ' + e.message);
-            }
-        }
-
-        function detectLanguage(path) {
-            const ext = path.split('.').pop().toLowerCase();
-            const langMap = {
-                'py': 'python',
-                'js': 'javascript',
-                'ts': 'typescript',
-                'jsx': 'javascript',
-                'tsx': 'typescript',
-                'html': 'html',
-                'htm': 'html',
-                'css': 'css',
-                'scss': 'css',
-                'json': 'json',
-                'yaml': 'yaml',
-                'yml': 'yaml',
-                'md': 'markdown',
-                'sh': 'bash',
-                'bash': 'bash',
-                'sql': 'sql',
-                'txt': 'plaintext'
-            };
-            return langMap[ext] || 'auto';
-        }
-
-        function updateHighlight() {
-            const content = document.getElementById('editContent').value;
-            const preview = document.getElementById('previewContent');
-            const langSelect = document.getElementById('langSelect');
-            const lang = langSelect.value;
-
-            preview.textContent = content;
-            preview.className = 'hljs language-' + (lang === 'auto' ? '' : lang);
-
-            if (lang === 'auto') {
-                hljs.highlightElement(preview);
-            } else if (lang !== 'plaintext') {
-                hljs.highlightElement(preview);
             }
         }
 
         function closeModal() {
             document.getElementById('editModal').classList.remove('active');
-            document.getElementById('editContent').style.display = 'block';
+            if (editor) { editor.getTextArea().style.display = 'block'; editor.toTextArea(); editor = null; }
+            document.getElementById('editorContainer').style.display = 'block';
             document.getElementById('configEditor').style.display = 'none';
-            document.getElementById('langSelect').style.display = 'block';
-            document.querySelector('.preview-pane').style.display = 'flex';
             document.getElementById('configDesc').style.display = 'none';
             document.getElementById('configValueEdit').style.display = 'block';
             editingFile = null;
@@ -561,7 +572,13 @@
                 return;
             }
 
-            const content = document.getElementById('editContent').value;
+            // config 编辑器读取 CodeMirror 或 VFS API
+            let content;
+            if (editor) {
+                content = editor.getValue();
+            } else {
+                content = document.getElementById('configValueEdit').value;
+            }
 
             try {
                 const res = await fetch('/api/file/signed-url', {
@@ -610,8 +627,12 @@
             const path = currentPath ? currentPath + '/' + name : name;
             editingFile = path;
             document.getElementById('editFileName').textContent = '新建: ' + name;
-            document.getElementById('editContent').value = '';
             document.getElementById('editModal').classList.add('active');
+            if (editor) { editor.getTextArea().style.display = 'block'; editor.toTextArea(); editor = null; }
+            document.getElementById('configEditor').style.display = 'none';
+            document.getElementById('editorContainer').style.display = 'block';
+            const mode = detectCodeMirrorMode(path);
+            initEditor('', mode);
         }
 
         // 上传文件（使用签名 URL）
