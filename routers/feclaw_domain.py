@@ -1252,6 +1252,15 @@ async def update_settings_api(request: Request, body: SettingsUpdateRequest, use
         if body.key == "sr_enabled":
             val = (body.value or "").lower() in ("true", "1", "yes")
             agent.sr_enabled = val
+            # 同步到 AgentConfig（VFS 配置编辑器也读这个）
+            from models.database import AgentConfig
+            existing = db.query(AgentConfig).filter(
+                AgentConfig.key == f"agents/{agent_hash}/sr_enabled",
+                AgentConfig.permission != "none"
+            ).first()
+            if existing:
+                existing.value = body.value
+                existing.updated_at = __import__("datetime").datetime.utcnow()
             db.commit()
             return {"status": "success", "message": f"sr_enabled set to {val}"}
     finally:
