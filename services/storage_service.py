@@ -424,7 +424,31 @@ class StorageService:
             from sts.sts import Sts
             import json as _json
 
-            allow_prefix = f"{settings.TENCENT_COS_BUCKET}/{prefix}"
+            # 使用自定义 policy + condition 限制前缀（resource=* 配合 condition 比 resource-scoping 更通用）
+            custom_policy = {
+                "version": "2.0",
+                "statement": [
+                    {
+                        "action": [
+                            "name/cos:GetObject", "name/cos:PutObject",
+                            "name/cos:DeleteObject", "name/cos:HeadObject",
+                            "name/cos:ListMultipartUploads", "name/cos:ListParts",
+                            "name/cos:UploadPart", "name/cos:CompleteMultipartUpload",
+                            "name/cos:AbortMultipartUpload",
+                        ],
+                        "effect": "allow",
+                        "resource": ["*"],
+                        "condition": {
+                            "string_like": {"cos:Prefix": f"{prefix}*"}
+                        }
+                    },
+                    {
+                        "action": ["name/cos:GetBucket", "name/cos:ListBucket"],
+                        "effect": "allow",
+                        "resource": ["*"]
+                    }
+                ]
+            }
 
             sts = Sts({
                 "secret_id": settings.TENCENT_COS_SECRET_ID,
@@ -432,20 +456,7 @@ class StorageService:
                 "region": settings.TENCENT_COS_REGION,
                 "bucket": settings.TENCENT_COS_BUCKET,
                 "duration_seconds": duration,
-                "allow_prefix": [allow_prefix],
-                "allow_actions": [
-                    "name/cos:GetObject",
-                    "name/cos:PutObject",
-                    "name/cos:DeleteObject",
-                    "name/cos:HeadObject",
-                    "name/cos:ListMultipartUploads",
-                    "name/cos:ListParts",
-                    "name/cos:UploadPart",
-                    "name/cos:CompleteMultipartUpload",
-                    "name/cos:AbortMultipartUpload",
-                    "name/cos:GetBucket",
-                    "name/cos:ListBucket",
-                ]
+                "policy": custom_policy,
             })
 
             response = sts.get_credential()
