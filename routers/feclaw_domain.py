@@ -410,7 +410,7 @@ async def list_files(request: Request, path: str = "", user: User = Depends(get_
     if not agent_hash:
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="Invalid agent hash from domain")
-    prefix = f"feclaw/agents/{agent_hash}/workspace/{path}".rstrip("/")
+    prefix = f"feclaw/agents/{agent_hash}/{path}".rstrip("/")
     if not prefix.endswith("/"):
         prefix += "/"
 
@@ -490,7 +490,7 @@ async def get_file(path: str, request: Request, user: User = Depends(get_current
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="Invalid agent hash from domain")
     # 构建完整路径（agent 工作区路径）
-    full_path = f"feclaw/agents/{agent_hash}/workspace/{path}"
+    full_path = f"feclaw/agents/{agent_hash}/{path}"
 
     # 读取文件内容
     content = s().get_file_content(full_path)
@@ -517,7 +517,7 @@ async def update_file(path: str, body: FileUpdateRequest, req: Request, user: Us
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="Invalid agent hash from domain")
     # 构建完整路径（agent 工作区路径）
-    full_path = f"feclaw/agents/{agent_hash}/workspace/{path}"
+    full_path = f"feclaw/agents/{agent_hash}/{path}"
 
     # 写入文件
     content_bytes = body.content.encode('utf-8')
@@ -538,7 +538,7 @@ async def delete_file(path: str, request: Request, user: User = Depends(get_curr
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="Invalid agent hash from domain")
     # 构建完整路径（agent 工作区路径）
-    full_path = f"feclaw/agents/{agent_hash}/workspace/{path}"
+    full_path = f"feclaw/agents/{agent_hash}/{path}"
 
     # 删除文件
     success = s().delete_file(full_path)
@@ -580,7 +580,7 @@ async def get_signed_url(body: SignedUrlRequest, req: Request, user: User = Depe
         raise HTTPException(status_code=400, detail="Invalid agent hash from domain")
 
     # 构建完整路径（agent 工作区路径）
-    full_path = f"feclaw/agents/{agent_hash}/workspace/{body.path}"
+    full_path = f"feclaw/agents/{agent_hash}/{body.path}"
 
     # 安全检查：确保路径在用户工作区内
     if ".." in body.path or body.path.startswith("/"):
@@ -640,7 +640,7 @@ async def get_sts_credential(request: Request, user: User = Depends(get_current_
         raise HTTPException(status_code=400, detail="Invalid agent hash from domain")
 
     # 使用 agent 工作区路径前缀
-    agent_prefix = f"feclaw/agents/{agent_hash}/workspace/"
+    agent_prefix = f"feclaw/agents/{agent_hash}/"
     result = s().generate_sts_credential(str(user.id), prefix=agent_prefix)
     if not result:
         from fastapi import HTTPException
@@ -1093,7 +1093,7 @@ async def upload_file_vfs(
     if not agent_hash:
         raise HTTPException(status_code=400, detail="Invalid agent hash from domain")
     content = await file.read()
-    full_path = f"feclaw/agents/{agent_hash}/workspace/{path}"
+    full_path = f"feclaw/agents/{agent_hash}/{path}"
     s().upload_file(full_path, content)
     return {"status": "success", "path": path, "size": len(content)}
 
