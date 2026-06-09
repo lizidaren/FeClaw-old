@@ -403,63 +403,91 @@ async def get_agent_info_api(agent_hash: str, request: Request, user: User = Dep
     return AgentInfoResponse(**info)
 
 
+def _vfs_path(agent_hash: str, path: str) -> str:
+    """VFS 路径 → COS key（处理 /public/ 映射到公共空间）"""
+    if path == "public" or path.startswith("public/"):
+        return f"feclaw/public/{path[7:] if path.startswith('public/') else ''}"
+    return f"feclaw/agents/{agent_hash}/{path}"
+
+
 @router.get("/api/files", response_model=FileListResponse)
 async def list_files(request: Request, path: str = "", user: User = Depends(get_current_user_cookie_first)):
-    """列出工作区文件（JWT 鉴权）"""
-    # 从 host 提取 agent_hash，使用 agent 工作区路径
+    """列出 VFS 文件（支持 /public/ 公共空间）"""
     agent_hash = extract_hash_from_host(_get_domain(request))
     if not agent_hash:
-        from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="Invalid agent hash from domain")
-    prefix = f"feclaw/agents/{agent_hash}/{path}".rstrip("/")
-    if not prefix.endswith("/"):
-        prefix += "/"
 
-    objects = s().list_objects(prefix=prefix, max_keys=1000)
+    # VFS 路径映射
+    cos_prefix_base = f"feclaw/agents/{agent_hash}"
+    public_prefix_base = "feclaw/public"
 
+    # 根目录：合并 agent + public
+    if not path:
+        files = []
+
+        # 1. Agent 目录下的子目录
+        agent_prefix = f"{cos_prefix_base}/"
+        objects = s().list_objects(prefix=agent_prefix, max_keys=1000) or []
+        seen = set()
+        for obj in objects:
+            key = obj.get('Key', '')
+            rel = key[len(agent_prefix):]
+            if not rel:
+                continue
+            if rel == '.directory' or rel.startswith('.'):
+                continue
+            if '/' in rel:
+                d = rel.split('/')[0]
+                if d and d not in seen and not d.startswith('.'):
+                    seen.add(d)
+                    files.append(FileInfo(name=d, path=d, size=0, type="dir", updated_at=""))
+            else:
+                if rel not in seen and not rel.startswith('.'):
+                    seen.add(rel)
+                    files.append(FileInfo(name=rel, path=rel, size=obj.get('Size', 0), type="file",
+                        updated_at=obj.get('LastModified', '').split('.')[0] if obj.get('LastModified') else ""))
+
+        # 2. 检查 /public/ 是否存在（全局公共空间）
+        public_objects = s().list_objects(prefix=f"{public_prefix_base}/", max_keys=1) or []
+        if public_objects and 'public' not in seen:
+            files.append(FileInfo(name="public", path="public", size=0, type="dir", updated_at=""))
+
+        files.sort(key=lambda x: (0 if x.type == "dir" else 1, x.name))
+        return FileListResponse(path="", files=files)
+
+    # 非根目录
+    is_public = path == "public" or path.startswith("public/")
+    if is_public:
+        subpath = path[7:] if path.startswith("public/") else ""
+        prefix = f"{public_prefix_base}/{subpath}".rstrip("/") + "/"
+    else:
+        prefix = f"{cos_prefix_base}/{path}".rstrip("/") + "/"
+
+    objects = s().list_objects(prefix=prefix, max_keys=1000) or []
     files = []
     seen_names = set()
 
     for obj in objects:
         key = obj.get('Key', '')
         rel_path = key[len(prefix):]
-
         if not rel_path:
             continue
-
-        # 跳过 COS 目录标记和隐藏文件（.directory, .开头）
         rel_name = rel_path.rstrip('/')
         if rel_name == '.directory' or rel_name.startswith('.'):
             continue
 
-        # 处理子目录
         if '/' in rel_path:
             dir_name = rel_path.split('/')[0]
-            if dir_name and dir_name not in seen_names:
-                # 跳过 COS 目录标记和隐藏目录
-                if dir_name in ('.directory', '.') or dir_name.startswith('.'):
-                    continue
+            if dir_name and dir_name not in seen_names and not dir_name.startswith('.'):
                 seen_names.add(dir_name)
-                files.append(FileInfo(
-                    name=dir_name,
-                    path=f"{path}/{dir_name}".strip("/"),
-                    size=0,
-                    type="dir",
-                    updated_at=""
-                ))
+                files.append(FileInfo(name=dir_name, path=f"{path}/{dir_name}".strip("/"),
+                    size=0, type="dir", updated_at=""))
         else:
-            if rel_path not in seen_names:
-                # 跳过隐藏文件
-                if rel_path == '.directory' or rel_path.startswith('.'):
-                    continue
+            if rel_path not in seen_names and not rel_path.startswith('.'):
                 seen_names.add(rel_path)
-                files.append(FileInfo(
-                    name=rel_path,
-                    path=f"{path}/{rel_path}".strip("/"),
-                    size=obj.get('Size', 0),
-                    type="file",
-                    updated_at=obj.get('LastModified', '').split('.')[0] if obj.get('LastModified') else ""
-                ))
+                files.append(FileInfo(name=rel_path, path=f"{path}/{rel_path}".strip("/"),
+                    size=obj.get('Size', 0), type="file",
+                    updated_at=obj.get('LastModified', '').split('.')[0] if obj.get('LastModified') else ""))
 
     return FileListResponse(path=path, files=files)
 
@@ -492,7 +520,7 @@ async def get_file(path: str, request: Request, user: User = Depends(get_current
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="Invalid agent hash from domain")
     # 构建完整路径（agent 工作区路径）
-    full_path = f"feclaw/agents/{agent_hash}/{path}"
+    full_path = _vfs_path(agent_hash, path)
 
     # 读取文件内容
     content = s().get_file_content(full_path)
@@ -534,7 +562,7 @@ async def update_file(path: str, body: FileUpdateRequest, req: Request, user: Us
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="Invalid agent hash from domain")
     # 构建完整路径（agent 工作区路径）
-    full_path = f"feclaw/agents/{agent_hash}/{path}"
+    full_path = _vfs_path(agent_hash, path)
 
     # 写入文件
     content_bytes = body.content.encode('utf-8')
@@ -555,7 +583,7 @@ async def delete_file(path: str, request: Request, user: User = Depends(get_curr
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="Invalid agent hash from domain")
     # 构建完整路径（agent 工作区路径）
-    full_path = f"feclaw/agents/{agent_hash}/{path}"
+    full_path = _vfs_path(agent_hash, path)
 
     # 删除文件
     success = s().delete_file(full_path)
@@ -597,7 +625,7 @@ async def get_signed_url(body: SignedUrlRequest, req: Request, user: User = Depe
         raise HTTPException(status_code=400, detail="Invalid agent hash from domain")
 
     # 构建完整路径（agent 工作区路径）
-    full_path = f"feclaw/agents/{agent_hash}/{body.path}"
+    full_path = _vfs_path(agent_hash, body.path)
 
     # 安全检查：确保路径在用户工作区内
     if ".." in body.path or body.path.startswith("/"):
@@ -1110,7 +1138,7 @@ async def upload_file_vfs(
     if not agent_hash:
         raise HTTPException(status_code=400, detail="Invalid agent hash from domain")
     content = await file.read()
-    full_path = f"feclaw/agents/{agent_hash}/{path}"
+    full_path = _vfs_path(agent_hash, path)
     s().upload_file(full_path, content)
     return {"status": "success", "path": path, "size": len(content)}
 

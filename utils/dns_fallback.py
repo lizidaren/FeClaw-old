@@ -28,6 +28,18 @@ _is_wsl = "microsoft" in __import__("platform").uname().release.lower()
 _dns_pool: Optional[ThreadPoolExecutor] = None
 _DNS_TIMEOUT = 3.0
 
+# WSL 下已知不可靠的域名 → 硬编码 IP fallback
+_HARDCODED_FALLBACKS: Dict[str, List[Tuple]] = {
+    "firstentrance-gz01-1257148458.cos.ap-guangzhou.myqcloud.com": [
+        (socket.AF_INET, socket.SOCK_STREAM, 6, '', ('175.6.91.141', 443)),
+        (socket.AF_INET, socket.SOCK_STREAM, 6, '', ('27.155.119.140', 443)),
+    ],
+    "cos.ap-guangzhou.myqcloud.com": [
+        (socket.AF_INET, socket.SOCK_STREAM, 6, '', ('175.6.91.141', 443)),
+        (socket.AF_INET, socket.SOCK_STREAM, 6, '', ('27.155.119.140', 443)),
+    ],
+}
+
 
 def pre_resolve(*hostnames: str) -> None:
     """在启动时预热解析域名并缓存（非 WSL 环境执行，WSL 也用线程池尝试 3s）"""
@@ -84,12 +96,13 @@ def install_global_fallback() -> None:
                 return cached
             raise
 
-        # 2) 有缓存但超时 → 用缓存 IP
-        cached = get_cached(host_str)
-        if cached:
-            return cached
+        # 2) 硬编码 fallback（WSL 常用域名）
+        hardcoded = _HARDCODED_FALLBACKS.get(host_str)
+        if hardcoded:
+            logger.warning(f"[DNS] Using hardcoded IPs for {host_str}")
+            return hardcoded
 
-        # 3) 无缓存 → 再试一次（偶尔第一次会挂）
+        # 3) 无缓存 → 再试一次
         try:
             return _resolve_or_timeout(host, port, family, type_, proto, flags)
         except TimeoutError:
