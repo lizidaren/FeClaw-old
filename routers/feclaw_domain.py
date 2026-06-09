@@ -541,12 +541,12 @@ async def list_files(request: Request, path: str = "", user: User = Depends(get_
                 d = rel.split('/')[0]
                 if d and d not in seen:
                     seen.add(d)
-                    cfiles.append(FileInfo(name=d, path=f"config/{subpath}/{d}".strip("/"),
+                    cfiles.append(FileInfo(name=d, path=f"config/{subpath}/{d}".replace("//", "/").strip("/"),
                         size=0, type="dir", updated_at=""))
             else:
                 if rel not in seen:
                     seen.add(rel)
-                    cfiles.append(FileInfo(name=rel, path=f"config/{subpath}/{rel}".strip("/"),
+                    cfiles.append(FileInfo(name=rel, path=f"config/{subpath}/{rel}".replace("//", "/").strip("/"),
                         size=0, type="file", updated_at=""))
         return FileListResponse(path=path, files=cfiles)
 
