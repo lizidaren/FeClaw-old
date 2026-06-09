@@ -704,6 +704,8 @@ async def update_file(path: str, body: FileUpdateRequest, req: Request, user: Us
                                 db.commit()
 
                     return {"status": "success", "path": path, "size": len(body.content)}
+                else:
+                    raise HTTPException(status_code=400, detail=f"配置项 '{config_key}' 不存在，config 目录只支持修改已有配置项")
             finally:
                 db.close()
         except Exception as e:
@@ -726,8 +728,8 @@ async def delete_file(path: str, request: Request, user: User = Depends(get_curr
     import os as _os
     if _os.path.isabs(path) or ".." in path:
         raise HTTPException(status_code=400, detail="Invalid path")
-    if path == "public" or path.startswith("public/"):
-        raise HTTPException(status_code=403, detail="公共空间为只读，不允许删除")
+    if path == "public" or path.startswith("public/") or path == "config" or path.startswith("config/"):
+        raise HTTPException(status_code=403, detail=f"{'公共空间' if path.startswith('public') else '配置目录'}为只读，不允许删除")
     agent_hash = extract_hash_from_host(_get_domain(request))
     if not agent_hash:
         pass  # HTTPException already imported at module level
@@ -1299,8 +1301,8 @@ async def upload_file_vfs(
     import os as _os
     if _os.path.isabs(path) or ".." in path:
         raise HTTPException(status_code=400, detail="Invalid path")
-    if path == "public" or path.startswith("public/"):
-        raise HTTPException(status_code=403, detail="公共空间为只读，不允许上传")
+    if path == "public" or path.startswith("public/") or path == "config" or path.startswith("config/"):
+        raise HTTPException(status_code=403, detail=f"{'公共空间' if path.startswith('public') else '配置目录'}为只读，不允许上传")
     agent_hash = extract_hash_from_host(_get_domain(request))
     if not agent_hash:
         raise HTTPException(status_code=400, detail="Invalid agent hash from domain")
