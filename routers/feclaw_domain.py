@@ -692,6 +692,17 @@ async def update_file(path: str, body: FileUpdateRequest, req: Request, user: Us
                     existing.value = body.content
                     existing.updated_at = __import__("datetime").datetime.utcnow()
                     db.commit()
+
+                    # 同步 sr_enabled 到 AgentProfile.sr_enabled（仅顶层 sr_enabled，不处理 channels/xxx/sr_enabled）
+                    if config_key == "sr_enabled" and "/" not in config_key.rstrip("/"):
+                        from models.database import AgentProfile
+                        ap = db.query(AgentProfile).filter(AgentProfile.hash == agent_hash).first()
+                        if ap:
+                            val = body.content.lower() in ("true", "1", "yes")
+                            if ap.sr_enabled != val:
+                                ap.sr_enabled = val
+                                db.commit()
+
                     return {"status": "success", "path": path, "size": len(body.content)}
             finally:
                 db.close()
