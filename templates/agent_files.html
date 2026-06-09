@@ -126,9 +126,10 @@
     <a href="/" class="back-link">← 返回主页</a>
     <div class="breadcrumb" id="breadcrumb"></div>
     <div class="toolbar">
-        <button class="primary" onclick="newFile()">📝 新建</button>
-        <button onclick="uploadFile()">📤 上传</button>
+        <button class="primary" onclick="newFile()" id="btnNewFile">📝 新建</button>
+        <button onclick="uploadFile()" id="btnUpload">📤 上传</button>
         <button onclick="loadFiles()">🔄 刷新</button>
+        <span id="readonlyBadge" style="display:none;padding:4px 10px;background:#ffebee;color:#c62828;border-radius:4px;font-size:12px;font-weight:600;margin-left:10px">🔒 只读目录</span>
         <input type="file" id="fileUploadInput" style="display: none;" onchange="handleFileUpload(event)">
     </div>
     <div class="upload-progress" id="uploadProgress" style="display: none;"></div>
@@ -332,7 +333,20 @@
             return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
         }
 
+        // 判断当前路径是否只读（public、config）
+        function isReadonlyPath() {
+            if (!currentPath) return false;
+            return currentPath === 'public' || currentPath.startsWith('public/')
+                || currentPath === 'config' || currentPath.startsWith('config/');
+        }
+
         function updateBreadcrumb() {
+            // 更新工具栏只读状态
+            const readonly = isReadonlyPath();
+            document.getElementById('btnNewFile').style.display = readonly ? 'none' : '';
+            document.getElementById('btnUpload').style.display = readonly ? 'none' : '';
+            document.getElementById('readonlyBadge').style.display = readonly ? 'inline' : 'none';
+
             const bc = document.getElementById('breadcrumb');
             if (!currentPath) {
                 bc.innerHTML = '<a href="/">📁 根目录</a>';
@@ -584,6 +598,11 @@
             const name = prompt('请输入文件名:');
             if (!name) return;
 
+            if (isReadonlyPath()) {
+                alert('只读目录不允许新建文件');
+                return;
+            }
+
             const path = currentPath ? currentPath + '/' + name : name;
             editingFile = path;
             document.getElementById('editFileName').textContent = '新建: ' + name;
@@ -593,6 +612,10 @@
 
         // 上传文件（使用签名 URL）
         function uploadFile() {
+            if (isReadonlyPath()) {
+                alert('只读目录不允许上传文件');
+                return;
+            }
             document.getElementById('fileUploadInput').click();
         }
 
@@ -602,8 +625,7 @@
 
             const path = currentPath ? currentPath + '/' + file.name : file.name;
 
-            // 禁止上传到 public/ 只读空间
-            if (path === 'public' || path.startsWith('public/')) {
+            if (isReadonlyPath() || path === 'public' || path.startsWith('public/') || path === 'config' || path.startsWith('config/')) {
                 alert('公共空间为只读，不允许上传');
                 return;
             }
@@ -686,6 +708,12 @@
         // 删除文件（config/ 走 VFS API，其他用 COS SDK）
         async function deleteFile(path, name) {
             if (!confirm('确定要删除 "' + name + '" 吗？')) return;
+
+            // 只读目录拦截
+            if (path === 'public' || path.startsWith('public/') || path === 'config' || path.startsWith('config/')) {
+                alert('只读目录不允许删除');
+                return;
+            }
 
             // config/ 虚拟目录走 VFS API
             if (path === 'config' || path.startsWith('config/')) {

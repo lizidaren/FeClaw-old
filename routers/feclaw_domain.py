@@ -671,45 +671,47 @@ async def update_file(path: str, body: FileUpdateRequest, req: Request, user: Us
     if path == "config" or path.startswith("config/"):
         config_key = path[7:] if path.startswith("config/") else ""
         candidates = [config_key, f"agents/{agent_hash}/{config_key}"] if "/" not in config_key else [config_key]
+        from models.database import AgentConfig, SessionLocal
+        from sqlalchemy import or_
+        db = SessionLocal()
         try:
-            from models.database import AgentConfig, SessionLocal
-            from sqlalchemy import or_
-            db = SessionLocal()
-            try:
-                existing = None
-                for db_key in candidates:
-                    q = db.query(AgentConfig).filter(
-                        AgentConfig.key == db_key,
-                        AgentConfig.permission != "none"
-                    ).filter(or_(
-                        AgentConfig.agent_hash == agent_hash,
-                        AgentConfig.agent_hash == None,
-                    ))
-                    existing = q.first()
-                    if existing:
-                        break
+            existing = None
+            for db_key in candidates:
+                q = db.query(AgentConfig).filter(
+                    AgentConfig.key == db_key,
+                    AgentConfig.permission != "none"
+                ).filter(or_(
+                    AgentConfig.agent_hash == agent_hash,
+                    AgentConfig.agent_hash == None,
+                ))
+                existing = q.first()
                 if existing:
-                    existing.value = body.content
-                    existing.updated_at = __import__("datetime").datetime.utcnow()
-                    db.commit()
+                    break
 
-                    # 同步 sr_enabled 到 AgentProfile.sr_enabled（仅顶层 sr_enabled，不处理 channels/xxx/sr_enabled）
-                    if config_key == "sr_enabled" and "/" not in config_key.rstrip("/"):
-                        from models.database import AgentProfile
-                        ap = db.query(AgentProfile).filter(AgentProfile.hash == agent_hash).first()
-                        if ap:
-                            val = body.content.lower() in ("true", "1", "yes")
-                            if ap.sr_enabled != val:
-                                ap.sr_enabled = val
-                                db.commit()
+            if not existing:
+                raise HTTPException(status_code=400, detail=f"配置项 '{config_key}' 不存在，config 目录只支持修改已有配置项")
 
-                    return {"status": "success", "path": path, "size": len(body.content)}
-                else:
-                    raise HTTPException(status_code=400, detail=f"配置项 '{config_key}' 不存在，config 目录只支持修改已有配置项")
-            finally:
-                db.close()
+            existing.value = body.content
+            existing.updated_at = __import__("datetime").datetime.utcnow()
+            db.commit()
+
+            # 同步 sr_enabled 到 AgentProfile.sr_enabled
+            if config_key == "sr_enabled" and "/" not in config_key.rstrip("/"):
+                from models.database import AgentProfile
+                ap = db.query(AgentProfile).filter(AgentProfile.hash == agent_hash).first()
+                if ap:
+                    val = body.content.lower() in ("true", "1", "yes")
+                    if ap.sr_enabled != val:
+                        ap.sr_enabled = val
+                        db.commit()
+
+            return {"status": "success", "path": path, "size": len(body.content)}
+        except HTTPException:
+            raise  # 400/404 等直接透传
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"写入配置失败: {e}")
+        finally:
+            db.close()
 
     # 构建完整路径（agent 工作区路径）
     full_path = _vfs_path(agent_hash, path)
