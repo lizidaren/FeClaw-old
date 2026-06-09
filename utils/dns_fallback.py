@@ -84,6 +84,10 @@ def install_global_fallback() -> None:
             return _original_getaddrinfo(host, port, family, type_, proto, flags)
         host_str = host.decode() if isinstance(host, bytes) else host
 
+        # localhost、127.0.0.1 等不走超时机制，直接透传
+        if host_str in ('localhost', '127.0.0.1', '::1'):
+            return _original_getaddrinfo(host, port, family, type_, proto, flags)
+
         # 1) 带超时的 DNS 解析
         try:
             return _resolve_or_timeout(host, port, family, type_, proto, flags)
