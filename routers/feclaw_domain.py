@@ -472,7 +472,8 @@ def _read_config_value(agent_hash: str, vpath: str) -> Optional[str]:
 
 @router.get("/api/files", response_model=FileListResponse)
 async def list_files(request: Request, path: str = "", user: User = Depends(get_current_user_cookie_first)):
-    """列出 VFS 文件（支持 /public/ 公共空间）"""
+    """列出 VFS 文件"""
+    from fastapi.responses import Response as APIResponse
     agent_hash = extract_hash_from_host(_get_domain(request))
     if not agent_hash:
         raise HTTPException(status_code=400, detail="Invalid agent hash from domain")
@@ -897,13 +898,19 @@ async def dashboard_page(request: Request, agent: Optional[int] = Query(None)):
 @router.get("/files/", response_class=HTMLResponse)
 async def files_page(request: Request, path: str = ""):
     """文件管理页面 - 已迁移到 Agent 控制台"""
-    from fastapi.responses import RedirectResponse
+    from fastapi.responses import RedirectResponse, HTMLResponse
+    from fastapi import Response as FastAPIResponse
     host = _get_domain(request)
     agent_hash = extract_hash_from_host(host)
     if agent_hash:
         if not await get_user_for_page(request):
             return RedirectResponse(url="/login", status_code=302)
-        return templates.TemplateResponse(request, "agent_files.html", {"request": request, "agent_hash": agent_hash})
+        rendered = templates.TemplateResponse(request, "agent_files.html", {"request": request, "agent_hash": agent_hash})
+        # CDN 不要缓存动态页面
+        rendered.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0"
+        rendered.headers["Pragma"] = "no-cache"
+        rendered.headers["Expires"] = "0"
+        return rendered
     return RedirectResponse(url="/dashboard", status_code=302)
 
 
