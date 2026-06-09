@@ -526,12 +526,28 @@ async def list_files(request: Request, path: str = "", user: User = Depends(get_
         keys = _list_config_keys(agent_hash)
         if not keys:
             return FileListResponse(path=path, files=[])
+        subpath = path[7:] if path.startswith("config/") else ""  # "agent/BOOTSTRAP.md"
+        subprefix = f"{subpath}/" if subpath else ""
         cfiles = []
+        seen = set()
         for k in keys:
-            cfiles.append(FileInfo(
-                name=k, path=f"config/{k}", size=0,
-                type="dir", updated_at=""
-            ))
+            if subprefix and not k.startswith(subprefix):
+                continue
+            rel = k[len(subprefix):] if subprefix else k
+            if not rel:
+                continue
+            # 有子路径的显示为目录
+            if '/' in rel:
+                d = rel.split('/')[0]
+                if d and d not in seen:
+                    seen.add(d)
+                    cfiles.append(FileInfo(name=d, path=f"config/{subpath}/{d}".strip("/"),
+                        size=0, type="dir", updated_at=""))
+            else:
+                if rel not in seen:
+                    seen.add(rel)
+                    cfiles.append(FileInfo(name=rel, path=f"config/{subpath}/{rel}".strip("/"),
+                        size=0, type="file", updated_at=""))
         return FileListResponse(path=path, files=cfiles)
 
     # 非根目录：public / agent
