@@ -860,36 +860,12 @@ JSON："""
     @tool(description="自动分析用户输入并在需要时建议加载相关会话（内部使用）", category="agent")
     def auto_suggest_session(self, user_input: str) -> str:
         """
-        自动分析用户意图并建议加载相关会话
+        自动分析用户意图并建议加载相关会话 - 已废弃
 
-        Args:
-            user_input: 用户当前输入
-
-        Returns:
-            如果应该加载会话，返回 JSON；否则返回空字符串
+        现在由 SessionMemory + 向量化检索提供更精确的会话推荐，
+        此功能已禁用，保留接口供向后兼容。
         """
-        intent_result = self.analyze_intent(user_input)
-
-        try:
-            intent_data = json.loads(intent_result)
-        except Exception:
-            return ""
-
-        intent = intent_data.get("intent", "")
-        confidence = intent_data.get("confidence", 0)
-        related_session_id = intent_data.get("related_session_id")
-
-        if intent != "continue_topic" or confidence < 0.7 or not related_session_id:
-            return ""
-
-        auto_load = self._get_config("session.auto_load", "true").lower() == "true"
-
-        return json.dumps({
-            "action": "load",
-            "session_id": related_session_id,
-            "auto": auto_load,
-            "reason": intent_data.get("reason", "")
-        })
+        return ""
 
     def analyze_intent(self, user_input: str) -> str:
         """

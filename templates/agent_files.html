@@ -390,9 +390,13 @@
                     else if (rawVal.trim().startsWith('{') || rawVal.trim().startsWith('[')) type = 'json';
                     else if (rawVal.length > 500) type = 'longtext';
 
-                    // 显示描述（用 key 名生成友好描述）
+                    // 显示描述（用 key 名生成友好描述，特殊 key 加标记）
+                    const reservedKeys = ['heartbeat.interval', 'tools'];
+                    const isReserved = reservedKeys.includes(keyName);
                     const friendlyName = keyName.replace(/[-_.]/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
-                    descEl.textContent = '💡 ' + friendlyName;
+                    descEl.textContent = isReserved
+                        ? '🔮 ' + friendlyName + ' — 未来预留配置，修改暂时不会生效'
+                        : '💡 ' + friendlyName;
                     descEl.style.display = 'block';
 
                     // 根据类型显示不同输入控件

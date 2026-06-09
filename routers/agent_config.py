@@ -15,7 +15,6 @@ from fastapi import APIRouter, Request, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from config import settings
-from utils.dns_fallback import wsl_dns_fallback
 from models.database import get_db, AgentProfile, AgentConfig
 from services.agent_init_service import agent_init_service, DEFAULT_SOUL, DEFAULT_IDENTITY
 from utils.auth import get_current_user, User
@@ -185,8 +184,7 @@ async def generate_persona_stream(
         buffer = ""
         try:
             async with httpx.AsyncClient(timeout=120) as client:
-                with wsl_dns_fallback("api.deepseek.com"):
-                    async with client.stream(
+                async with client.stream(
                         "POST",
                         "https://api.deepseek.com/chat/completions",
                         headers={
@@ -247,13 +245,39 @@ async def load_agent_config(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user)
 ):
-    """加载 Agent 配置（soul / identity / user / persona）"""
+    """加载 Agent 配置（soul / identity / user / persona = 全部从 VFS/COS 读取）"""
+
+    # Verify agent ownership（agent_init_service 已经包含验证）"""
     _verify_agent_ownership(agent_hash, user, db)
 
-    # Direct read from DB instead of regex parsing
-    soul = agent_init_service._read_config_db(agent_hash, "soul") or DEFAULT_SOUL
-    identity = agent_init_service._read_config_db(agent_hash, "identity") or DEFAULT_IDENTITY
-    user = agent_init_service._read_config_db(agent_hash, "user") or ""
+    # 从 VFS (COS) 读取 soul/identity/user，AgentConfig 不再维护这些副本
+    from services.agent_tools_service import AgentToolsService
+    svc = AgentToolsService(agent_hash)
+
+    soul = DEFAULT_SOUL
+    identity = DEFAULT_IDENTITY
+    user_content = ""
+
+    try:
+        soul_raw = svc.vfs.read_file("/workspace/agent/soul.md")
+        if soul_raw:
+            soul = soul_raw
+    except Exception:
+        pass
+
+    try:
+        id_raw = svc.vfs.read_file("/workspace/agent/identity.md")
+        if id_raw:
+            identity = id_raw
+    except Exception:
+        pass
+
+    try:
+        usr_raw = svc.vfs.read_file("/workspace/agent/user.md")
+        if usr_raw:
+            user_content = usr_raw
+    except Exception:
+        pass
 
     persona = agent_init_service.load_agent_persona(agent_hash) or ""
 
@@ -261,7 +285,7 @@ async def load_agent_config(
         "status": "success",
         "soul": soul,
         "identity": identity,
-        "user": user,
+        "user": user_content,
         "persona": persona
     }
 
@@ -304,28 +328,24 @@ async def save_agent_config(
     persona_parts.append(f"===BOOTSTRAP===\n{default_bootstrap}")
     persona = "\n\n".join(persona_parts)
 
-    # Write COS VFS files FIRST so that if COS fails we don't leave inconsistent DB state.
-    # DB writes below each commit internally (own sessions), so COS must succeed before DB writes begin.
-    from services.storage_service import StorageService
-    storage = StorageService()
-    cos_base = f"{settings.TENCENT_COS_PREFIX}agents/{agent_hash}/workspace/agent/"
+    # Write COS VFS files (权威源——Agent 运行时从此读取)
+    from services.storage_service import get_storage_service as s
+    storage = s()
+    prefix = f"feclaw/agents/{agent_hash}/workspace/agent/"
     try:
-        storage.put_object(f"{cos_base}soul.md", soul.encode("utf-8"))
-        storage.put_object(f"{cos_base}identity.md", identity.encode("utf-8"))
-        storage.put_object(f"{cos_base}user.md", user_content.encode("utf-8"))
-        storage.put_object(f"{cos_base}BOOTSTRAP.md", default_bootstrap.encode("utf-8"))
+        storage.put_object(f"{prefix}soul.md", soul.encode("utf-8"))
+        storage.put_object(f"{prefix}identity.md", identity.encode("utf-8"))
+        storage.put_object(f"{prefix}user.md", user_content.encode("utf-8"))
+        storage.put_object(f"{prefix}BOOTSTRAP.md", default_bootstrap.encode("utf-8"))
     except Exception as cos_err:
         logger.error(f"COS write failed for agent {agent_hash}: {cos_err}")
         raise HTTPException(status_code=502, detail=f"COS 写入失败: {str(cos_err)}")
 
-    # Save individual config keys for each section (unconditional to clear old values)
-    agent_init_service._write_config_db(agent_hash, "soul", soul or "")
-    agent_init_service._write_config_db(agent_hash, "identity", identity or "")
-    agent_init_service._write_config_db(agent_hash, "user", user_content or "")
-    # Always save bootstrap with default content
-    agent_init_service._write_config_db(agent_hash, "bootstrap", default_bootstrap)
+    # Note: soul/identity/user 不再写入 AgentConfig。
+    # Agent 运行时全部从 COS 读取 (chat_service.py, agent_executor.py)。
+    # 配置页面也改为从 VFS (COS) 读取。
 
-    # Save merged persona to AgentConfig table
+    # 保存经过 AI 生成的合并 persona（仅 AgentConfig 存储，供 generate_persona API 复用）
     if persona and persona.strip():
         agent_init_service.save_agent_persona(agent_hash, persona)
 

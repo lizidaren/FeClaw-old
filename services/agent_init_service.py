@@ -617,10 +617,9 @@ class AgentInitService:
                 except Exception as e:
                     logger.warning(f"Failed to create agent metadata file {file_key}: {e}")
 
-        # Also write config to DB for the config page to find
-        self._write_config_db(agent_hash, "soul", DEFAULT_SOUL, db=db)
-        self._write_config_db(agent_hash, "identity", DEFAULT_IDENTITY, db=db)
-        self._write_config_db(agent_hash, "user", DEFAULT_USER, db=db)
+        # Note: soul/identity/user 不再写入 AgentConfig。
+        # Agent 读取自 COS (workspace/agent/*.md)，配置页面也改为从 COS 读取。
+        # 见 routers/agent_config.py
 
         # 5. 创建默认 memory.md（memory/memory.md）
         if self.storage:
