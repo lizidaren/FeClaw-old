@@ -93,7 +93,9 @@ async def lifespan(app: FastAPI):
             ))
         else:
             result = conn.execute(text("PRAGMA table_info(users)"))
-        columns = [row[0] for row in result.fetchall()]
+        columns_raw = result.fetchall()
+        # MySQL: row[0] = COLUMN_NAME (string); SQLite PRAGMA: row[1] = name
+        columns = [row[0] for row in columns_raw] if columns_raw and isinstance(columns_raw[0][0], str) else [row[1] for row in columns_raw]
         if 'email' not in columns:
             conn.execute(text("ALTER TABLE users ADD COLUMN email VARCHAR(128)"))
             conn.commit()
@@ -107,7 +109,8 @@ async def lifespan(app: FastAPI):
             ))
         else:
             result = conn.execute(text("PRAGMA table_info(agent_profiles)"))
-        columns = [row[0] for row in result.fetchall()]
+        columns_raw = result.fetchall()
+        columns = [row[0] for row in columns_raw] if columns_raw and isinstance(columns_raw[0][0], str) else [row[1] for row in columns_raw]
         if 'sr_enabled' not in columns:
             conn.execute(text("ALTER TABLE agent_profiles ADD COLUMN sr_enabled BOOLEAN DEFAULT 0"))
             conn.commit()
