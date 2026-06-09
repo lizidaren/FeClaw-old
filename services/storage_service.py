@@ -416,65 +416,48 @@ class StorageService:
                 "prefix": "..."
             }
         """
-        import json
-        from sts.sts import Sts
 
-        # 用户工作区前缀
         if prefix is None:
             prefix = f"feclaw/user_workspaces/{user_id}/"
 
         try:
-            sts = Sts(
-                secret_id=settings.TENCENT_COS_SECRET_ID,
-                secret_key=settings.TENCENT_COS_SECRET_KEY,
-                region=settings.TENCENT_COS_REGION
-            )
+            from sts.sts import Sts
+            import json as _json
 
-            # 构建策略：只允许用户访问自己的路径
-            policy = {
-                "version": "2.0",
-                "statement": [
-                    {
-                        "action": [
-                            "name/cos:GetObject",
-                            "name/cos:PutObject",
-                            "name/cos:DeleteObject",
-                            "name/cos:HeadObject",
-                            "name/cos:ListMultipartUploads",
-                            "name/cos:ListParts",
-                            "name/cos:UploadPart",
-                            "name/cos:CompleteMultipartUpload",
-                            "name/cos:AbortMultipartUpload"
-                        ],
-                        "effect": "allow",
-                        "resource": [
-                            f"qcs::cos:{settings.TENCENT_COS_REGION}:uid/{settings.TENCENT_COS_APPID}:{settings.TENCENT_COS_BUCKET}/{prefix}*"
-                        ]
-                    },
-                    {
-                        "action": ["name/cos:GetBucket", "name/cos:ListBucket"],
-                        "effect": "allow",
-                        "resource": [
-                            f"qcs::cos:{settings.TENCENT_COS_REGION}:uid/{settings.TENCENT_COS_APPID}:{settings.TENCENT_COS_BUCKET}/"
-                        ]
-                    }
+            allow_prefix = f"{settings.TENCENT_COS_BUCKET}/{prefix}"
+
+            sts = Sts({
+                "secret_id": settings.TENCENT_COS_SECRET_ID,
+                "secret_key": settings.TENCENT_COS_SECRET_KEY,
+                "region": settings.TENCENT_COS_REGION,
+                "bucket": settings.TENCENT_COS_BUCKET,
+                "duration_seconds": duration,
+                "allow_prefix": [allow_prefix],
+                "allow_actions": [
+                    "name/cos:GetObject",
+                    "name/cos:PutObject",
+                    "name/cos:DeleteObject",
+                    "name/cos:HeadObject",
+                    "name/cos:ListMultipartUploads",
+                    "name/cos:ListParts",
+                    "name/cos:UploadPart",
+                    "name/cos:CompleteMultipartUpload",
+                    "name/cos:AbortMultipartUpload",
+                    "name/cos:GetBucket",
+                    "name/cos:ListBucket",
                 ]
-            }
+            })
 
-            response = sts.get_credential(
-                policy=json.dumps(policy),
-                duration_seconds=duration,
-                name=f"feclaw_user_{user_id}"
-            )
+            response = sts.get_credential()
 
-            if response.get("Credentials"):
+            if response.get("credentials"):
                 return {
                     "credentials": {
-                        "secret_id": response["Credentials"]["TmpSecretId"],
-                        "secret_key": response["Credentials"]["TmpSecretKey"],
-                        "session_token": response["Credentials"]["Token"],
-                        "expired_time": response["ExpiredTime"],
-                        "expiration": response["Expiration"]
+                        "secret_id": response["credentials"]["tmpSecretId"],
+                        "secret_key": response["credentials"]["tmpSecretKey"],
+                        "session_token": response["credentials"]["sessionToken"],
+                        "expired_time": response["expiredTime"],
+                        "expiration": response["expiration"]
                     },
                     "bucket": settings.TENCENT_COS_BUCKET,
                     "region": settings.TENCENT_COS_REGION,

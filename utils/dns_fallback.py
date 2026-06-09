@@ -38,6 +38,10 @@ _HARDCODED_FALLBACKS: Dict[str, List[Tuple]] = {
         (socket.AF_INET, socket.SOCK_STREAM, 6, '', ('175.6.91.141', 443)),
         (socket.AF_INET, socket.SOCK_STREAM, 6, '', ('27.155.119.140', 443)),
     ],
+    "sts.tencentcloudapi.com": [
+        (socket.AF_INET, socket.SOCK_STREAM, 6, '', ('81.71.197.35', 443)),
+        (socket.AF_INET, socket.SOCK_STREAM, 6, '', ('106.53.137.165', 443)),
+    ],
 }
 
 

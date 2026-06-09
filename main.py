@@ -76,7 +76,8 @@ async def lifespan(app: FastAPI):
                 "dashscope.aliyuncs.com", "ilinkai.weixin.qq.com",
                 "cn.bing.com", "api.moonshot.cn",
                 "firstentrance-gz01-1257148458.cos.ap-guangzhou.myqcloud.com",
-                "cos.ap-guangzhou.myqcloud.com")
+                "cos.ap-guangzhou.myqcloud.com",
+                "sts.tencentcloudapi.com")
     install_global_fallback()
     logger.info("DNS cache warmed + global fallback installed")
 
