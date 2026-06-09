@@ -165,9 +165,14 @@
                     <div class="editor-pane-header">📝 编辑</div>
                     <textarea id="editContent" placeholder="文件内容..." oninput="updateHighlight()"></textarea>
                     <div id="configEditor" style="display:none;padding:15px;overflow:auto;flex:1;flex-direction:column">
-                        <div id="configKeyDisplay" style="background:#f8f9fa;padding:12px;border-radius:6px;margin-bottom:15px;font-family:monospace;font-size:13px;color:#666;word-break:break-all"></div>
-                        <textarea id="configValueEdit" style="width:100%;min-height:200px;padding:12px;border:1px solid #ddd;border-radius:6px;font-family:monospace;font-size:14px;line-height:1.5;resize:vertical" placeholder="配置值..."></textarea>
-                        <div id="configMeta" style="margin-top:10px;font-size:12px;color:#888"></div>
+                        <div id="configKeyDisplay" style="background:#f8f9fa;padding:12px;border-radius:6px;margin-bottom:8px;font-family:monospace;font-size:13px;color:#666;word-break:break-all"></div>
+                        <div id="configDesc" style="margin-bottom:12px;padding:8px 12px;background:#fff3cd;border-radius:6px;font-size:12px;color:#856404;display:none"></div>
+                        <div id="configTypeWidget" style="margin-bottom:10px"></div>
+                        <textarea id="configValueEdit" style="width:100%;min-height:80px;padding:12px;border:1px solid #ddd;border-radius:6px;font-family:monospace;font-size:14px;line-height:1.5;resize:vertical" placeholder="配置值..."></textarea>
+                        <div id="configMeta" style="margin-top:10px;font-size:12px;color:#888;display:flex;gap:12px">
+                            <span id="configSize">大小: 0</span>
+                            <span id="configPermission"></span>
+                        </div>
                     </div>
                 </div>
                 <div class="preview-pane">
@@ -365,11 +370,61 @@
                     const data = await fetchVFSFile(path);
                     document.getElementById('editContent').style.display = 'none';
                     document.getElementById('configEditor').style.display = 'flex';
-                    document.getElementById('configKeyDisplay').textContent = '📋 配置键: ' + path;
-                    document.getElementById('configValueEdit').value = data.content || '';
+                    document.getElementById('configKeyDisplay').textContent = '📋 ' + path;
                     document.getElementById('configMeta').textContent = '大小: ' + data.size + ' bytes';
                     document.getElementById('langSelect').style.display = 'none';
                     document.querySelector('.preview-pane').style.display = 'none';
+
+                    // 智能类型推断与输入控件
+                    const rawVal = data.content || '';
+                    const keyName = path.split('/').pop();
+                    const descEl = document.getElementById('configDesc');
+                    const widgetEl = document.getElementById('configTypeWidget');
+                    const textareaEl = document.getElementById('configValueEdit');
+
+                    // 尝试推断类型
+                    const lower = rawVal.trim().toLowerCase();
+                    let type = 'text';
+                    if (lower === 'true' || lower === 'false') type = 'bool';
+                    else if (/^\d+(\.\d+)?$/.test(rawVal.trim())) type = 'number';
+                    else if (rawVal.trim().startsWith('{') || rawVal.trim().startsWith('[')) type = 'json';
+                    else if (rawVal.length > 500) type = 'longtext';
+
+                    // 显示描述（用 key 名生成友好描述）
+                    const friendlyName = keyName.replace(/[-_.]/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+                    descEl.textContent = '💡 ' + friendlyName;
+                    descEl.style.display = 'block';
+
+                    // 根据类型显示不同输入控件
+                    if (type === 'bool') {
+                        textareaEl.style.display = 'none';
+                        widgetEl.style.display = 'block';
+                        const isOn = lower === 'true';
+                        widgetEl.innerHTML = '<label style="display:flex;align-items:center;gap:10px;cursor:pointer;padding:8px 12px;background:#f0f0f0;border-radius:8px;font-size:14px">' +
+                            '<input type="checkbox" ' + (isOn ? 'checked' : '') + ' id="configBoolToggle" style="width:20px;height:20px;accent-color:#667eea">' +
+                            '<span>' + (isOn ? '✅ 已启用' : '⛔ 已禁用') + '</span>' +
+                            '</label>';
+                    } else if (type === 'number') {
+                        textareaEl.style.display = 'none';
+                        widgetEl.style.display = 'block';
+                        widgetEl.innerHTML = '<input type="number" value="' + rawVal.trim() + '" id="configNumberInput" ' +
+                            'style="width:200px;padding:10px 12px;border:1px solid #ddd;border-radius:6px;font-size:14px">';
+                    } else if (type === 'json') {
+                        textareaEl.style.display = 'block';
+                        textareaEl.value = JSON.stringify(JSON.parse(rawVal), null, 2) || rawVal;
+                        textareaEl.style.minHeight = '200px';
+                        widgetEl.style.display = 'none';
+                    } else if (type === 'longtext') {
+                        textareaEl.style.display = 'block';
+                        textareaEl.value = rawVal;
+                        textareaEl.style.minHeight = '300px';
+                        widgetEl.style.display = 'none';
+                    } else {
+                        textareaEl.style.display = 'block';
+                        textareaEl.value = rawVal;
+                        textareaEl.style.minHeight = '80px';
+                        widgetEl.style.display = 'none';
+                    }
                     return;
                 }
 
@@ -452,6 +507,8 @@
             document.getElementById('configEditor').style.display = 'none';
             document.getElementById('langSelect').style.display = 'block';
             document.querySelector('.preview-pane').style.display = 'flex';
+            document.getElementById('configDesc').style.display = 'none';
+            document.getElementById('configValueEdit').style.display = 'block';
             editingFile = null;
         }
 
@@ -461,7 +518,16 @@
 
             // config/ 虚拟目录走独立配置编辑器
             if (editingFile === 'config' || editingFile.startsWith('config/')) {
-                const content = document.getElementById('configValueEdit').value;
+                let content;
+                const toggle = document.getElementById('configBoolToggle');
+                const numberInput = document.getElementById('configNumberInput');
+                if (toggle) {
+                    content = toggle.checked ? 'true' : 'false';
+                } else if (numberInput) {
+                    content = String(numberInput.value);
+                } else {
+                    content = document.getElementById('configValueEdit').value;
+                }
                 try {
                     await saveVFSFile(editingFile, content);
                     alert('配置已保存');
