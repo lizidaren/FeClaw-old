@@ -36,6 +36,18 @@ logging.getLogger('sqlalchemy.orm').addFilter(sql_filter)
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.base import BaseHTTPMiddleware
+
+
+class NoCacheMiddleware(BaseHTTPMiddleware):
+    """防止 CDN 缓存 API 响应"""
+    async def dispatch(self, request, call_next):
+        response = await call_next(request)
+        if request.url.path.startswith("/api/") or request.url.path == "/files" or request.url.path == "/files/":
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0"
+            response.headers["Pragma"] = "no-cache"
+            response.headers["Expires"] = "0"
+        return response
 from fastapi.staticfiles import StaticFiles
 from contextlib import asynccontextmanager
 import uvicorn
@@ -278,6 +290,9 @@ app.add_middleware(
     allow_headers=["*"],
     expose_headers=["Content-Type", "Content-Length", "Content-Encoding"],
 )
+
+# 防止 CDN 缓存
+app.add_middleware(NoCacheMiddleware)
 
 # 健康检查端点（必须在所有路由之前）
 @app.get("/health")
