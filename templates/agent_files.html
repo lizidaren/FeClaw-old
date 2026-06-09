@@ -130,6 +130,7 @@
         <button onclick="uploadFile()" id="btnUpload">📤 上传</button>
         <button onclick="loadFiles()">🔄 刷新</button>
         <span id="readonlyBadge" style="display:none;padding:4px 10px;background:#ffebee;color:#c62828;border-radius:4px;font-size:12px;font-weight:600;margin-left:10px">🔒 只读目录</span>
+        <span id="configInfoBadge" style="display:none;padding:4px 10px;background:#e3f2fd;color:#1565c0;border-radius:4px;font-size:12px;margin-left:10px">⚙️ 建议通过 <a href="/settings" style="color:#1565c0;font-weight:600" target="_blank">配置管理 →</a> 修改</span>
         <input type="file" id="fileUploadInput" style="display: none;" onchange="handleFileUpload(event)">
     </div>
     <div class="upload-progress" id="uploadProgress" style="display: none;"></div>
@@ -341,11 +342,14 @@
         }
 
         function updateBreadcrumb() {
-            // 更新工具栏只读状态
-            const readonly = isReadonlyPath();
+            // 更新工具栏：public → 🔒 只读，config → 🛠️ 配置链接
+            const isPublic = currentPath === 'public' || currentPath.startsWith('public/');
+            const isConfig = currentPath === 'config' || currentPath.startsWith('config/');
+            const readonly = isPublic || isConfig;
             document.getElementById('btnNewFile').style.display = readonly ? 'none' : '';
             document.getElementById('btnUpload').style.display = readonly ? 'none' : '';
-            document.getElementById('readonlyBadge').style.display = readonly ? 'inline' : 'none';
+            document.getElementById('readonlyBadge').style.display = isPublic ? 'inline' : 'none';
+            document.getElementById('configInfoBadge').style.display = isConfig ? 'inline' : 'none';
 
             const bc = document.getElementById('breadcrumb');
             if (!currentPath) {
