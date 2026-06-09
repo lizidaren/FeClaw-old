@@ -96,6 +96,13 @@
             padding: 10px; border: 1px solid #ddd;
             border-radius: 6px; font-family: monospace; font-size: 14px;
         }
+        .modal img#imagePreview {
+            display: none;
+            max-width: 100%; max-height: 60vh;
+            margin: 0 auto;
+            border-radius: 8px;
+            box-shadow: 0 2px 12px rgba(0,0,0,0.15);
+        }
         .modal .actions { margin-top: 15px; text-align: right; }
         .modal .actions button {
             padding: 8px 20px; margin-left: 10px; border-radius: 6px; cursor: pointer;
@@ -128,6 +135,7 @@
                 <button onclick="closeEditModal()">&times;</button>
             </div>
             <textarea id="editContent"></textarea>
+            <img id="imagePreview">
             <div class="actions">
                 <button class="cancel" onclick="closeEditModal()">取消</button>
                 <button class="save" onclick="saveFile()">保存</button>
@@ -225,17 +233,25 @@
                 if (!res.ok) throw new Error(`HTTP ${res.status}`);
                 const data = await res.json();
                 editingFile = path;
-                document.getElementById('editFileName').textContent = path.split('/').pop();
+                const fileName = path.split('/').pop();
+                document.getElementById('editFileName').textContent = fileName;
                 if (data.binary) {
-                    // 二进制文件：显示下载提示
+                    // 二进制文件：尝试渲染图片
                     const ext = path.split('.').pop().toLowerCase();
                     const isImage = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp'].includes(ext);
                     if (isImage) {
-                        document.getElementById('editContent').value = `[图片] ${path.split('/').pop()}\n(base64 data, ${data.size} bytes)`;
+                        const mime = ext === 'svg' ? 'image/svg+xml' : `image/${ext === 'jpg' ? 'jpeg' : ext}`;
+                        document.getElementById('editContent').style.display = 'none';
+                        document.getElementById('imagePreview').src = `data:${mime};base64,${data.content}`;
+                        document.getElementById('imagePreview').style.display = 'block';
                     } else {
-                        document.getElementById('editContent').value = `[二进制文件] ${path.split('/').pop()}\n大小: ${data.size} bytes\n\n该文件类型不支持在线编辑。`;
+                        document.getElementById('editContent').style.display = 'block';
+                        document.getElementById('imagePreview').style.display = 'none';
+                        document.getElementById('editContent').value = `[二进制文件] ${fileName}\n大小: ${data.size} bytes\n\n该文件类型不支持在线编辑。`;
                     }
                 } else {
+                    document.getElementById('editContent').style.display = 'block';
+                    document.getElementById('imagePreview').style.display = 'none';
                     document.getElementById('editContent').value = data.content || '';
                 }
                 document.getElementById('editModal').classList.add('active');
@@ -268,6 +284,9 @@
 
         function closeEditModal() {
             document.getElementById('editModal').classList.remove('active');
+            document.getElementById('editContent').style.display = 'block';
+            document.getElementById('imagePreview').style.display = 'none';
+            document.getElementById('imagePreview').src = '';
         }
 
         // ========== 上传 ==========
