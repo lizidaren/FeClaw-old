@@ -23,6 +23,7 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 from sqlalchemy import func
 import os
+import base64
 
 logger = logging.getLogger(__name__)
 
@@ -472,6 +473,7 @@ class FileContentResponse(PydanticModel):
     path: str
     content: str
     size: int
+    binary: bool = False
 
 
 class FileUpdateRequest(PydanticModel):
@@ -497,6 +499,21 @@ async def get_file(path: str, request: Request, user: User = Depends(get_current
     if content is None:
         from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="File not found")
+
+    # 检测是否为二进制文件
+    import mimetypes
+    mime_type, _ = mimetypes.guess_type(path)
+    is_binary = mime_type and not mime_type.startswith("text/")
+
+    if is_binary:
+        # 二进制文件 → base64 编码返回
+        encoded = base64.b64encode(content).decode('ascii')
+        return FileContentResponse(
+            path=path,
+            content=encoded,
+            size=len(content),
+            binary=True
+        )
 
     return FileContentResponse(
         path=path,
