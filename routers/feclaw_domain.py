@@ -171,12 +171,12 @@ async def get_user_from_jwt(request: Request) -> str:
     """从 JWT 获取用户 ID（支持 Authorization header 和 cookie）"""
     token = _get_token_from_request(request)
     if not token:
-        from fastapi import HTTPException
+        pass  # HTTPException already imported at module level
         raise HTTPException(status_code=401, detail="Missing or invalid Authorization header")
 
     result = TOTPService.verify_jwt(token)
     if not result:
-        from fastapi import HTTPException
+        pass  # HTTPException already imported at module level
         raise HTTPException(status_code=401, detail="Invalid or expired token")
 
     # TOTP JWT 带 agent_hash，只能在对应子域名下使用
@@ -356,7 +356,7 @@ async def verify_totp(request: TOTPVerifyRequest):
     """验证 TOTP 并签发 JWT"""
     result = TOTPService.verify_agent_totp(request.agent_hash, request.code)
     if not result:
-        from fastapi import HTTPException
+        pass  # HTTPException already imported at module level
         raise HTTPException(status_code=401, detail="Invalid or expired TOTP code")
     return TOTPVerifyResponse(**result)
 
@@ -366,7 +366,7 @@ async def generate_totp(request: TOTPVerifyRequest, user=Depends(get_current_use
     """生成当前 TOTP 码和登录链接（含二维码 data URL）"""
     result = TOTPService.generate_for_agent(request.agent_hash)
     if result is None:
-        from fastapi import HTTPException as HE
+        pass  # HTTPException already imported at module level as HE
         raise HE(status_code=404, detail="Agent not found")
     code, secret = result
     from utils.qr import generate_qr_data_url
@@ -386,12 +386,12 @@ async def get_agent_info_api(agent_hash: str, request: Request, user: User = Dep
     # 验证用户有权访问该 Agent
     info = get_agent_info(agent_hash)
     if not info:
-        from fastapi import HTTPException
+        pass  # HTTPException already imported at module level
         raise HTTPException(status_code=404, detail="Agent not found")
 
     # 确保 user_id 匹配
     if str(info["user_id"]) != str(user.id):
-        from fastapi import HTTPException
+        pass  # HTTPException already imported at module level
         raise HTTPException(status_code=403, detail="Access denied")
 
     # 生成 TOTP 二维码（不依赖外部 API）
@@ -611,7 +611,7 @@ async def get_file(path: str, request: Request, user: User = Depends(get_current
     # 读取文件内容
     content = s().get_file_content(full_path)
     if content is None:
-        from fastapi import HTTPException
+        pass  # HTTPException already imported at module level
         raise HTTPException(status_code=404, detail="File not found")
 
     # 检测是否为二进制文件
@@ -647,7 +647,7 @@ async def update_file(path: str, body: FileUpdateRequest, req: Request, user: Us
         raise HTTPException(status_code=403, detail="公共空间为只读，不允许修改")
     agent_hash = extract_hash_from_host(_get_domain(req))
     if not agent_hash:
-        from fastapi import HTTPException
+        pass  # HTTPException already imported at module level
         raise HTTPException(status_code=400, detail="Invalid agent hash from domain")
 
     # 处理 /config/ 虚拟配置目录写入
@@ -702,7 +702,7 @@ async def delete_file(path: str, request: Request, user: User = Depends(get_curr
         raise HTTPException(status_code=403, detail="公共空间为只读，不允许删除")
     agent_hash = extract_hash_from_host(_get_domain(request))
     if not agent_hash:
-        from fastapi import HTTPException
+        pass  # HTTPException already imported at module level
         raise HTTPException(status_code=400, detail="Invalid agent hash from domain")
     # 构建完整路径
     full_path = _vfs_path(agent_hash, path)
@@ -710,7 +710,7 @@ async def delete_file(path: str, request: Request, user: User = Depends(get_curr
     # 删除文件
     success = s().delete_file(full_path)
     if not success:
-        from fastapi import HTTPException
+        pass  # HTTPException already imported at module level
         raise HTTPException(status_code=404, detail="File not found")
 
     return {"status": "deleted", "path": path}
@@ -743,7 +743,7 @@ async def get_signed_url(body: SignedUrlRequest, req: Request, user: User = Depe
     """
     agent_hash = extract_hash_from_host(_get_domain(req))
     if not agent_hash:
-        from fastapi import HTTPException
+        pass  # HTTPException already imported at module level
         raise HTTPException(status_code=400, detail="Invalid agent hash from domain")
 
     # 构建完整路径（agent 工作区路径）
@@ -751,7 +751,7 @@ async def get_signed_url(body: SignedUrlRequest, req: Request, user: User = Depe
 
     # 安全检查：确保路径在用户工作区内
     if ".." in body.path or body.path.startswith("/"):
-        from fastapi import HTTPException
+        pass  # HTTPException already imported at module level
         raise HTTPException(status_code=400, detail="Invalid path")
 
     if body.operation == "upload":
@@ -767,11 +767,11 @@ async def get_signed_url(body: SignedUrlRequest, req: Request, user: User = Depe
         )
         method = "GET"
     else:
-        from fastapi import HTTPException
+        pass  # HTTPException already imported at module level
         raise HTTPException(status_code=400, detail="Invalid operation, must be 'upload' or 'download'")
 
     if not signed_url:
-        from fastapi import HTTPException
+        pass  # HTTPException already imported at module level
         raise HTTPException(status_code=500, detail="Failed to generate signed URL")
 
     # 计算过期时间
@@ -803,14 +803,14 @@ async def get_sts_credential(request: Request, user: User = Depends(get_current_
     """
     agent_hash = extract_hash_from_host(_get_domain(request))
     if not agent_hash:
-        from fastapi import HTTPException
+        pass  # HTTPException already imported at module level
         raise HTTPException(status_code=400, detail="Invalid agent hash from domain")
 
     # 使用 agent 工作区路径前缀
     agent_prefix = f"feclaw/agents/{agent_hash}/"
     result = s().generate_sts_credential(str(user.id), prefix=agent_prefix)
     if not result:
-        from fastapi import HTTPException
+        pass  # HTTPException already imported at module level
         raise HTTPException(status_code=500, detail="Failed to generate STS credential")
 
     return StsCredentialResponse(**result)
@@ -1050,7 +1050,7 @@ async def get_agent_status_api(request: Request, user: User = Depends(get_curren
     """获取 Agent 状态（JWT 鉴权）"""
     agent_hash = extract_hash_from_host(_get_domain(request))
     if not agent_hash:
-        from fastapi import HTTPException
+        pass  # HTTPException already imported at module level
         raise HTTPException(status_code=400, detail="Invalid agent hash")
 
     db = SessionLocal()
@@ -1103,7 +1103,7 @@ async def initialize_agent_api(request: Request, body: InitializeRequest, user: 
     """初始化 Agent（JWT 鉴权）"""
     agent_hash = extract_hash_from_host(_get_domain(request))
     if not agent_hash:
-        from fastapi import HTTPException
+        pass  # HTTPException already imported at module level
         raise HTTPException(status_code=400, detail="Invalid agent hash")
 
     db = SessionLocal()
@@ -1152,7 +1152,7 @@ async def get_settings_api(request: Request, user: User = Depends(get_current_us
     """获取所有配置（JWT 鉴权）"""
     agent_hash = extract_hash_from_host(_get_domain(request))
     if not agent_hash:
-        from fastapi import HTTPException
+        pass  # HTTPException already imported at module level
         raise HTTPException(status_code=400, detail="Invalid agent hash")
 
     # 验证用户所有权
@@ -1200,7 +1200,7 @@ async def update_settings_api(request: Request, body: SettingsUpdateRequest, use
     """更新配置（JWT 鉴权）"""
     agent_hash = extract_hash_from_host(_get_domain(request))
     if not agent_hash:
-        from fastapi import HTTPException
+        pass  # HTTPException already imported at module level
         raise HTTPException(status_code=400, detail="Invalid agent hash")
 
     # 验证用户所有权
@@ -1229,7 +1229,7 @@ async def update_settings_api(request: Request, body: SettingsUpdateRequest, use
     result = service.set_config(body.key, body.value, body.channel)
 
     if result.startswith("Error"):
-        from fastapi import HTTPException
+        pass  # HTTPException already imported at module level
         raise HTTPException(status_code=400, detail=result)
 
     return {"status": "success", "message": result}
