@@ -205,6 +205,9 @@
         if (!jwt) {
             window.location.href = '/login';
         } else {
+            // 首次加载立即用 API 列出文件（不等待 COS SDK 初始化）
+            loadFiles();
+            // 后台异步初始化 COS SDK（首次文件操作前必须就绪）
             initCosClient();
         }
 
@@ -281,145 +284,15 @@
             return await res.json();
         }
 
-        // 使用 COS SDK 直接列出文件 + VFS 虚拟目录
+        // 使用 VFS API（后端代理）列举文件，比 COS SDK 直连快得多
         function loadFiles() {
-            // config/ 虚拟目录走 VFS API
-            if (currentPath === 'config' || currentPath.startsWith('config/')) {
-                fetchVFSDir(currentPath).then(files => {
-                    renderFiles(files);
-                    updateBreadcrumb();
-                }).catch(e => {
-                    document.getElementById('fileList').innerHTML =
-                        '<div class="empty-state"><div class="icon">❌</div><p>加载失败: ' + e.message + '</p></div>';
-                });
-                return;
-            }
-
-            if (!cosClient) {
-                document.getElementById('fileList').innerHTML =
-                    '<div class="empty-state"><div class="icon">⏳</div><p>COS 客户端未初始化</p></div>';
-                return;
-            }
-
-            const prefix = userPrefix + currentPath;
-            const listPrefix = prefix.endsWith('/') ? prefix : prefix + '/';
-
-            cosClient.getBucket({
-                Bucket: bucket,
-                Region: region,
-                Prefix: listPrefix,
-                MaxKeys: 1000
-            }, async function(err, data) {
-                if (err) {
-                    console.error('[File] List failed:', err);
-                    document.getElementById('fileList').innerHTML =
-                        '<div class="empty-state"><div class="icon">❌</div><p>加载失败: ' + err.message + '</p></div>';
-                    return;
-                }
-
-                const objects = data.Contents || [];
-                let files = parseCOSObjects(objects, listPrefix);
-
-                // 根目录添加虚拟目录
-                if (!currentPath) {
-                    // 检查 config/ 是否有配置数据
-                    try {
-                        const configFiles = await fetchVFSDir('config');
-                        if (configFiles.length > 0 && !files.find(f => f.name === 'config')) {
-                            files.push({
-                                name: 'config',
-                                path: 'config',
-                                size: 0,
-                                type: 'dir',
-                                updated_at: ''
-                            });
-                        }
-                    } catch (e) {
-                        // 静默失败，不影响 COS 文件列表
-                    }
-
-                    // 检查 public/（通过 API 是否存在）
-                    try {
-                        const publicFiles = await fetchVFSDir('public');
-                        if (publicFiles.length > 0 && !files.find(f => f.name === 'public')) {
-                            files.push({
-                                name: 'public',
-                                path: 'public',
-                                size: 0,
-                                type: 'dir',
-                                updated_at: ''
-                            });
-                        }
-                    } catch (e) {}
-                }
-
-                // 排序：目录在前，然后按名称排序
-                files.sort((a, b) => {
-                    if (a.type === 'dir' && b.type !== 'dir') return -1;
-                    if (a.type !== 'dir' && b.type === 'dir') return 1;
-                    return a.name.localeCompare(b.name);
-                });
-
+            fetchVFSDir(currentPath).then(files => {
                 renderFiles(files);
                 updateBreadcrumb();
+            }).catch(e => {
+                document.getElementById('fileList').innerHTML =
+                    '<div class="empty-state"><div class="icon">❌</div><p>加载失败: ' + e.message + '</p></div>';
             });
-        }
-
-        // 解析 COS 返回的对象列表
-        function parseCOSObjects(objects, prefix) {
-            const files = [];
-            const seenNames = new Set();
-
-            // 第一遍：提取所有目录名
-            for (const obj of objects) {
-                const key = obj.Key;
-                const relPath = key.substring(prefix.length);
-                if (!relPath) continue;
-
-                if (relPath.includes('/')) {
-                    const dirName = relPath.split('/')[0];
-                    if (dirName && !seenNames.has(dirName) && !dirName.startsWith('.')) {
-                        seenNames.add(dirName);
-                        files.push({
-                            name: dirName,
-                            path: currentPath ? currentPath + '/' + dirName : dirName,
-                            size: 0,
-                            type: 'dir',
-                            updated_at: ''
-                        });
-                    }
-                }
-            }
-
-            // 第二遍：提取文件（跳过隐藏文件和目录标记）
-            for (const obj of objects) {
-                const key = obj.Key;
-                const relPath = key.substring(prefix.length);
-
-                if (!relPath) continue;
-                if (relPath.includes('/')) continue; // 不是直接文件
-                if (relPath.startsWith('.')) continue; // 隐藏文件
-
-                if (!seenNames.has(relPath)) {
-                    seenNames.add(relPath);
-                    files.push({
-                        name: relPath,
-                        path: currentPath ? currentPath + '/' + relPath : relPath,
-                        size: obj.Size || 0,
-                        type: 'file',
-                        updated_at: obj.LastModified || ''
-                    });
-                }
-            }
-
-            // 排序：目录在前，然后按名称排序
-            files.sort((a, b) => {
-                if (a.type === 'dir' && b.type !== 'dir') return -1;
-                if (a.type !== 'dir' && b.type === 'dir') return 1;
-                return a.name.localeCompare(b.name);
-            });
-
-            return files;
         }
 
         function renderFiles(files) {
