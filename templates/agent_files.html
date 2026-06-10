@@ -27,6 +27,8 @@
     <script src="/static/cm-mode-sql.js"></script>
     <script src="/static/cm-mode-shell.js"></script>
     <script src="/static/cm-addon-matchbrackets.js"></script>
+    <!-- Markdown 渲染 -->
+    <script src="/static/marked.min.js"></script>
     <!-- COS SDK (本地托管，避免 unpkg 被墙) -->
     <script src="/static/cos-js-sdk-v5.min.js"></script>
     <style>
@@ -68,19 +70,68 @@
             display: flex; align-items: center;
             padding: 12px 15px;
             border-bottom: 1px solid #eee;
-            cursor: pointer;
             transition: background 0.2s;
         }
         .file-item:hover { background: #f8f8f8; }
-        .file-item .icon { font-size: 20px; margin-right: 12px; }
-        .file-item .name { flex: 1; }
-        .file-item .size { color: #888; margin-right: 15px; font-size: 14px; }
-        .file-item .actions { display: flex; gap: 8px; }
-        .file-item .actions button { padding: 4px 8px; border: none; background: #f0f0f0; border-radius: 4px; cursor: pointer; }
-        .file-item .actions button:hover { background: #e0e0e0; }
-        .file-item .actions button.edit { color: #667eea; }
-        .file-item .actions button.delete { color: #e74c3c; }
-        .file-item .actions button.download { color: #27ae60; }
+        .file-item .icon { font-size: 20px; margin-right: 12px; cursor: default; }
+        .file-item .name { flex: 1; cursor: pointer; color: #333; }
+        .file-item .name:hover { color: #667eea; }
+        .file-item .size { color: #888; margin-right: 8px; font-size: 14px; }
+        .file-item-wrap { display: flex; align-items: center; flex: 1; cursor: pointer; }
+
+        /* 三点按钮 */
+        .three-dot-btn {
+            width: 32px; height: 32px;
+            border: none; background: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 18px; color: #888;
+            display: flex; align-items: center; justify-content: center;
+            position: relative;
+            flex-shrink: 0;
+        }
+        .three-dot-btn:hover { background: #e8e8e8; color: #333; }
+
+        /* 三点菜单面板 */
+        .dot-menu-panel {
+            display: none;
+            position: fixed;
+            z-index: 999;
+            background: #fff;
+            border-radius: 8px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.15), 0 1px 3px rgba(0,0,0,0.1);
+            min-width: 260px;
+            padding: 12px 0;
+            border: 1px solid #e0e0e0;
+        }
+        .dot-menu-panel.active { display: block; }
+        .dot-menu-panel .menu-file-name {
+            padding: 4px 16px 8px;
+            font-size: 14px; font-weight: 600;
+            color: #333;
+            word-break: break-all;
+            border-bottom: 1px solid #eee;
+            margin-bottom: 6px;
+        }
+        .dot-menu-panel .menu-meta {
+            padding: 4px 16px 8px;
+            font-size: 12px; color: #888;
+            border-bottom: 1px solid #eee;
+            margin-bottom: 6px;
+            line-height: 1.6;
+        }
+        .dot-menu-panel .menu-item {
+            display: flex; align-items: center; gap: 8px;
+            padding: 8px 16px;
+            cursor: pointer;
+            font-size: 14px; color: #333;
+            transition: background 0.15s;
+            border: none; background: none; width: 100%; text-align: left;
+        }
+        .dot-menu-panel .menu-item:hover { background: #f5f5f5; }
+        .dot-menu-panel .menu-item.danger { color: #e74c3c; }
+        .dot-menu-panel .menu-item.danger:hover { background: #ffebee; }
+
         .empty-state { text-align: center; padding: 60px 20px; color: #888; }
         .empty-state .icon { font-size: 48px; margin-bottom: 15px; }
         .back-link { display: inline-block; padding: 10px 20px; color: #667eea; text-decoration: none; }
@@ -89,9 +140,25 @@
         .modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 1000; }
         .modal.active { display: flex; align-items: center; justify-content: center; }
         .modal-content { background: #1e1e1e; border-radius: 8px; width: 95vw; height: 90vh; max-width: 1400px; overflow: hidden; display: flex; flex-direction: column; }
-        .modal-header { padding: 12px 20px; border-bottom: 1px solid #333; display: flex; justify-content: space-between; align-items: center; }
-        .modal-header h2 { font-size: 15px; color: #ccc; }
+        .modal-header { padding: 12px 20px; border-bottom: 1px solid #333; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+        .modal-header h2 { font-size: 15px; color: #ccc; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .modal-header .header-actions { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
         .modal-header button { background: none; border: none; font-size: 22px; cursor: pointer; color: #888; }
+        .modal-header button:hover { color: #ccc; }
+
+        /* 模式切换按钮 */
+        .mode-toggle-btn {
+            padding: 4px 12px;
+            border: 1px solid #555;
+            border-radius: 4px;
+            background: #333;
+            color: #ccc;
+            font-size: 13px;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+        .mode-toggle-btn:hover { background: #444; border-color: #777; }
+        .mode-toggle-btn.active { background: #667eea; border-color: #667eea; color: white; }
 
         /* 编辑器容器 */
         .editor-container { flex: 1; display: flex; min-height: 0; overflow: hidden; }
@@ -102,6 +169,56 @@
         .editor-body .CodeMirror-scroll { height: 100% !important; overflow: auto !important; }
         .editor-body .image-preview { display: none; position: absolute; top: 0; left: 0; right: 0; bottom: 0; align-items: center; justify-content: center; overflow: auto; background: #2d2d2d; }
         .editor-body .image-preview img { max-width: 100%; max-height: 100%; object-fit: contain; }
+
+        /* 预览面板 (Markdown 渲染 / 媒体预览 / 不支持) */
+        .preview-pane {
+            display: none;
+            position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+            overflow: auto;
+            background: #fff;
+            color: #333;
+            padding: 30px 40px;
+            font-size: 15px; line-height: 1.8;
+        }
+        .preview-pane.active { display: block; }
+        .preview-pane h1, .preview-pane h2, .preview-pane h3 { margin-top: 24px; margin-bottom: 12px; color: #1a1a1a; }
+        .preview-pane h1 { font-size: 1.8em; border-bottom: 1px solid #eee; padding-bottom: 8px; }
+        .preview-pane h2 { font-size: 1.4em; border-bottom: 1px solid #f0f0f0; padding-bottom: 6px; }
+        .preview-pane p { margin-bottom: 12px; }
+        .preview-pane code { background: #f5f5f5; padding: 2px 6px; border-radius: 3px; font-size: 0.9em; }
+        .preview-pane pre { background: #f5f5f5; padding: 16px; border-radius: 6px; overflow-x: auto; margin-bottom: 16px; }
+        .preview-pane pre code { background: none; padding: 0; }
+        .preview-pane blockquote { border-left: 4px solid #667eea; padding: 8px 16px; margin: 12px 0; color: #555; background: #f9f9f9; }
+        .preview-pane table { border-collapse: collapse; width: 100%; margin-bottom: 16px; }
+        .preview-pane th, .preview-pane td { border: 1px solid #ddd; padding: 8px 12px; text-align: left; }
+        .preview-pane th { background: #f5f5f5; font-weight: 600; }
+        .preview-pane img { max-width: 100%; }
+        .preview-pane a { color: #667eea; }
+
+        /* 媒体预览 (video/audio) */
+        .media-preview {
+            display: none;
+            position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+            align-items: center; justify-content: center;
+            background: #000;
+        }
+        .media-preview.active { display: flex; }
+        .media-preview video { max-width: 100%; max-height: 100%; outline: none; }
+        .media-preview audio { width: 80%; max-width: 500px; outline: none; }
+
+        /* 不支持预览 */
+        .unsupported-preview {
+            display: none;
+            position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+            align-items: center; justify-content: center;
+            background: #1e1e1e;
+            color: #888;
+            font-size: 16px;
+        }
+        .unsupported-preview.active { display: flex; }
+        .unsupported-preview .msg { text-align: center; }
+        .unsupported-preview .msg .big { font-size: 48px; margin-bottom: 12px; }
+
         /* CodeMirror 暗色主题（VS Code 风格） */
         .CodeMirror { background: #1e1e1e; color: #d4d4d4; }
         .CodeMirror-gutters { background: #252526; border-right: 1px solid #333; }
@@ -137,6 +254,7 @@
         /* 移动端适配 */
         @media (max-width: 768px) {
             .editor-container { flex-direction: column; }
+            .preview-pane { padding: 16px 20px; }
         }
     </style>
 </head>
@@ -163,19 +281,39 @@
         <div class="empty-state"><div class="icon">⏳</div><p>加载中...</p></div>
     </div>
 
-    <!-- 编辑弹窗 (CodeMirror) -->
+    <!-- 三点菜单浮层 -->
+    <div class="dot-menu-panel" id="dotMenuPanel">
+        <div class="menu-file-name" id="dotMenuFileName"></div>
+        <div class="menu-meta" id="dotMenuMeta"></div>
+        <button class="menu-item" id="dotMenuDownload">
+            <span>📥</span> 下载
+        </button>
+        <button class="menu-item danger" id="dotMenuDelete">
+            <span>🗑️</span> 删除
+        </button>
+    </div>
+
+    <!-- 编辑弹窗 -->
     <div class="modal" id="editModal">
         <div class="modal-content">
             <div class="modal-header">
                 <h2 id="editFileName">编辑文件</h2>
-                <button onclick="closeModal()">&times;</button>
+                <div class="header-actions">
+                    <button class="mode-toggle-btn" id="modeToggleBtn" style="display:none" onclick="togglePreviewMode()">编辑</button>
+                    <button onclick="closeModal()">&times;</button>
+                </div>
             </div>
             <div class="editor-container">
                 <div class="editor-pane">
-                    <div class="editor-pane-header">📝 编辑器（带语法高亮）</div>
+                    <div class="editor-pane-header" id="editorPaneHeader">📝 编辑器（带语法高亮）</div>
                     <div class="editor-body">
                         <textarea id="editorContainer" placeholder="文件内容..."></textarea>
                         <div class="image-preview" id="imagePreview"><img id="imagePreviewImg" src="" alt="preview"></div>
+                        <div class="preview-pane" id="markdownPreview"></div>
+                        <div class="media-preview" id="mediaPreview"></div>
+                        <div class="unsupported-preview" id="unsupportedPreview">
+                            <div class="msg"><div class="big">📄</div><p>不支持预览此文件类型</p></div>
+                        </div>
                     </div>
                     <div id="configEditor" style="display:none;padding:15px;overflow:auto;flex:1;flex-direction:column">
                         <div id="configKeyDisplay" style="background:#f8f9fa;padding:12px;border-radius:6px;margin-bottom:8px;font-family:monospace;font-size:13px;color:#666;word-break:break-all"></div>
@@ -189,9 +327,9 @@
                     </div>
                 </div>
             </div>
-            <div class="modal-actions">
+            <div class="modal-actions" id="modalActions">
                 <button class="cancel" onclick="closeModal()">取消</button>
-                <button class="save" onclick="saveFile()">保存</button>
+                <button class="save" onclick="saveFile()" id="btnSave">保存</button>
             </div>
         </div>
     </div>
@@ -206,6 +344,9 @@
         let bucket = '';
         let region = '';
         let userPrefix = '';
+        let currentMode = 'edit';  // 'edit' | 'preview'
+        let currentFileType = 'text';  // 'text' | 'markdown' | 'image' | 'video' | 'audio' | 'binary'
+        let fileListCache = [];  // 缓存当前文件列表，供三点菜单使用
 
         // 转义路径中的特殊字符，防止 XSS
         function escapeJsStr(s) {
@@ -226,7 +367,8 @@
             initCosClient();
         }
 
-        // 初始化 COS 客户端（获取 STS 凭证）
+        // --- COS 客户端 ---
+
         async function initCosClient() {
             try {
                 const res = await fetch('/api/file/sts-credential', {
@@ -244,7 +386,6 @@
                 region = data.region;
                 userPrefix = data.prefix;
 
-                // 创建 COS SDK 客户端
                 cosClient = new COS({
                     SecretId: stsCredential.secret_id,
                     SecretKey: stsCredential.secret_key,
@@ -266,7 +407,8 @@
             window.location.href = '/login';
         }
 
-        // VFS API 获取 config 目录列表
+        // --- VFS API ---
+
         async function fetchVFSDir(path) {
             const res = await fetch('/api/files?path=' + encodeURIComponent(path), {
                 headers: { 'Authorization': 'Bearer ' + jwt }
@@ -276,7 +418,6 @@
             return data.files || [];
         }
 
-        // VFS API 读取 config 文件内容
         async function fetchVFSFile(path) {
             const res = await fetch('/api/file?path=' + encodeURIComponent(path), {
                 headers: { 'Authorization': 'Bearer ' + jwt }
@@ -285,7 +426,6 @@
             return await res.json();
         }
 
-        // VFS API 写入 config 文件
         async function saveVFSFile(path, content) {
             const res = await fetch('/api/file?path=' + encodeURIComponent(path), {
                 method: 'PUT',
@@ -299,9 +439,11 @@
             return await res.json();
         }
 
-        // 使用 VFS API（后端代理）列举文件，比 COS SDK 直连快得多
+        // --- 文件列表 ---
+
         function loadFiles() {
             fetchVFSDir(currentPath).then(files => {
+                fileListCache = files;
                 renderFiles(files);
                 updateBreadcrumb();
             }).catch(e => {
@@ -320,18 +462,25 @@
             list.innerHTML = files.map(f => {
                 const safePath = escapeJsStr(f.path);
                 const safeName = escapeJsStr(f.name);
-                return `
-                <div class="file-item" onclick="${f.type === 'dir' ? `navigate('${safePath}')` : `openFile('${safePath}')`}">
-                    <span class="icon">${f.type === 'dir' ? '📁' : '📄'}</span>
-                    <span class="name">${f.name}</span>
+                if (f.type === 'dir') {
+                    return `
+                <div class="file-item" onclick="navigate('${safePath}')" style="cursor:pointer">
+                    <span class="icon">📁</span>
+                    <span class="name">${safeName}</span>
                     <span class="size">${formatSize(f.size)}</span>
-                    <div class="actions" onclick="event.stopPropagation()">
-                        ${f.type !== 'dir' ? `<button class="download" onclick="downloadFile('${safePath}')">📥</button>` : ''}
-                        ${f.type !== 'dir' ? `<button class="edit" onclick="openFile('${safePath}')">✏️</button>` : ''}
-                        <button class="delete" onclick="deleteFile('${safePath}', '${safeName}')">🗑️</button>
+                </div>`;
+                }
+                // 文件：名称可点击 + 三点按钮
+                return `
+                <div class="file-item">
+                    <span class="icon">📄</span>
+                    <div class="file-item-wrap" onclick="openFile('${safePath}')">
+                        <span class="name">${safeName}</span>
                     </div>
-                </div>
-            `}).join('');
+                    <span class="size">${formatSize(f.size)}</span>
+                    <button class="three-dot-btn" onclick="event.stopPropagation();toggleDotMenu(event, '${safePath}')" title="更多操作">⋯</button>
+                </div>`;
+            }).join('');
         }
 
         function formatSize(bytes) {
@@ -342,7 +491,19 @@
             return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
         }
 
-        // 判断当前路径是否只读（public、config）
+        function formatTime(isoStr) {
+            if (!isoStr) return '-';
+            try {
+                const d = new Date(isoStr);
+                if (isNaN(d.getTime())) return isoStr;
+                const pad = n => String(n).padStart(2, '0');
+                return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
+                    + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+            } catch (e) {
+                return isoStr;
+            }
+        }
+
         function isReadonlyPath() {
             if (!currentPath) return false;
             return currentPath === 'public' || currentPath.startsWith('public/')
@@ -350,7 +511,6 @@
         }
 
         function updateBreadcrumb() {
-            // 更新工具栏：public → 🔒 只读，config → 🛠️ 配置链接
             const isPublic = currentPath === 'public' || currentPath.startsWith('public/');
             const isConfig = currentPath === 'config' || currentPath.startsWith('config/');
             const readonly = isPublic || isConfig;
@@ -379,30 +539,129 @@
             loadFiles();
         }
 
-        // CodeMirror 编辑器初始化（延迟初始化，只在首次使用后触发）
-        function initEditor(content, mode) {
-            const textarea = document.getElementById('editorContainer');
-            if (editor) {
-                editor.setValue(content || '');
-                if (mode) editor.setOption('mode', mode);
-                editor.refresh();
+        // --- 三点菜单 ---
+
+        let dotMenuTargetPath = null;
+
+        function toggleDotMenu(event, escapedPath) {
+            // escapedPath 已经过 escapeJsStr 处理，直接作为 JS 字符串使用
+            dotMenuTargetPath = escapedPath;
+            const panel = document.getElementById('dotMenuPanel');
+
+            if (panel.classList.contains('active') && dotMenuTargetPath === escapedPath) {
+                closeDotMenu();
                 return;
             }
-            // fromTextArea 忽略 value 选项，必须在调用前设置 textarea.value
-            textarea.value = content || '';
-            editor = CodeMirror.fromTextArea(textarea, {
-                mode: mode || null,
-                theme: 'default',
-                indentUnit: 4,
-                tabSize: 4,
-                lineNumbers: true,
-                matchBrackets: true,
-                lineWrapping: false,
-                extraKeys: {
-                    "Esc": function() { closeModal(); }
+
+            // 从缓存中找到文件信息
+            const fileInfo = fileListCache.find(f => escapeJsStr(f.path) === escapedPath);
+            if (!fileInfo) return;
+
+            document.getElementById('dotMenuFileName').textContent = '📄 ' + fileInfo.name;
+            document.getElementById('dotMenuMeta').innerHTML =
+                '修改时间: ' + formatTime(fileInfo.updated_at) + '<br>' +
+                '文件大小: ' + formatSize(fileInfo.size);
+
+            // 定位面板
+            const btn = event.currentTarget;
+            const rect = btn.getBoundingClientRect();
+            const panelWidth = 260;
+            let left = rect.right - panelWidth;
+            if (left < 8) left = 8;
+            let top = rect.bottom + 4;
+            // 避免超出视口底部
+            if (top + 200 > window.innerHeight) {
+                top = rect.top - 210;
+            }
+
+            panel.style.left = left + 'px';
+            panel.style.top = top + 'px';
+            panel.classList.add('active');
+        }
+
+        function closeDotMenu() {
+            document.getElementById('dotMenuPanel').classList.remove('active');
+            dotMenuTargetPath = null;
+        }
+
+        document.addEventListener('click', function(e) {
+            const panel = document.getElementById('dotMenuPanel');
+            if (!panel.classList.contains('active')) return;
+            if (!panel.contains(e.target) && !e.target.closest('.three-dot-btn')) {
+                closeDotMenu();
+            }
+        });
+
+        document.addEventListener('keydown', function(e) {
+            if (e.key === 'Escape') closeDotMenu();
+        });
+
+        // 下载（从三点菜单触发）
+        document.getElementById('dotMenuDownload').addEventListener('click', function() {
+            if (dotMenuTargetPath) downloadFile(dotMenuTargetPath);
+            closeDotMenu();
+        });
+
+        // 删除（从三点菜单触发）
+        document.getElementById('dotMenuDelete').addEventListener('click', function() {
+            if (!dotMenuTargetPath) return;
+            const fileInfo = fileListCache.find(f => escapeJsStr(f.path) === dotMenuTargetPath);
+            const name = fileInfo ? fileInfo.name : dotMenuTargetPath;
+            if (confirm('确定要删除 "' + name + '" 吗？')) {
+                deleteFileByPath(dotMenuTargetPath);
+            }
+            closeDotMenu();
+        });
+
+        function deleteFileByPath(path) {
+            const name = path.split('/').pop();
+
+            // 只读目录拦截
+            if (path === 'public' || path.startsWith('public/') || path === 'config' || path.startsWith('config/')) {
+                alert('只读目录不允许删除');
+                return;
+            }
+
+            // config/ 虚拟目录走 VFS API
+            if (path === 'config' || path.startsWith('config/')) {
+                fetch('/api/file?path=' + encodeURIComponent(path), {
+                    method: 'DELETE',
+                    headers: { 'Authorization': 'Bearer ' + jwt }
+                }).then(res => {
+                    if (res.ok) {
+                        loadFiles();
+                    } else {
+                        res.json().then(err => alert('删除失败: ' + (err.detail || 'HTTP ' + res.status)));
+                    }
+                }).catch(e => {
+                    alert('删除失败: ' + e.message);
+                });
+                return;
+            }
+
+            const key = userPrefix + path;
+            cosClient.deleteObject({
+                Bucket: bucket,
+                Region: region,
+                Key: key
+            }, function(err, data) {
+                if (err) {
+                    alert('删除失败: ' + err.message);
+                } else {
+                    loadFiles();
                 }
             });
-            editor.refresh();
+        }
+
+        // --- 文件类型检测 ---
+
+        function getFileCategory(path) {
+            const ext = path.split('.').pop().toLowerCase();
+            if (['md', 'markdown'].includes(ext)) return 'markdown';
+            if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico'].includes(ext)) return 'image';
+            if (['mp4', 'webm', 'ogg', 'mov'].includes(ext)) return 'video';
+            if (['mp3', 'wav', 'flac', 'm4a'].includes(ext)) return 'audio';
+            return 'text';
         }
 
         function detectCodeMirrorMode(path) {
@@ -433,91 +692,48 @@
             return modeMap[ext] || null;
         }
 
-        // 使用签名 URL 或 VFS API 读取文件内容
+        function isBinaryContent(text) {
+            // 检查字符串是否包含 null 字节（二进制特征）
+            return text.indexOf('\0') !== -1;
+        }
+
+        // --- 隐藏所有预览/编辑区域 ---
+        function hideAllPanes() {
+            document.getElementById('editorContainer').style.display = 'none';
+            document.getElementById('imagePreview').style.display = 'none';
+            document.getElementById('markdownPreview').classList.remove('active');
+            document.getElementById('mediaPreview').classList.remove('active');
+            document.getElementById('mediaPreview').innerHTML = '';
+            document.getElementById('unsupportedPreview').classList.remove('active');
+            document.getElementById('modeToggleBtn').style.display = 'none';
+            document.getElementById('modalActions').style.display = 'flex';
+            document.getElementById('btnSave').style.display = '';
+            document.getElementById('editorPaneHeader').style.display = '';
+        }
+
+        // --- 打开文件（按类型分发）---
+
         async function openFile(path) {
             editingFile = path;
             document.getElementById('editFileName').textContent = path;
             document.getElementById('editModal').classList.add('active');
 
+            const category = getFileCategory(path);
+            currentFileType = category;
+            currentMode = (category === 'markdown') ? 'preview' : 'edit';
+
+            // 隐藏 config 编辑器
+            document.getElementById('configEditor').style.display = 'none';
+            hideAllPanes();
+
+            // config/ 虚拟目录走独立配置编辑器（不使用 CodeMirror）
+            if (path === 'config' || path.startsWith('config/')) {
+                openConfigFile(path);
+                return;
+            }
+
+            // 获取签名下载 URL
             try {
-                // config/ 虚拟目录走独立配置编辑器（不使用 CodeMirror）
-                if (path === 'config' || path.startsWith('config/')) {
-                    const data = await fetchVFSFile(path);
-                    if (editor) { editor.getTextArea().style.display = 'block'; editor.toTextArea(); editor = null; }
-                    document.getElementById('editorContainer').style.display = 'none';
-                    document.getElementById('configEditor').style.display = 'flex';
-                    document.getElementById('configKeyDisplay').textContent = '📋 ' + path;
-                    document.getElementById('configMeta').textContent = '大小: ' + data.size + ' bytes';
-
-                    // 智能类型推断与输入控件
-                    const rawVal = data.content || '';
-                    const keyName = path.split('/').pop();
-                    const descEl = document.getElementById('configDesc');
-                    const widgetEl = document.getElementById('configTypeWidget');
-                    const textareaEl = document.getElementById('configValueEdit');
-
-                    // 尝试推断类型
-                    const lower = rawVal.trim().toLowerCase();
-                    let type = 'text';
-                    if (lower === 'true' || lower === 'false') type = 'bool';
-                    else if (/^\d+(\.\d+)?$/.test(rawVal.trim())) type = 'number';
-                    else if (rawVal.trim().startsWith('{') || rawVal.trim().startsWith('[')) type = 'json';
-                    else if (rawVal.length > 500) type = 'longtext';
-
-                    // 显示描述（用 key 名生成友好描述，特殊 key 加标记）
-                    const reservedKeys = ['heartbeat.interval', 'tools'];
-                    const isReserved = reservedKeys.includes(keyName);
-                    const friendlyName = keyName.replace(/[-_.]/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
-                    descEl.textContent = isReserved
-                        ? '🔮 ' + friendlyName + ' — 未来预留配置，修改暂时不会生效'
-                        : '💡 ' + friendlyName;
-                    descEl.style.display = 'block';
-
-                    // 根据类型显示不同输入控件
-                    if (type === 'bool') {
-                        textareaEl.style.display = 'none';
-                        widgetEl.style.display = 'block';
-                        const isOn = lower === 'true';
-                        widgetEl.innerHTML = '<label style="display:flex;align-items:center;gap:10px;cursor:pointer;padding:8px 12px;background:#f0f0f0;border-radius:8px;font-size:14px">' +
-                            '<input type="checkbox" ' + (isOn ? 'checked' : '') + ' id="configBoolToggle" style="width:20px;height:20px;accent-color:#667eea">' +
-                            '<span>' + (isOn ? '✅ 已启用' : '⛔ 已禁用') + '</span>' +
-                            '</label>';
-                    } else if (type === 'number') {
-                        textareaEl.style.display = 'none';
-                        widgetEl.style.display = 'block';
-                        widgetEl.innerHTML = '<input type="number" value="' + rawVal.trim() + '" id="configNumberInput" ' +
-                            'style="width:200px;padding:10px 12px;border:1px solid #ddd;border-radius:6px;font-size:14px">';
-                    } else if (type === 'json') {
-                        textareaEl.style.display = 'block';
-                        textareaEl.value = JSON.stringify(JSON.parse(rawVal), null, 2) || rawVal;
-                        textareaEl.style.minHeight = '200px';
-                        widgetEl.style.display = 'none';
-                    } else if (type === 'longtext') {
-                        textareaEl.style.display = 'block';
-                        textareaEl.value = rawVal;
-                        textareaEl.style.minHeight = '300px';
-                        widgetEl.style.display = 'none';
-                    } else {
-                        textareaEl.style.display = 'block';
-                        textareaEl.value = rawVal;
-                        textareaEl.style.minHeight = '80px';
-                        widgetEl.style.display = 'none';
-                    }
-                    return;
-                }
-
-                // 否则用 COS 签名 URL
-                if (editor) { editor.getTextArea().style.display = 'block'; editor.toTextArea(); editor = null; }
-                document.getElementById('configEditor').style.display = 'none';
-                const imagePreview = document.getElementById('imagePreview');
-                const editorContainer = document.getElementById('editorContainer');
-                editorContainer.style.display = 'block';
-                imagePreview.style.display = 'none';
-
-                // 检查是否为图片文件
-                const isImage = /\.(png|jpe?g|gif|webp|bmp|svg|ico)$/i.test(path);
-
-                // 获取签名下载 URL
                 const res = await fetch('/api/file/signed-url', {
                     method: 'POST',
                     headers: {
@@ -527,32 +743,240 @@
                     body: JSON.stringify({ path: path, operation: 'download' })
                 });
 
-                if (res.ok) {
-                    const data = await res.json();
-                    if (isImage) {
-                        // 图片文件：直接显示
-                        editorContainer.style.display = 'none';
-                        imagePreview.style.display = 'flex';
-                        document.getElementById('imagePreviewImg').src = data.url;
-                    } else {
-                        const contentRes = await fetch(data.url);
-                        if (contentRes.ok) {
-                            const content = await contentRes.text();
-                            initEditor(content || '', detectCodeMirrorMode(path));
-                        } else {
-                            initEditor('', null);
-                            alert('文件不存在或无法读取');
-                        }
-                    }
-                } else {
-                    initEditor('', null);
+                if (!res.ok) {
                     alert('获取签名 URL 失败');
+                    return;
+                }
+
+                const data = await res.json();
+
+                switch (category) {
+                    case 'image':
+                        showImagePreview(data.url);
+                        break;
+                    case 'video':
+                        showMediaPreview('video', data.url);
+                        break;
+                    case 'audio':
+                        showMediaPreview('audio', data.url);
+                        break;
+                    case 'markdown':
+                        await openMarkdownFile(data.url, path);
+                        break;
+                    default:
+                        await openTextFile(data.url, path);
+                        break;
                 }
             } catch (e) {
-                initEditor('', null);
                 alert('加载失败: ' + e.message);
             }
         }
+
+        function showImagePreview(url) {
+            hideAllPanes();
+            document.getElementById('imagePreview').style.display = 'flex';
+            document.getElementById('imagePreviewImg').src = url;
+            document.getElementById('modalActions').style.display = 'none';
+        }
+
+        function showMediaPreview(type, url) {
+            hideAllPanes();
+            const container = document.getElementById('mediaPreview');
+            container.innerHTML = type === 'video'
+                ? '<video controls autoplay src="' + url + '"></video>'
+                : '<audio controls autoplay src="' + url + '"></audio>';
+            container.classList.add('active');
+            document.getElementById('modalActions').style.display = 'none';
+        }
+
+        async function openMarkdownFile(url, path) {
+            try {
+                const contentRes = await fetch(url);
+                if (!contentRes.ok) throw new Error('HTTP ' + contentRes.status);
+                const content = await contentRes.text();
+
+                // 同时初始化 CodeMirror（编辑模式备用）
+                initEditor(content, 'markdown');
+
+                // 显示预览
+                showMarkdownPreview(content);
+            } catch (e) {
+                alert('加载 Markdown 失败: ' + e.message);
+            }
+        }
+
+        function showMarkdownPreview(mdContent) {
+            hideAllPanes();
+            document.getElementById('editorContainer').style.display = 'none';
+            document.getElementById('markdownPreview').innerHTML = marked.parse(mdContent);
+            document.getElementById('markdownPreview').classList.add('active');
+            document.getElementById('editorPaneHeader').style.display = 'none';
+
+            // 显示模式切换按钮
+            const toggleBtn = document.getElementById('modeToggleBtn');
+            toggleBtn.style.display = '';
+            toggleBtn.textContent = '编辑';
+            toggleBtn.classList.add('active');
+
+            document.getElementById('modalActions').style.display = 'none';
+            currentMode = 'preview';
+        }
+
+        async function openTextFile(url, path) {
+            try {
+                const contentRes = await fetch(url);
+                if (!contentRes.ok) throw new Error('HTTP ' + contentRes.status);
+                const content = await contentRes.text();
+
+                // 检查是否为二进制内容
+                if (isBinaryContent(content)) {
+                    showUnsupportedPreview();
+                    return;
+                }
+
+                showCodeEditor(content, path);
+            } catch (e) {
+                alert('加载文件失败: ' + e.message);
+            }
+        }
+
+        function showUnsupportedPreview() {
+            hideAllPanes();
+            document.getElementById('unsupportedPreview').classList.add('active');
+            document.getElementById('modalActions').style.display = 'none';
+        }
+
+        function showCodeEditor(content, path) {
+            hideAllPanes();
+            document.getElementById('editorContainer').style.display = 'block';
+            document.getElementById('editorPaneHeader').style.display = '';
+            document.getElementById('modalActions').style.display = 'flex';
+            document.getElementById('btnSave').style.display = '';
+            document.getElementById('modeToggleBtn').style.display = 'none';
+            initEditor(content || '', detectCodeMirrorMode(path));
+            currentMode = 'edit';
+        }
+
+        // --- 预览/编辑切换（Markdown）---
+
+        function togglePreviewMode() {
+            if (currentMode === 'preview') {
+                // 切换到编辑模式
+                hideAllPanes();
+                document.getElementById('editorContainer').style.display = 'block';
+                document.getElementById('editorPaneHeader').style.display = '';
+                document.getElementById('modalActions').style.display = 'flex';
+                document.getElementById('btnSave').style.display = '';
+                document.getElementById('modeToggleBtn').style.display = '';
+                document.getElementById('modeToggleBtn').textContent = '预览';
+                document.getElementById('modeToggleBtn').classList.remove('active');
+                if (editor) editor.refresh();
+                currentMode = 'edit';
+            } else {
+                // 切换到预览模式
+                const mdContent = editor ? editor.getValue() : '';
+                showMarkdownPreview(mdContent);
+            }
+        }
+
+        // --- Config 文件编辑（特殊处理）---
+
+        async function openConfigFile(path) {
+            hideAllPanes();
+            if (editor) { editor.getTextArea().style.display = 'block'; editor.toTextArea(); editor = null; }
+            document.getElementById('editorContainer').style.display = 'none';
+            document.getElementById('configEditor').style.display = 'flex';
+            document.getElementById('modeToggleBtn').style.display = 'none';
+            document.getElementById('modalActions').style.display = 'flex';
+            document.getElementById('btnSave').style.display = '';
+
+            try {
+                const data = await fetchVFSFile(path);
+                document.getElementById('configKeyDisplay').textContent = '📋 ' + path;
+                document.getElementById('configMeta').textContent = '大小: ' + data.size + ' bytes';
+
+                const rawVal = data.content || '';
+                const keyName = path.split('/').pop();
+                const descEl = document.getElementById('configDesc');
+                const widgetEl = document.getElementById('configTypeWidget');
+                const textareaEl = document.getElementById('configValueEdit');
+
+                const lower = rawVal.trim().toLowerCase();
+                let type = 'text';
+                if (lower === 'true' || lower === 'false') type = 'bool';
+                else if (/^\d+(\.\d+)?$/.test(rawVal.trim())) type = 'number';
+                else if (rawVal.trim().startsWith('{') || rawVal.trim().startsWith('[')) type = 'json';
+                else if (rawVal.length > 500) type = 'longtext';
+
+                const reservedKeys = ['heartbeat.interval', 'tools'];
+                const isReserved = reservedKeys.includes(keyName);
+                const friendlyName = keyName.replace(/[-_.]/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+                descEl.textContent = isReserved
+                    ? '🔮 ' + friendlyName + ' — 未来预留配置，修改暂时不会生效'
+                    : '💡 ' + friendlyName;
+                descEl.style.display = 'block';
+
+                if (type === 'bool') {
+                    textareaEl.style.display = 'none';
+                    widgetEl.style.display = 'block';
+                    const isOn = lower === 'true';
+                    widgetEl.innerHTML = '<label style="display:flex;align-items:center;gap:10px;cursor:pointer;padding:8px 12px;background:#f0f0f0;border-radius:8px;font-size:14px">' +
+                        '<input type="checkbox" ' + (isOn ? 'checked' : '') + ' id="configBoolToggle" style="width:20px;height:20px;accent-color:#667eea">' +
+                        '<span>' + (isOn ? '✅ 已启用' : '⛔ 已禁用') + '</span>' +
+                        '</label>';
+                } else if (type === 'number') {
+                    textareaEl.style.display = 'none';
+                    widgetEl.style.display = 'block';
+                    widgetEl.innerHTML = '<input type="number" value="' + rawVal.trim() + '" id="configNumberInput" ' +
+                        'style="width:200px;padding:10px 12px;border:1px solid #ddd;border-radius:6px;font-size:14px">';
+                } else if (type === 'json') {
+                    textareaEl.style.display = 'block';
+                    textareaEl.value = JSON.stringify(JSON.parse(rawVal), null, 2) || rawVal;
+                    textareaEl.style.minHeight = '200px';
+                    widgetEl.style.display = 'none';
+                } else if (type === 'longtext') {
+                    textareaEl.style.display = 'block';
+                    textareaEl.value = rawVal;
+                    textareaEl.style.minHeight = '300px';
+                    widgetEl.style.display = 'none';
+                } else {
+                    textareaEl.style.display = 'block';
+                    textareaEl.value = rawVal;
+                    textareaEl.style.minHeight = '80px';
+                    widgetEl.style.display = 'none';
+                }
+            } catch (e) {
+                alert('加载配置失败: ' + e.message);
+            }
+        }
+
+        // --- CodeMirror 初始化 ---
+
+        function initEditor(content, mode) {
+            const textarea = document.getElementById('editorContainer');
+            if (editor) {
+                editor.setValue(content || '');
+                if (mode) editor.setOption('mode', mode);
+                editor.refresh();
+                return;
+            }
+            textarea.value = content || '';
+            editor = CodeMirror.fromTextArea(textarea, {
+                mode: mode || null,
+                theme: 'default',
+                indentUnit: 4,
+                tabSize: 4,
+                lineNumbers: true,
+                matchBrackets: true,
+                lineWrapping: false,
+                extraKeys: {
+                    "Esc": function() { closeModal(); }
+                }
+            });
+            editor.refresh();
+        }
+
+        // --- 关闭弹窗 ---
 
         function closeModal() {
             document.getElementById('editModal').classList.remove('active');
@@ -561,10 +985,22 @@
             document.getElementById('configEditor').style.display = 'none';
             document.getElementById('configDesc').style.display = 'none';
             document.getElementById('configValueEdit').style.display = 'block';
+            document.getElementById('imagePreview').style.display = 'none';
+            document.getElementById('markdownPreview').classList.remove('active');
+            document.getElementById('mediaPreview').classList.remove('active');
+            document.getElementById('mediaPreview').innerHTML = '';
+            document.getElementById('unsupportedPreview').classList.remove('active');
+            document.getElementById('modeToggleBtn').style.display = 'none';
+            document.getElementById('modalActions').style.display = 'flex';
+            document.getElementById('btnSave').style.display = '';
+            document.getElementById('editorPaneHeader').style.display = '';
             editingFile = null;
+            currentMode = 'edit';
+            currentFileType = 'text';
         }
 
-        // 保存文件（config/ 走 VFS API，其他用 COS 签名 URL）
+        // --- 保存文件 ---
+
         async function saveFile() {
             if (!editingFile) return;
 
@@ -591,7 +1027,6 @@
                 return;
             }
 
-            // config 编辑器读取 CodeMirror 或 VFS API
             let content;
             if (editor) {
                 content = editor.getValue();
@@ -611,7 +1046,6 @@
 
                 if (res.ok) {
                     const data = await res.json();
-                    // 直接 PUT 到签名 URL
                     const uploadRes = await fetch(data.url, {
                         method: 'PUT',
                         headers: { 'Content-Type': 'text/plain; charset=utf-8' },
@@ -634,6 +1068,8 @@
             }
         }
 
+        // --- 新建文件 ---
+
         function newFile() {
             const name = prompt('请输入文件名:');
             if (!name) return;
@@ -650,11 +1086,19 @@
             if (editor) { editor.getTextArea().style.display = 'block'; editor.toTextArea(); editor = null; }
             document.getElementById('configEditor').style.display = 'none';
             document.getElementById('editorContainer').style.display = 'block';
+            document.getElementById('modeToggleBtn').style.display = 'none';
+            document.getElementById('modalActions').style.display = 'flex';
+            document.getElementById('btnSave').style.display = '';
+            document.getElementById('editorPaneHeader').style.display = '';
+            hideAllPanes();
             const mode = detectCodeMirrorMode(path);
             initEditor('', mode);
+            currentMode = 'edit';
+            currentFileType = 'text';
         }
 
-        // 上传文件（使用签名 URL）
+        // --- 上传文件 ---
+
         function uploadFile() {
             if (isReadonlyPath()) {
                 alert('只读目录不允许上传文件');
@@ -680,7 +1124,6 @@
             progressEl.textContent = '⏳ 正在上传 ' + file.name + '...';
 
             try {
-                // 获取签名上传 URL
                 const res = await fetch('/api/file/signed-url', {
                     method: 'POST',
                     headers: {
@@ -692,7 +1135,6 @@
 
                 if (res.ok) {
                     const data = await res.json();
-                    // 直接 PUT 到签名 URL
                     const uploadRes = await fetch(data.url, {
                         method: 'PUT',
                         headers: { 'Content-Type': file.type || 'application/octet-stream' },
@@ -719,7 +1161,8 @@
             setTimeout(() => progressEl.style.display = 'none', 3000);
         }
 
-        // 下载文件（使用签名 URL）
+        // --- 下载文件 ---
+
         async function downloadFile(path) {
             try {
                 const res = await fetch('/api/file/signed-url', {
@@ -733,7 +1176,6 @@
 
                 if (res.ok) {
                     const data = await res.json();
-                    // 创建下载链接
                     const a = document.createElement('a');
                     a.href = data.url;
                     a.download = path.split('/').pop();
@@ -749,50 +1191,11 @@
             }
         }
 
-        // 删除文件（config/ 走 VFS API，其他用 COS SDK）
+        // --- 删除文件（兼容旧接口）---
+
         async function deleteFile(path, name) {
             if (!confirm('确定要删除 "' + name + '" 吗？')) return;
-
-            // 只读目录拦截
-            if (path === 'public' || path.startsWith('public/') || path === 'config' || path.startsWith('config/')) {
-                alert('只读目录不允许删除');
-                return;
-            }
-
-            // config/ 虚拟目录走 VFS API
-            if (path === 'config' || path.startsWith('config/')) {
-                try {
-                    const res = await fetch('/api/file?path=' + encodeURIComponent(path), {
-                        method: 'DELETE',
-                        headers: { 'Authorization': 'Bearer ' + jwt }
-                    });
-                    if (res.ok) {
-                        alert('删除成功');
-                        loadFiles();
-                    } else {
-                        const err = await res.json();
-                        alert('删除失败: ' + (err.detail || 'HTTP ' + res.status));
-                    }
-                } catch (e) {
-                    alert('删除失败: ' + e.message);
-                }
-                return;
-            }
-
-            const key = userPrefix + path;
-
-            cosClient.deleteObject({
-                Bucket: bucket,
-                Region: region,
-                Key: key
-            }, function(err, data) {
-                if (err) {
-                    alert('删除失败: ' + err.message);
-                } else {
-                    alert('删除成功');
-                    loadFiles();
-                }
-            });
+            deleteFileByPath(path);
         }
     </script>
 </body>
