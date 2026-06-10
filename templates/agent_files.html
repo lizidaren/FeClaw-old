@@ -88,10 +88,10 @@
         /* 编辑弹窗 */
         .modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 1000; }
         .modal.active { display: flex; align-items: center; justify-content: center; }
-        .modal-content { background: white; border-radius: 12px; width: 95%; max-width: 1000px; max-height: 85vh; overflow: hidden; display: flex; flex-direction: column; min-height: 0; }
-        .modal-header { padding: 15px 20px; border-bottom: 1px solid #eee; display: flex; justify-content: space-between; align-items: center; }
-        .modal-header h2 { font-size: 18px; }
-        .modal-header button { background: none; border: none; font-size: 24px; cursor: pointer; color: #888; }
+        .modal-content { background: #1e1e1e; border-radius: 8px; width: 95vw; height: 90vh; max-width: 1400px; overflow: hidden; display: flex; flex-direction: column; }
+        .modal-header { padding: 12px 20px; border-bottom: 1px solid #333; display: flex; justify-content: space-between; align-items: center; }
+        .modal-header h2 { font-size: 15px; color: #ccc; }
+        .modal-header button { background: none; border: none; font-size: 22px; cursor: pointer; color: #888; }
 
         /* 编辑器容器 */
         .editor-container { flex: 1; display: flex; min-height: 0; overflow: hidden; }
@@ -100,6 +100,8 @@
         .editor-body { flex: 1; position: relative; overflow: hidden; min-height: 0; }
         .editor-body .CodeMirror { position: absolute; top: 0; left: 0; right: 0; bottom: 0; height: auto; font-family: 'Monaco', 'Consolas', 'Fira Code', monospace; font-size: 14px; line-height: 1.5; }
         .editor-body .CodeMirror-scroll { height: 100% !important; overflow: auto !important; }
+        .editor-body .image-preview { display: none; position: absolute; top: 0; left: 0; right: 0; bottom: 0; align-items: center; justify-content: center; overflow: auto; background: #2d2d2d; }
+        .editor-body .image-preview img { max-width: 100%; max-height: 100%; object-fit: contain; }
         /* CodeMirror 暗色主题（VS Code 风格） */
         .CodeMirror { background: #1e1e1e; color: #d4d4d4; }
         .CodeMirror-gutters { background: #252526; border-right: 1px solid #333; }
@@ -173,6 +175,7 @@
                     <div class="editor-pane-header">📝 编辑器（带语法高亮）</div>
                     <div class="editor-body">
                         <textarea id="editorContainer" placeholder="文件内容..."></textarea>
+                        <div class="image-preview" id="imagePreview"><img id="imagePreviewImg" src="" alt="preview"></div>
                     </div>
                     <div id="configEditor" style="display:none;padding:15px;overflow:auto;flex:1;flex-direction:column">
                         <div id="configKeyDisplay" style="background:#f8f9fa;padding:12px;border-radius:6px;margin-bottom:8px;font-family:monospace;font-size:13px;color:#666;word-break:break-all"></div>
@@ -394,9 +397,11 @@
                 tabSize: 4,
                 lineNumbers: true,
                 matchBrackets: true,
-                lineWrapping: false
+                lineWrapping: false,
+                extraKeys: {
+                    "Esc": function() { closeModal(); }
+                }
             });
-            // 首次创建后立即刷新以重算尺寸
             editor.refresh();
         }
 
@@ -504,8 +509,13 @@
                 // 否则用 COS 签名 URL
                 if (editor) { editor.getTextArea().style.display = 'block'; editor.toTextArea(); editor = null; }
                 document.getElementById('configEditor').style.display = 'none';
-                document.getElementById('editorContainer').style.display = 'block';
-                const mode = detectCodeMirrorMode(path);
+                const imagePreview = document.getElementById('imagePreview');
+                const editorContainer = document.getElementById('editorContainer');
+                editorContainer.style.display = 'block';
+                imagePreview.style.display = 'none';
+
+                // 检查是否为图片文件
+                const isImage = /\.(png|jpe?g|gif|webp|bmp|svg|ico)$/i.test(path);
 
                 // 获取签名下载 URL
                 const res = await fetch('/api/file/signed-url', {
@@ -519,21 +529,27 @@
 
                 if (res.ok) {
                     const data = await res.json();
-                    const contentRes = await fetch(data.url);
-                    if (contentRes.ok) {
-                        const content = await contentRes.text();
-                        initEditor(content || '', mode);
-                        setTimeout(() => { if (editor) editor.refresh(); }, 50);
+                    if (isImage) {
+                        // 图片文件：直接显示
+                        editorContainer.style.display = 'none';
+                        imagePreview.style.display = 'flex';
+                        document.getElementById('imagePreviewImg').src = data.url;
                     } else {
-                        initEditor('', mode);
-                        alert('文件不存在或无法读取');
+                        const contentRes = await fetch(data.url);
+                        if (contentRes.ok) {
+                            const content = await contentRes.text();
+                            initEditor(content || '', detectCodeMirrorMode(path));
+                        } else {
+                            initEditor('', null);
+                            alert('文件不存在或无法读取');
+                        }
                     }
                 } else {
-                    initEditor('', mode);
+                    initEditor('', null);
                     alert('获取签名 URL 失败');
                 }
             } catch (e) {
-                initEditor('', detectCodeMirrorMode(path));
+                initEditor('', null);
                 alert('加载失败: ' + e.message);
             }
         }
