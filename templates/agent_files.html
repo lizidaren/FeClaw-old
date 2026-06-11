@@ -410,12 +410,21 @@
         // --- VFS API ---
 
         async function fetchVFSDir(path) {
-            const res = await fetch('/api/files?path=' + encodeURIComponent(path), {
-                headers: { 'Authorization': 'Bearer ' + jwt }
-            });
-            if (!res.ok) throw new Error('HTTP ' + res.status);
-            const data = await res.json();
-            return data.files || [];
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 10000);
+            try {
+                const res = await fetch('/api/files?path=' + encodeURIComponent(path), {
+                    headers: { 'Authorization': 'Bearer ' + jwt },
+                    signal: controller.signal
+                });
+                clearTimeout(timeoutId);
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                const data = await res.json();
+                return data.files || [];
+            } catch (e) {
+                if (e.name === 'AbortError') throw new Error('请求超时');
+                throw e;
+            }
         }
 
         async function fetchVFSFile(path) {
