@@ -9,6 +9,9 @@
                 // 阻止页面渲染
                 document.write('<div style="display:none">');
             }
+        }).catch(e => {
+            document.getElementById('fileList').innerHTML =
+                '<div class="empty-state"><div class="icon">❌</div><p>认证异常: ' + (e.message || e) + '</p></div>';
         });
     </script>
     <meta charset="UTF-8">
@@ -1206,7 +1209,6 @@
             if (!confirm('确定要删除 "' + name + '" 吗？')) return;
             deleteFileByPath(path);
         }
-    }); // 关闭 Auth.checkAuthBeforeRender().then()
     </script>
 </body>
 </html>
