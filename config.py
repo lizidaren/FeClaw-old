@@ -49,7 +49,7 @@ class Settings(BaseSettings):
 
     # Agent 模型配置
     AGENT_LLM_PROVIDER: str = "deepseek"
-    AGENT_LLM_MODEL: str = "deepseek-chat"
+    AGENT_LLM_MODEL: str = "deepseek-v4-flash"
     AGENT_LLM_REASONING_EFFORT: str = "off"  # "off" | "high" | "max"（仅 deepseek 有效）
     FALLBACK_LLM_PROVIDER: str = "zhipuai"  # 主 LLM 失败时 fallback 的提供商，空 = 不启用 fallback
     FALLBACK_LLM_MODEL: str = "glm-4.7"

@@ -3,421 +3,168 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)]()
 
-> **让 AI 的浪潮，惠及每一个学生。**  
-> K12 学习场景优化，目前主要针对高考。
-
-FeClaw 是一个专为学习场景设计的 AI 后端服务。它不是又一个 AI 对话网站——它是一套**消息路由 + 持续记忆 + 工具编排**框架，让 AI 能真正记住你的学习进度、按需搜索，而不是每次对话都从零开始。
+> 让 AI 的浪潮，惠及每一个学生。
 
 ---
 
-## 目录
+## 一、面向学生/用户
 
-- [核心特色](#核心特色)
-- [技术架构](#技术架构)
-- [快速开始](#快速开始)
-- [配置参考](#配置参考)
-- [API 概览](#api-概览)
-- [模型兼容](#模型兼容)
-- [部署](#部署)
-- [目录结构](#目录结构)
-- [许可](#许可)
+### 这是什么？
 
----
+你有没有过这样的体验——打开一个 AI 对话，每次都要重新自我介绍：「我是高三学生，选科物化生，数学比较弱……」隔天再聊，它又忘了。想让它帮你搜个东西，它只能凭训练数据猜。想传张试卷照片让它分析错题，普通 AI 根本处理不了。
 
-## 核心特色
+**FeClaw 就是来解决这些问题的。** 它是一个专为学习场景设计的 AI 平台。它不是普通的聊天机器人——它能记住你的学习进度、自动搜索教材和网络、帮你分析错题、管理学习文件。像一个真正了解你的学习搭档。
 
-### 🧠 可持续记忆
+### 它能做什么？
 
-不是简单堆砌历史消息——FeClaw 有自动化的记忆提取系统：
+**🧠 有记忆，不用每次重新介绍自己**
 
-```
-对话进行中 → 每 N 条消息自动触发提取
-                   ↓
-           SessionMemoryService（后台异步）
-                   ↓
-           读 session_memory.md → 分析对话 → 写入更新
-                   ↓
-           ReflectionService（事实核查）
-                   ↓
-           发现错误 → 下次对话注入修正
-```
+聊过几次之后，FeClaw 会自动提取你的偏好、学习进度、薄弱知识点，存成笔记。下次对话自动加载——你不需要手动写任何东西。提取过程在后台静默运行，完全不打扰你。
 
-- **自动触发**：3 条消息后首次提取，之后每 3 条/3 次工具调用更新一次。自然断点也会触发
-- **零干扰**：`asyncio.create_task` 后台运行，不影响主对话流
-- **提取内容**：用户偏好、重要决策、修正反馈、任务进度
-- **事实核查**：提取后自动用 `web_search` 验证事实性陈述，发现错误在下一轮修正
-- **跨会话**：新会话启动时自动加载 `session_memory.md`，保持上下文连续
+**🔍 会搜索，教材 + 联网双管齐下**
 
-不需要 Agent 手动记忆——系统自动帮你提炼。
+问一道物理题，它会自动去教材知识库里找相关概念和例题；问「2026 年高考政策有什么变化」，它会联网搜索最新信息。不需要你手动切换搜索模式——系统自动判断该搜什么、去哪搜。
 
-### 🌐 双搜索系统
+**⚡ 大小模型混排，快的时候秒回，难的时候深度思考**
 
-```
-用户提问 → SmartRouter
-            ├─ 教材/知识库类 → 内置向量检索（RAG）
-            └─ 时事/百度类 → 多源联网搜索（腾讯搜搜 / Kimi / 百度）
-```
+简单闲聊？轻量模型直接回复，不到一秒。需要数学推理、复杂分析？自动切换深度模型（DeepSeek-Reasoner、智谱 GLM 等），开启长时间思考。你感知不到切换过程——只感觉它「该快时快，该慢时慢」。
 
-自动判断查询类型，按需路由。不需要用户手动切换搜索模式。
+**📝 错题分析，拍照就能搞定**
 
-### 🧩 大小模型混排（大小模型分步混排）
+拍一张试卷/习题照片发给它，FeClaw 会用视觉模型（VLM）识别内容，把错题结构化整理好，存进你的题库。之后随时可以回顾、重做。
 
-每条消息先由**轻量模型**（如 Qwen 3.6（千问3.6））快速分析意图：
+**📂 文件管理，能看到 AI 的完整工作区**
 
-- 简单闲聊 → 小模型直接回复（<1s）
-- 需要搜索/查知识库 → 工具调用后返回
-- 需要深度推理 → 转发**深度模型**（DeepSeek-Reasoner、Kimi K2.5、智谱 GLM 等）
+FeClaw 给每个 AI 分配了独立的工作区（基于腾讯云 COS）。AI 写了什么文件、存了什么笔记、生成了什么代码——你都能在文件管理器里直接看到和下载。
 
+### 怎么开始用？
 
-
-
-## 技术架构
-
-```
-┌──────────┐   ┌──────────┐   ┌──────────┐
-│  Web UI  │   │   飞书   │   │   微信   │    ← 消息通道（可扩展）
-└────┬─────┘   └────┬─────┘   └────┬─────┘
-     └───────────────┼──────────────┘
-                     ▼
-            ┌──────────────────┐
-            │   SmartRouter    │   ← 意图分类 + 路由决策（小模型）
-            │  (大小模型混排)   │
-            └────────┬─────────┘
-                     │
-          ┌──────────┼───────────┐
-          ▼          ▼           ▼
-   ┌──────────┐ ┌──────────┐ ┌──────────┐
-   │  主模型   │ │  双搜索   │ │  工具链  │  ← Agent 自行编排
-   │ (K2.5 /  │ │ (RAG +    │ │          │
-   │  智谱    │ │  联网)    │ │  卷面分析 │
-   └──────────┘ └──────────┘ │  代码执行 │
-                              │  ...     │
-                              └──────────┘
-```
-
-### SmartRouter 工作流程
-
-SmartRouter 是 FeClaw 的核心路由层，负责判断每条消息的处理方式：
-
-```python
-# 简化的路由逻辑
-async def route_message(message, context):
-    # 1. 小模型快速分类
-    intent = await classify_intent(message, model="qwen3.6")  # ~500ms
-
-    if intent == "chitchat":
-        return await quick_reply(message)  # 不调大模型
-    elif intent == "knowledge":
-        docs = await retrieve_knowledge(message)  # RAG
-        return await generate_with_context(message, docs)
-    elif intent == "search":
-        results = await web_search(message)  # 联网
-        return await generate_with_context(message, results)
-    elif intent == "deep_reason":
-        return await deep_think(message, model="kimi-k2.5")  # 转发深度模型
-    elif intent == "tool":
-        return await execute_tools(message)  # Agent 自行调用工具
-```
-
-### 记忆系统实现
-
-记忆通过 `SessionMemoryService` 自动管理，在对话期间异步提取：
-
-```python
-# 每 N 条消息后台触发
-async def _maybe_extract_session_memory(self):
-    svc = SessionMemoryService(agent_hash=self.agent_hash)
-    # 1. 读取现有笔记
-    existing = svc.read()  # /workspace/agent/session_memory.md
-    # 2. LLM 分析近期对话，提取关键信息
-    # 3. 写入合并后的笔记
-    svc.write(updated_notes)
-
-# 新会话启动时注入
-session_note_path = "/workspace/agent/session_memory.md"
-if session_memory_initialized:
-    parts.append(f"【会话笔记】\n当前会话有自动记录的笔记文件...")
-```
-
-- 阈值：3 条消息首次提取，之后每 3 条/3 次工具调用更新
-- 自然断点：连续 2 条消息无工具调用也触发
-- 非阻塞：`asyncio.create_task` 后台执行
-
-### 认证系统架构
-
-```
-┌──────────────┐     ┌──────────────────┐     ┌─────────────────┐
-│  Cookie/Header │────→│  JWT 验证中间件   │────→│  主域名 / 子域名   │
-│              │     │  (get_user_from_)│     │  权限检查        │
-│   feclaw_jwt  │     │      jwt()       │     │                 │
-│              │     │                  │     │  agent_hash 匹配 │
-│  feclaw_jwt_ │     │  TOTP JWT →      │     │  子域名才放行     │
-│  totp_{hash} │     │  agent_hash 校验  │     │                 │
-└──────────────┘     └──────────────────┘     └─────────────────┘
-```
-
-- `feclaw_jwt` → Platform / 本地 JWT（主域名 + 子域名通用）
-- `feclaw_jwt_totp_{hash}` → TOTP JWT（仅对应子域名可用）
-- OAuth state 存储在 cookie 中（`oauth_state_{state[:16]}`），非服务器内存，支持热重启
+已部署的实例可以直接访问使用。开发者请看第二部分。
 
 ---
 
-## 快速开始
+## 二、面向开发者
 
-### 前置要求
+### 设计理念
 
-- Python 3.12+
-- pip
+**All-in-Text** — 一切皆文本。Agent 的系统提示词、人格设定、用户画像、长期记忆、会话笔记，全部是 Markdown 文件，存放在 VFS（虚拟文件系统）中。Agent 通过读写文件来维护自身状态，而不是依赖黑盒的向量数据库或私有存储格式。这意味着：完全可审计、可编辑、可备份。
 
-### 安装
+**大小模型分步混排** — 每条消息进入系统后，先经过 SmartRouter（智能路由层）用小模型做意图分类和预取决策。纯文本用千问 3.6 Flash（约 0.5s），带图片时自动切换多模态模型（约 1.3s）。简单问题直接回复，复杂问题转发深度模型。既省成本，又保体验。
+
+**SmartRouter** — 核心路由层，负责四件事：
+1. 判断是否需要深度思考（thinking）
+2. 预取外部数据（prefetch：知识库/联网搜索/文件读取），省去主模型的一轮工具调用
+3. 判断是否可以直接回复（direct_reply），跳过主模型
+4. 注射规则提示（inject_rules），指导主模型行为
+
+### 核心架构
+
+消息流：`用户消息 → SmartRouter（小模型决策） → 预取数据（并行） → 向量搜索（并行） → 主模型（流式 SSE） → 工具调用循环 → 返回结果`
+
+主模型在对话中自主调用工具（文件读写、联网搜索、代码执行、子 Agent 等），工具结果截断到 50KB 后注入上下文。上下文超过 110K tokens 时自动压缩。
+
+认证流程：支持本地账号密码（JWT）、OAuth/OIDC SSO（对接 FirstEntrancePlatform）、以及 TOTP 验证码登录（用于安全分享 Agent 操作权限）。
+
+### 技术栈
+
+| 层 | 技术 |
+|---|---|
+| Web 框架 | FastAPI (Python 3.12+) |
+| 数据库 | SQLite（默认）/ MySQL（可选），SQLAlchemy ORM |
+| 文件存储 | 腾讯云 COS（通过 VFS 抽象层访问） |
+| 消息协议 | SSE（流式对话）、WebSocket |
+| 多模型兼容 | DeepSeek / 智谱 GLM / 通义千问 / 豆包 / Kimi（OpenAI 兼容协议） |
+| 向量检索 | 自建向量搜索（教材库 + 会话记忆） |
+| 沙箱执行 | bwrap 容器隔离 + FUSE 文件系统 |
+
+### 快速开始
 
 ```bash
 git clone https://github.com/lizidaren/FeClaw.git
 cd FeClaw
 pip install -r requirements.txt
-```
-
-### 配置
-
-```bash
 cp .env.example .env
 ```
 
-编辑 `.env`，至少填入：
+编辑 `.env`，至少填入 `JWT_SECRET` 和一个模型 API Key：
 
 ```ini
 JWT_SECRET=your-random-secret-here
-
-# 至少配置一个模型
-# DeepSeek
-DEEPSEEK_API_KEY=sk-xxx
-
-# 或 GLM
 ZHIPU_API_KEY=xxx
-
-# 或 Kimi
-MOONSHOT_API_KEY=sk-xxx
 ```
 
-### 启动
+启动：
 
 ```bash
-python3 -m uvicorn main:app --host 0.0.0.0 --port 8080 --reload
+python -m uvicorn main:app --host 0.0.0.0 --port 8080 --reload
 ```
 
-打开 http://localhost:8080 → 注册账号 → 开始使用。
+首次启动时系统自动创建 SQLite 数据库和默认管理员账号。
 
----
+打开 http://localhost:8080 ，用 `admin` / `admin` 登录控制台，创建 Agent 后即可使用。系统会自动创建一个示例 Agent。
 
-## 配置参考
+### 配置参考
 
-完整配置项见 [.env.example](.env.example)。
+完整配置见 `.env.example`。关键项：
 
-### 必填
+| 变量 | 说明 | 默认值 |
+|---|---|---|
+| `JWT_SECRET` | JWT 签名密钥（必填） | — |
+| `DEEPSEEK_API_KEY` | DeepSeek API Key | — |
+| `ZHIPU_API_KEY` | 智谱 AI API Key | — |
+| `QWEN_API_KEY` | 通义千问 API Key | — |
+| `DOUBAO_API_KEY` | 豆包/火山引擎 API Key | — |
+| `KIMI_API_KEY` | Kimi API Key（也用于联网搜索） | — |
+| `TENCENT_COS_SECRET_ID` | COS 密钥 ID | — |
+| `TENCENT_COS_SECRET_KEY` | COS 密钥 Key | — |
+| `TENCENT_COS_BUCKET` | COS 存储桶名称 | — |
+| `OAUTH_PROVIDER_URL` | OAuth Provider 地址（启用 SSO 时） | — |
+| `FECLAW_DOMAIN` | 部署域名 | — |
+| `AGENT_LLM_MODEL` | Agent 默认模型 | `deepseek-v4-flash` |
 
-| 变量 | 类型 | 说明 |
-|------|------|------|
-| `JWT_SECRET` | str | JWT 签名密钥，要求长度 >= 16 字符 |
-
-### 模型
-
-按厂商环境变量配置（至少配置一个）：
-
-| 变量 | 说明 |
-|------|------|
-| `DEEPSEEK_API_KEY` | DeepSeek |
-| `ZHIPU_API_KEY` | 智谱 AI（glm 系列，默认） |
-| `DOUBAO_API_KEY` | 豆包 / 火山引擎 |
-| `QWEN_API_KEY` | 通义千问 |
-| `KIMI_API_KEY` | Kimi / Moonshot（搜索用）
-
-### 存储
-
-| 变量 | 默认值 | 说明 |
-|------|--------|------|
-| `TENCENT_COS_SECRET_ID` | — | COS SecretId |
-| `TENCENT_COS_SECRET_KEY` | — | COS SecretKey |
-| `TENCENT_COS_REGION` | `ap-guangzhou` | COS 地域 |
-| `TENCENT_COS_BUCKET` | — | COS Bucket 名 |
-
-### 域名
-
-| 变量 | 说明 |
-|------|------|
-| `FECLAW_DOMAIN` | 主域名（如 `feclaw.example.com`），部署时必填 |
-| `FECLAW_CDN_DOMAIN` | CDN 域名 |
-| `FECLAW_API_DOMAIN` | API 域名 |
-
-### 搜索
-
-| 变量 | 说明 |
-|------|------|
-| `TENCENT_SEARCH_API_KEY` | 腾讯搜搜 API Key（轻量搜索） |
-| `KIMI_API_KEY` | Kimi API Key（深度搜索） |
-
-### 安全
-
-| 变量 | 类型 | 默认值 | 说明 |
-|------|------|--------|------|
-| `TOTP_STRICT_OWNERSHIP` | bool | `True` | 严格模式：TOTP 只能登录自己拥有的 Agent；`False` 则允许登录任意 Agent |
-
----
-
-## API 概览
-
-| 分类 | 方法 | 路径 | 说明 |
-|------|------|------|------|
-| **用户** | POST | `/api/user/register` | 注册 |
-| | POST | `/api/user/login` | 登录，返回 JWT |
-| | POST | `/api/user/change-password` | 修改密码 |
-| **OAuth** | GET | `/api/oauth/login` | OAuth/OIDC 登录 |
-| | GET | `/api/oauth/callback` | OAuth 回调 |
-| | POST | `/api/oauth/logout` | OAuth 退出 |
-| | GET | `/api/oauth/me` | 当前用户信息 |
-| **TOTP** | POST | `/api/totp/verify` | TOTP 验证 |
-| | POST | `/api/totp/generate` | 生成 TOTP 分享链接 |
-| **对话** | POST | `/api/chat/stream` | 流式对话（SSE） |
-| | WS | `/api/chat/ws` | WebSocket 对话 |
-| | GET | `/api/chat/sessions` | 历史会话列表 |
-| | GET | `/api/chat/sessions/{id}` | 会话详情 |
-| | DELETE | `/api/chat/sessions/{id}` | 删除会话 |
-| **Agent** | GET | `/api/agent/info` | Agent 详情（含 TOTP secret） |
-| | GET | `/api/agent/{hash}/config` | Agent 配置 |
-| | POST | `/api/agent/{hash}/configure` | 保存配置 |
-| | POST | `/api/agent/{hash}/generate-persona` | 生成人格 |
-| | GET | `/api/console/agents` | 列出 Agent |
-| | GET | `/api/console/status` | 控制台状态 |
-| **认证** | GET | `/api/auth/options` | 登录选项 |
-| | GET | `/api/auth/sync` | SSO 同步 |
-| **App** | GET | `/api/apps` | 列出 App |
-| | POST | `/api/apps/register` | 注册 App |
-| | DELETE | `/api/apps/{id}` | 删除 App |
-
-
-## 模型兼容
-
-FeClaw 兼容任何实现以下协议之一的 LLM API：
-
-### OpenAI 兼容协议
-
-支持标准 `chat/completions` 接口的厂商：
-
-| 厂商 | Base URL | 典型模型 |
-|------|----------|----------|
-| DeepSeek | `https://api.deepseek.com/v1` | `deepseek-chat`、`deepseek-reasoner` |
-| 智谱 (Zhipu) | `https://open.bigmodel.cn/api/paas/v4` | `glm-4-flash`、`glm-4-plus` |
-| Kimi (Moonshot) | `https://api.moonshot.cn/v1` | `kimi-k2.5` |
-| 豆包 (Doubao) | `https://ark.cn-beijing.volces.com/api/v3` | `doubao-seed-2-0` |
-| 任意兼容 | 自行配置 | 任意 |
-
----
-
-## 部署
-
-### 生产启动
-
-```bash
-cd /path/to/FeClaw
-nohup python3 -m uvicorn main:app \
-    --host 0.0.0.0 --port 8080 \
-    --workers 2 \
-    --loop asyncio \
-    > /tmp/feclaw.log 2>&1 &
-```
-
-### Nginx 反向代理
-
-```nginx
-server {
-    listen 443 ssl;
-    server_name feclaw.example.com;
-
-    location / {
-        proxy_pass http://127.0.0.1:8080;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-
-        # WebSocket 支持
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
-    }
-}
-```
-
-### 子域名通配符
-
-如需 Agent 子域名（`{hash}.feclaw.example.com`），需将 `*.feclaw.example.com` 指向同一后端，并在 Nginx 中配置通配符虚拟主机或 CDN 泛解析。
-
----
-
-## 目录结构
+### 项目结构
 
 ```
 FeClaw/
-├── main.py                 # 应用入口 + 路由注册
-├── config.py               # Pydantic Settings 配置定义
-├── .env.example            # 配置模板（注释完整）
-├── requirements.txt        # Python 依赖
+├── main.py              # 应用入口，路由注册，生命周期管理
+├── config.py            # Pydantic Settings 配置定义
+├── .env.example         # 配置模板
+├── requirements.txt
 │
-├── routers/                # HTTP 路由层
-│   ├── feclaw_domain.py    # 核心路由：聊天/Agent/OAuth/TOTP
-│   ├── feclaw_chat.py      # 对话 API（SSE + WebSocket）
-│   ├── oauth.py            # OAuth/OIDC
-│   ├── user.py             # 用户注册/登录/修改密码
-│   ├── console.py          # 控制台 API
-│   ├── agent_config.py     # Agent 配置 API
-│   ├── apps_gateway.py     # App 系统
+├── routers/             # HTTP 路由层
+│   ├── feclaw_domain.py     # 核心路由：页面 + Agent API + 文件 API
+│   ├── feclaw_chat.py       # 对话 API（SSE + WebSocket）
+│   ├── oauth.py             # OAuth/OIDC 认证
+│   ├── user.py              # 本地注册/登录
+│   ├── agent_config.py      # Agent 配置 CRUD
+│   ├── console.py           # 控制台管理
+│   ├── wechat.py            # 微信消息接入
+│   └── sandbox.py           # 沙箱执行环境
+│
+├── services/            # 业务逻辑层
+│   ├── agent_executor.py     # Agent 执行引擎（LLM 调用 + 工具循环）
+│   ├── smart_router.py       # 智能路由层（意图分类 + 预取决策）
+│   ├── session_memory_service.py  # 会话记忆自动提取 + 蒸馏
+│   ├── llm_service.py        # 多模型 LLM 调用封装
+│   ├── virtual_filesystem.py # VFS 虚拟文件系统
+│   ├── search_service.py     # 三级搜索（腾讯搜狗 / Kimi / 百度）
+│   ├── vector_search_service.py  # 知识库向量检索
+│   ├── tools/                # Agent 工具函数（web_search, file_*, bash 等）
 │   └── ...
 │
-├── services/               # 业务逻辑层（50+ 模块）
-│   ├── chat_service.py     # 对话引擎（流式 SSE）
-│   ├── smart_router.py     # 智能路由（意图分类 + 任务分发）
-│   ├── session_memory_service.py  # 会话记忆自动提取
-│   ├── reflection_service.py      # 对话事实证明核查
-│   ├── totp_service.py     # TOTP 生成/验证/签发
-│   ├── oauth_service.py    # OAuth/OIDC 客户端
-│   ├── agent_executor.py   # Agent 执行引擎
-│   ├── agent_init_service.py   # Agent 初始化
-│   ├── search_service.py   # 搜索服务抽象
-│   ├── embedding_service.py     # 向量嵌入
-│   ├── vector_search_service.py # 向量检索
-│   ├── llm_service.py      # LLM 调用封装
-│   ├── virtual_filesystem.py    # 虚拟文件系统
-│   ├── web_channel_service.py   # Web 消息通道
-│   ├── apps_service.py     # App 路由管理
-│   ├── permission_service.py    # 文件权限
-│   ├── tools/              # Agent 工具函数
-│
-├── models/                 # SQLAlchemy 数据模型
-├── utils/                  # 工具函数
-│   ├── auth.py             # JWT 工具函数
-│   ├── lunar_date.py       # 公历→农历（MIT，零外部依赖，含万年历数据表）
-│   └── ...
-├── static/                 # 前端静态资源
-│   ├── css/
-│   └── js/
-│       └── auth.js         # 前端认证库（JWT/cookie/TOTP 处理）
-├── templates/              # Jinja2 模板
-│   ├── index.html          # 首页
-│   ├── login.html          # 登录页（本地 + TOTP）
-│   ├── dashboard.html      # 控制台
-│   ├── settings.html       # 用户设置
-│   ├── agent_chat.html     # 对话页面
-│   ├── agent_settings_main.html  # Agent 设置
-│   └── agent_files.html    # 文件管理
-├── app/                    # 静态挂载目录
-│   └── public/filemanager/ # 文件管理器页面（/filemanager）
-├── scripts/                # 运维/工具脚本
-├── deploy/                 # 部署配置
-│   └── helper/             # setuid C helper（bwrap 沙箱网络隔离）
-├── docs/                   # 技术文档（部署指南等）
-└── history/                 # 历史开发文档（本地保留，不推送）
+├── models/              # SQLAlchemy 数据模型（19 张表）
+├── templates/           # Jinja2 页面模板
+├── static/              # 前端静态资源
+└── scripts/             # 运维/工具脚本
 ```
 
----
+### 文档
+
+完整文档见 [FirstEntranceDocs](https://github.com/lizidaren/FirstEntranceDocs)。
+
+## 参与贡献
+
+Issue 和 PR 欢迎提交。如需报告问题或讨论功能，请通过 GitHub Issues 联系。
 
 ## 许可
 
