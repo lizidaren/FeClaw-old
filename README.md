@@ -17,7 +17,6 @@ FeClaw 是一个专为学习场景设计的 AI 后端服务。它不是又一个
 - [快速开始](#快速开始)
 - [配置参考](#配置参考)
 - [API 概览](#api-概览)
-- [认证系统](#认证系统)
 - [模型兼容](#模型兼容)
 - [部署](#部署)
 - [目录结构](#目录结构)
@@ -63,28 +62,14 @@ FeClaw 是一个专为学习场景设计的 AI 后端服务。它不是又一个
 
 ### 🧩 大小模型混排（大小模型分步混排）
 
-每条消息先由**轻量模型**（如 GLM Flash、DeepSeek-V4-Flash）快速分析意图：
+每条消息先由**轻量模型**（如 Qwen 3.6（千问3.6））快速分析意图：
 
 - 简单闲聊 → 小模型直接回复（<1s）
 - 需要搜索/查知识库 → 工具调用后返回
 - 需要深度推理 → 转发**深度模型**（DeepSeek-Reasoner、Kimi K2.5、智谱 GLM 等）
 
-### 🔑 TOTP Agent 分享
 
-通过 TOTP（Time-based One-Time Password）安全分享 Agent 权限，无需交出平台账号密码：
 
-```
-Agent 主人 → 生成 TOTP 验证码 → 发送链接给朋友
-                                       ↓
-朋友访问 {hash}.feclaw.example.com → 输入验证码 → 取得操作权限
-```
-
-实现细节：
-- 30 秒滚动间隔，10 窗口滑动校验（±5 分钟有效）
-- 每个 Agent 独立的 `feclaw_jwt_totp_{hash}` cookie，支持多 Agent 同时持有
-- 安全策略开关 `TOTP_STRICT_OWNERSHIP`：启用时禁止平台用户登录他人 Agent
-
----
 
 ## 技术架构
 
@@ -118,7 +103,7 @@ SmartRouter 是 FeClaw 的核心路由层，负责判断每条消息的处理方
 # 简化的路由逻辑
 async def route_message(message, context):
     # 1. 小模型快速分类
-    intent = await classify_intent(message, model="glm-flash")  # ~500ms
+    intent = await classify_intent(message, model="qwen3.6")  # ~500ms
 
     if intent == "chitchat":
         return await quick_reply(message)  # 不调大模型

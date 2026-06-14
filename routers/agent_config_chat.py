@@ -21,7 +21,6 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from config import settings
-from utils.dns_fallback import wsl_dns_fallback
 from models.database import get_db, AgentProfile
 from utils.auth import get_current_user, User
 
@@ -76,8 +75,7 @@ async def agent_config_chat(
             payload.setdefault("model", llm_model)
 
             try:
-                with wsl_dns_fallback("api.deepseek.com", "open.bigmodel.cn"):
-                    async with client.stream(
+                async with client.stream(
                         "POST",
                         f"{llm_base.rstrip('/')}/v1/chat/completions",
                         json=payload,
