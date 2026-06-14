@@ -110,9 +110,8 @@ def init_user_workspace(user_id: str, db: Session) -> UserWorkspace:
     directories = [
         "agent",
         "agent/memory",
-        "workspace/tmp",
-        "workspace/code",
-        "public",
+        "tmp",
+        "code",
     ]
 
     for directory in directories:
@@ -149,7 +148,6 @@ def ensure_agent_files(user_id: str, db: Session) -> dict:
         "agent/user.md": DEFAULT_USER,
         "agent/identity.md": DEFAULT_IDENTITY,
         "agent/memory.md": DEFAULT_MEMORY_HEADER,
-        "agent/mode.md": "learning\n",
     }
 
     created = []

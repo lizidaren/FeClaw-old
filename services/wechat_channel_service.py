@@ -641,7 +641,7 @@ async def _generate_greeting_message(user_id: str, agent_hash: str = None) -> st
             blocked_tools=["web_search", "spawn_subagent", "image_generate",
                            "generate_image", "text_summarize", "text_translate",
                            "file_write", "file_delete", "edit", "bash",
-                           "create_share_link", "generate_totp", "switch_mode",
+                           "create_share_link", "generate_totp",
                            "end_conversation", "list_conversations", "load_conversation",
                            "search_sessions", "auto_suggest_session", "generate_summary"]
         )

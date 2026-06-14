@@ -895,7 +895,6 @@ async def get_available_tools():
             "id": "session",
             "name": "会话管理",
             "tools": [
-                {"id": "switch_mode", "name": "切换模式", "description": "切换工作模式"},
                 {"id": "schedule_reminder", "name": "定时提醒", "description": "设置定时提醒"},
                 {"id": "list_reminders", "name": "列出提醒", "description": "列出所有提醒"},
                 {"id": "cancel_reminder", "name": "取消提醒", "description": "取消定时提醒"},

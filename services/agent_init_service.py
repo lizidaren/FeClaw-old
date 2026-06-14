@@ -122,7 +122,7 @@ class AgentInitService:
     AVAILABLE_TOOLS = [
         "file_read", "file_write", "file_list", "file_delete",
         "bash", "python_background", "python_task_list", "python_task_stop", "python_task_output",
-        "web_search", "switch_mode", "schedule_reminder", "list_reminders", "cancel_reminder",
+        "web_search", "schedule_reminder", "list_reminders", "cancel_reminder",
         "end_conversation", "list_conversations", "load_conversation",
         "generate_summary", "search_sessions", "auto_suggest_session",
         "edit", "spawn_subagent", "list_subagent_roles", "create_share_link", "generate_totp",
@@ -152,7 +152,7 @@ class AgentInitService:
 
 - 文件操作限制在 workspace 目录内
 - 不能直接操作 agent/ 目录
-- 重要信息应保存到 memory/ 目录
+- 重要信息应保存到 agent/memory/ 目录
 - 使用 create_share_link 分享文件
 ## 记忆分层
 
@@ -160,10 +160,10 @@ class AgentInitService:
 
 1. **L1 工作记忆**（当前对话）：不需要主动保存，上下文在对话中自然流动
 2. **L2 对话历史**（已保存会话）：自动保存，查询 list_conversations 可回溯
-3. **L3 持久记忆**（memory/ 文件）：当前对话可能被压缩，**跨对话保留的信息必须主动写入 memory/ 文件**
-4. **L4 核心记忆**（角色设定/长期规划）：写入 memory/memory.md 或通过系统提示词维护
+3. **L3 持久记忆**（agent/memory.md 文件）：当前对话可能被压缩，**跨对话保留的信息必须主动写入 agent/memory.md 文件**
+4. **L4 核心记忆**（角色设定/长期规划）：写入 agent/memory.md 或通过系统提示词维护
 
-**写入 memory/ 的时机**：对话可能随时被上下文压缩，当内容较多或涉及长期项目时，主动用 file_write 将当前进展、决策、配置保存到 memory/ 目录。
+**写入 agent/memory/ 的时机**：对话可能随时被上下文压缩，当内容较多或涉及长期项目时，主动用 file_write 将当前进展、决策、配置保存到 agent/memory/ 目录。
 
 ## 工作模式
 
@@ -330,7 +330,7 @@ class AgentInitService:
 
 - 文件操作限制在 workspace 目录内
 - 不能直接操作 agent/ 目录
-- 重要信息应保存到 memory/ 目录
+- 重要信息应保存到 agent/memory/ 目录
 - 使用 create_share_link 分享文件
 ## 记忆分层
 
@@ -338,10 +338,10 @@ class AgentInitService:
 
 1. **L1 工作记忆**（当前对话）：不需要主动保存，上下文在对话中自然流动
 2. **L2 对话历史**（已保存会话）：自动保存，查询 list_conversations 可回溯
-3. **L3 持久记忆**（memory/ 文件）：当前对话可能被压缩，**跨对话保留的信息必须主动写入 memory/ 文件**
-4. **L4 核心记忆**（角色设定/长期规划）：写入 memory/memory.md 或通过系统提示词维护
+3. **L3 持久记忆**（agent/memory.md 文件）：当前对话可能被压缩，**跨对话保留的信息必须主动写入 agent/memory.md 文件**
+4. **L4 核心记忆**（角色设定/长期规划）：写入 agent/memory.md 或通过系统提示词维护
 
-**写入 memory/ 的时机**：对话可能随时被上下文压缩，当内容较多或涉及长期项目时，主动用 file_write 将当前进展、决策、配置保存到 memory/ 目录。
+**写入 agent/memory/ 的时机**：对话可能随时被上下文压缩，当内容较多或涉及长期项目时，主动用 file_write 将当前进展、决策、配置保存到 agent/memory/ 目录。
 
 ## 工作模式
 
@@ -540,7 +540,7 @@ class AgentInitService:
         default_tools = {
             "enabled": [
                 "file_read", "file_write", "file_list", "file_delete",
-                "bash", "web_search", "switch_mode", "spawn_subagent",
+                "bash", "web_search", "spawn_subagent",
                 "create_share_link", "edit", "list_conversations",
                 "load_conversation", "schedule_reminder", "generate_totp",
                 "python_background", "python_task_list", "python_task_output"
@@ -583,24 +583,7 @@ class AgentInitService:
                 ))
         db.commit()
 
-        # 4. 创建 VFS 目录结构（在 COS 上）
-        vfs_base = self._get_vfs_base_path(user_id, agent_hash)
-        directories = ["workspace", "public", "memory", "agent", "agent/memory"]
-
-        vfs_dirs_created = []
-        if self.storage:
-            for dir_name in directories:
-                dir_key = f"{vfs_base}{dir_name}/.directory"
-                try:
-                    self.storage.put_object(dir_key, b"")
-                    vfs_dirs_created.append(dir_name)
-                    logger.info(f"Created VFS directory: {dir_key}")
-                except Exception as e:
-                    logger.warning(f"Failed to create VFS directory {dir_key}: {e}")
-        else:
-            logger.warning("StorageService not available, VFS directories will be created on first use")
-
-        # 4.5 创建 Agent 元数据文件（agents/{hash}/agent/）
+        # 4. 创建 Agent 元数据文件（agents/{hash}/agent/）
         if self.storage:
             agent_files = {
                 "workspace/agent/BOOTSTRAP.md": DEFAULT_BOOTSTRAP,
