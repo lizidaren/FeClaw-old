@@ -481,8 +481,8 @@ def get_model_recommendation_info() -> dict:
                 "quality": "medium",
                 "supports_vision": True
             },
-            "deepseek-chat": {
-                "name": "DeepSeek Chat",
+            "deepseek-v4-flash": {
+                "name": "DeepSeek V4 Flash",
                 "description": "文本处理专家，适合数据分析、文本处理等",
                 "speed": "fast",
                 "quality": "medium",

@@ -102,7 +102,7 @@ async def generate_persona(
                     "Content-Type": "application/json"
                 },
                 json={
-                    "model": "deepseek-chat",
+                    "model": settings.AGENT_LLM_MODEL,
                     "messages": [
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": f"我想要一个这样的 Agent：{user_description}"}
@@ -192,7 +192,7 @@ async def generate_persona_stream(
                             "Content-Type": "application/json"
                         },
                         json={
-                            "model": "deepseek-chat",
+                            "model": settings.AGENT_LLM_MODEL,
                             "messages": [
                                 {"role": "system", "content": system_prompt},
                                 {"role": "user", "content": "我想要一个这样的 Agent：" + user_description}

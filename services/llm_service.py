@@ -133,7 +133,7 @@ class DeepSeekProvider(LLMProvider):
         }
 
         payload = {
-            "model": model or "deepseek-chat",
+            "model": model or settings.AGENT_LLM_MODEL,
             "messages": messages,
             "stream": stream,
         }
@@ -716,7 +716,7 @@ class LLMService:
         }
 
         payload = {
-            "model": model or "deepseek-chat",
+            "model": model or settings.AGENT_LLM_MODEL,
             "messages": messages,
             "stream": False,
         }
@@ -725,7 +725,7 @@ class LLMService:
             payload["tools"] = tools
 
         # 记录统计
-        asyncio.create_task(self._record_stat(provider_name, model or "deepseek-chat", request_type))
+        asyncio.create_task(self._record_stat(provider_name, model or settings.AGENT_LLM_MODEL, request_type))
 
         client = await self._ensure_http_client()
 
@@ -851,7 +851,7 @@ class LLMService:
         }
 
         payload = {
-            "model": model or "deepseek-chat",
+            "model": model or settings.AGENT_LLM_MODEL,
             "messages": messages,
             "stream": True,  # 流式模式
         }
@@ -867,7 +867,7 @@ class LLMService:
                 payload["thinking"] = {"type": "disabled"}
 
         # 记录统计
-        asyncio.create_task(self._record_stat(provider_name, model or "deepseek-chat", request_type))
+        asyncio.create_task(self._record_stat(provider_name, model or settings.AGENT_LLM_MODEL, request_type))
 
         full_content = ""
         full_reasoning = ""

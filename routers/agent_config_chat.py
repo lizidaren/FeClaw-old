@@ -66,7 +66,7 @@ async def agent_config_chat(
 
     # 读取 LLM 配置
     llm_base = getattr(settings, "LLM_BASE_URL", "https://api.deepseek.com")
-    llm_model = body.get("model", getattr(settings, "LLM_MODEL", "deepseek-chat"))
+    llm_model = body.get("model", getattr(settings, "AGENT_LLM_MODEL", "deepseek-v4-flash"))
 
     async def proxy_stream():
         async with httpx.AsyncClient(timeout=120) as client:

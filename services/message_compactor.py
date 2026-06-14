@@ -42,7 +42,7 @@ def estimate_tokens(text) -> int:
 
 # 默认 LLM 提供商（用于摘要）
 DEFAULT_SUMMARY_PROVIDER = "deepseek"
-DEFAULT_SUMMARY_MODEL = "deepseek-chat"
+DEFAULT_SUMMARY_MODEL = "deepseek-v4-flash"
 
 # L2-L4 压缩参数默认值
 DEFAULT_COLD_THRESHOLD = 50  # 冷路径阈值：超过此数量的消息进入冷路径
