@@ -179,10 +179,13 @@ class SmartRouter:
                 f"model={model}"
             )
 
+            from services.model_registry import resolve
+            provider = resolve(model)["provider"]
+
             result = await asyncio.wait_for(
                 llm_service.chat_json(
                     messages=messages,
-                    provider="qwen",
+                    provider=provider,
                     model=model,
                     disable_thinking=True,
                     request_type="smart_router",

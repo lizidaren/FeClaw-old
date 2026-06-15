@@ -40,8 +40,7 @@ def estimate_tokens(text) -> int:
     other_chars = len(text) - chinese_chars
     return int(chinese_chars * 1.5 + other_chars / 4 + 0.5)
 
-# 默认 LLM 提供商（用于摘要）
-DEFAULT_SUMMARY_PROVIDER = "deepseek"
+# 默认摘要模型
 DEFAULT_SUMMARY_MODEL = "deepseek-v4-flash"
 
 # L2-L4 压缩参数默认值
@@ -72,7 +71,7 @@ class MessageCompactor:
         max_recent: int = 20,
         max_tokens: int = 80000,
         compression_ratio: float = 0.3,
-        summary_provider: str = DEFAULT_SUMMARY_PROVIDER,
+        summary_provider: str = None,
         summary_model: str = DEFAULT_SUMMARY_MODEL,
         cold_threshold: int = DEFAULT_COLD_THRESHOLD,
         hot_window: int = DEFAULT_HOT_WINDOW,
@@ -92,7 +91,8 @@ class MessageCompactor:
         self.max_recent = max_recent
         self.max_tokens = max_tokens
         self.compression_ratio = compression_ratio
-        self.summary_provider = summary_provider
+        from services.model_registry import resolve
+        self.summary_provider = summary_provider or resolve(DEFAULT_SUMMARY_MODEL)["provider"]
         self.summary_model = summary_model
         self.cold_threshold = cold_threshold
         self.hot_window = hot_window
