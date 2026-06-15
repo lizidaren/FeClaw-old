@@ -86,14 +86,19 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
-编辑 `.env`。系统依赖多个 LLM 提供商协同工作（主模型、多模态识别、轻量路由），建议至少配置以下 API Key 以确保核心功能正常运行：
+编辑 `.env`。系统依赖多个 LLM 提供商协同工作（主模型、多模态识别、轻量路由），以及腾讯云 COS 作为文件存储，建议至少配置以下变量以确保核心功能正常运行：
 
 ```ini
 JWT_SECRET=your-random-secret-here
 DEEPSEEK_API_KEY=sk-xxx       # 主模型
 QWEN_API_KEY=sk-xxx           # 路由层（小模型 + 多模态）
 DOUBAO_API_KEY=sk-xxx         # 图片识别（VLM）
+TENCENT_COS_SECRET_ID=xxx     # COS 文件存储
+TENCENT_COS_SECRET_KEY=xxx
+TENCENT_COS_BUCKET=xxx
 ```
+
+此外还需在腾讯云创建 COS 存储桶（普通文件存储）和向量存储桶（知识库索引），后者需要在 `services/vector_search_service.py` 中配置桶名称和地址。
 
 启动：
 
@@ -112,18 +117,15 @@ python -m uvicorn main:app --host 0.0.0.0 --port 8080 --reload
 | 变量 | 说明 | 默认值 |
 |---|---|---|
 | `JWT_SECRET` | JWT 签名密钥（必填） | — |
-| `DEEPSEEK_API_KEY` | DeepSeek（主模型） | — |
-| `ZHIPU_API_KEY` | 智谱 AI（主模型降级） | — |
+| `DEEPSEEK_API_KEY` | DeepSeek | — |
+| `ZHIPU_API_KEY` | 智谱 AI | — |
 | `QWEN_API_KEY` | 通义千问（SmartRouter 小模型 + 多模态） | — |
 | `DOUBAO_API_KEY` | 豆包/火山引擎（VLM 图片识别） | — |
 | `KIMI_API_KEY` | Kimi（联网搜索） | — |
 | `TENCENT_SEARCH_API_KEY` | 腾讯搜狗（轻量搜索） | — |
-| `TENCENT_COS_SECRET_ID` | COS 密钥 ID（文件存储） | — |
+| `TENCENT_COS_SECRET_ID` | COS 密钥 ID（文件存储，必需） | — |
 | `TENCENT_COS_SECRET_KEY` | COS 密钥 Key | — |
-| `TENCENT_COS_BUCKET` | COS 存储桶名称 | — |
-| `TENCENT_COS_SECRET_ID` | COS 密钥 ID | — |
-| `TENCENT_COS_SECRET_KEY` | COS 密钥 Key | — |
-| `TENCENT_COS_BUCKET` | COS 存储桶名称 | — |
+| `TENCENT_COS_BUCKET` | COS 存储桶名称（需在腾讯云创建） | — |
 | `OAUTH_PROVIDER_URL` | OAuth Provider 地址（启用 SSO 时） | — |
 | `FECLAW_DOMAIN` | 部署域名 | — |
 | `AGENT_LLM_MODEL` | Agent 默认模型 | `deepseek-v4-flash` |
@@ -166,7 +168,7 @@ FeClaw/
 
 ## 参与贡献
 
-Issue 和 PR 欢迎提交。如需报告问题或讨论功能，请通过 [lizidaren@firstentrance.net](mailto:lizidaren@firstentrance.net) 联系。（作者是高中生，查看消息可能不及时，请见谅 🙇）
+Issue 和 PR 欢迎提交。如需报告问题或讨论功能，请通过 [lizidaren@firstentrance.net](mailto:lizidaren@firstentrance.net) 联系。（我是高中生，查看消息可能不及时，请见谅 🙇）
 
 技术文档见 `docs/` 目录。
 
