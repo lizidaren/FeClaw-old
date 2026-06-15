@@ -38,6 +38,7 @@ class SessionToolsMixin(AgentToolsServiceBase):
             生成的摘要字符串
         """
         from services.llm_service import LLMService
+        from services.model_registry import resolve as _sum_resolve
 
         try:
             messages = json.loads(messages_json)
@@ -66,7 +67,7 @@ class SessionToolsMixin(AgentToolsServiceBase):
             async def collect_response():
                 llm = LLMService()
                 full_response = ""
-                async for chunk in llm.chat([{"role": "user", "content": prompt}], provider="deepseek"):
+                async for chunk in llm.chat([{"role": "user", "content": prompt}], provider=_sum_resolve("deepseek-v4-flash")["provider"]):
                     full_response += chunk
                 return full_response.strip()
 
@@ -879,6 +880,7 @@ JSON："""
         """
         from models.database import ConversationSession, SessionLocal
         from services.llm_service import LLMService
+        from services.model_registry import resolve as _sum_resolve2
 
         if not user_input or len(user_input.strip()) < 3:
             return json.dumps({"intent": "unclear", "confidence": 0, "related_session_id": None, "reason": "输入太短"})
@@ -924,7 +926,7 @@ JSON："""
             def _run_async_in_thread():
                 async def collect():
                     result = ""
-                    async for chunk in llm.chat([{"role": "user", "content": prompt}], provider="deepseek"):
+                    async for chunk in llm.chat([{"role": "user", "content": prompt}], provider=_sum_resolve2("deepseek-v4-flash")["provider"]):
                         result += chunk
                     return result.strip()
 
