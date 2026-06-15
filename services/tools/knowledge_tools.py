@@ -9,6 +9,7 @@ import logging
 
 from config import settings
 from services.tool_registry import tool
+from services.model_registry import resolve
 from services.tools.base import AgentToolsServiceBase
 
 logger = logging.getLogger(__name__)
@@ -320,7 +321,7 @@ class KnowledgeToolsMixin(AgentToolsServiceBase):
         try:
             result = await llm_service.chat_json(
                 messages=messages,
-                provider="qwen",
+                provider=resolve("qwen3.6-flash")["provider"],
                 model="qwen3.6-flash",
                 disable_thinking=True,
                 request_type="knowledge_router",

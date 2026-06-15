@@ -15,10 +15,12 @@ from typing import List, Dict, Optional
 
 logger = logging.getLogger(__name__)
 
-# 纯文字 → Qwen3.6 Flash（文本模型，444ms TTFB）
-# 有图片 → Qwen3 VL Flash（多模态，1.3s TTFB）
-SR_TEXT_MODEL = "qwen3.6-flash"
-SR_VL_MODEL = "qwen3.6-35b-a3b"
+from services.model_registry import find_by_capability as _sr_find
+
+# 纯文字 → 注册表中首个文本模型
+# 有图片 → 注册表中首个多模态模型
+SR_TEXT_MODEL = _sr_find(supports_vision=False) or "qwen3.6-flash"
+SR_VL_MODEL = _sr_find(supports_vision=True) or "qwen3.6-35b-a3b"
 
 SR_PROMPT = """你是AI系统的智能路由层，任务是在主模型处理用户请求前，提前做两件事：
 1. 预取外部数据（避免主模型额外花一轮工具调用）

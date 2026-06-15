@@ -17,6 +17,7 @@ from typing import List, Optional
 import httpx
 
 from config import settings
+from services.model_registry import resolve as _reg_resolve
 
 logger = logging.getLogger(__name__)
 
@@ -557,7 +558,7 @@ class VectorSearchService:
         try:
             result = await llm_service.chat_json(
                 messages=messages,
-                provider="qwen",
+                provider=_reg_resolve("qwen3.6-flash")["provider"],
                 model="qwen3.6-flash",
                 disable_thinking=True,
                 request_type="knowledge_router",

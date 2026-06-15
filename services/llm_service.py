@@ -10,6 +10,7 @@ from abc import ABC, abstractmethod
 from typing import AsyncGenerator, Callable, Optional, Dict, Any, List
 from config import settings
 from models.database import LLMStat, SessionLocal
+from services.model_registry import find_by_capability
 
 import asyncio
 
@@ -208,7 +209,7 @@ class DoubaoProvider(LLMProvider):
         }
 
         payload = {
-            "model": model or "doubao-seed-2-0-lite-260215",
+            "model": model or find_by_capability(supports_vision=True) or "doubao-seed-2-0-lite-260215",
             "messages": messages,
             "stream": stream,
         }
@@ -431,7 +432,7 @@ class QwenProvider(LLMProvider):
         }
 
         payload = {
-            "model": model or "qwen3.6-flash",
+            "model": model or find_by_capability(supports_vision=False) or "qwen3.6-flash",
             "messages": messages,
             "stream": stream,
         }
@@ -707,7 +708,7 @@ class LLMService:
             max_filter_retries: tool_filter 拒绝后的最大重试轮数
         """
 
-        provider_name = provider or "deepseek"
+        provider_name = provider or settings.AGENT_LLM_PROVIDER
         api_key, base_url = _resolve_provider(provider_name)
 
         headers = {
@@ -842,7 +843,7 @@ class LLMService:
             {"type": "done", "content": "...", "tool_calls": [...]} - 流结束，包含完整信息
         """
 
-        provider_name = provider or "deepseek"
+        provider_name = provider or settings.AGENT_LLM_PROVIDER
         api_key, base_url = _resolve_provider(provider_name)
 
         headers = {
