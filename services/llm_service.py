@@ -10,7 +10,6 @@ from abc import ABC, abstractmethod
 from typing import AsyncGenerator, Callable, Optional, Dict, Any, List
 from config import settings
 from models.database import LLMStat, SessionLocal
-from services.model_registry import find_by_capability
 
 import asyncio
 
@@ -209,7 +208,7 @@ class DoubaoProvider(LLMProvider):
         }
 
         payload = {
-            "model": model or find_by_capability(supports_vision=True) or "doubao-seed-2-0-lite-260215",
+            "model": model or "doubao-seed-2-0-lite-260215",
             "messages": messages,
             "stream": stream,
         }
@@ -432,7 +431,7 @@ class QwenProvider(LLMProvider):
         }
 
         payload = {
-            "model": model or find_by_capability(supports_vision=False) or "qwen3.6-flash",
+            "model": model or "qwen3.6-flash",
             "messages": messages,
             "stream": stream,
         }
